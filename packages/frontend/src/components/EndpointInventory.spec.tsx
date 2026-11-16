@@ -1,0 +1,715 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { EndpointInventory } from './EndpointInventory';
+import type { DiscoverySnapshot } from '@/services/fabric-discovery';
+import type { DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
+import { initialPlan, newTable, v1Assessment, type MigrationPlan } from '@/lib/migration';
+import { loadMigration } from '@/services/migration-store';
+
+vi.mock('@/services/migration-store', () => ({ loadMigration: vi.fn() }));
+const id = (value: number) => `00000000-0000-0000-0000-${String(value).padStart(12, '0')}`;
+const stamp = '2026-11-13T18:00:00Z';
+const snapshot: DiscoverySnapshot = {
+  startedAt: stamp, completedAt: stamp, scannedWorkspaces: 3, totalWorkspaces: 3, workspaceErrors: [],
+  workspaces: [
+    { name: 'Advisor', names: ['AdventureWorks', 'TPCH'] },
+    { name: 'advisor-app', names: ['Warehouse advisor'] },
+    { name: 'Learning', names: ['Learning lakehouse'] },
+  ].map((value, i) => ({
+    workspace: { id: id(i + 1), displayName: value.name, type: 'Workspace', description: '',
+      capacityId: id(9), capacityRegion: 'West US 3', tags: [{ id: 'tag', displayName: 'Production' }] },
+    endpoints: value.names.map((name, j) => ({ id: id(100 + i * 10 + j), displayName: name,
+      workspaceId: id(i + 1), description: '', tags: [] })),
+    endpointState: 'complete', endpointError: null, capacityError: null,
+    capacity: { id: id(9), displayName: 'Analytics capacity', sku: 'F64', region: 'West US 3', state: 'Active' },
+  })),
+};
+const record = (value = 0): MigrationRecord => ({ id: `record-${value}`, name: snapshot.workspaces[0].endpoints[value]?.displayName || `Endpoint ${value}`,
+  workspaceId: id(1), endpointId: id(100 + value), kind: 'endpoint', mode: 'manual', snapshotId: `snapshot-${value}`,
+  chunkCount: 1, updatedAt: stamp, owner_id: 'owner' });
+const plan = (row: MigrationRecord): MigrationPlan => ({ ...initialPlan, name: row.name, workspaceId: row.workspaceId || '', endpointId: row.endpointId || '' });
+function checked(row: MigrationRecord, version: 'V1' | 'V2'): MigrationPlan {
+  return { ...plan(row), version, versionCheckedAt: stamp, versionEvidence: 'API result reference',
+    versionAttempt: { kind: 'version', state: 'Succeeded', workspaceId: row.workspaceId!, endpointId: row.endpointId!,
+      requestedAt: stamp, observedAt: stamp, httpStatus: 200, requestId: null, operationId: null, retryAfterSeconds: null, message: 'Verified fixture result' } };
+}
+function validated(row: MigrationRecord): MigrationPlan {
+  return { ...checked(row, 'V2'), preflightAt: '2026-11-13T16:00:00Z',
+    preflightEvidence: 'Assessment reference', inventoryReconciled: true, operation: 'Succeeded', operationMode: 'Synchronous',
+    submittedAt: '2026-11-13T17:00:00Z', operationEvidence: 'Complete upgrade result',
+    tables: [{ ...newTable('dbo.required'), readiness: 'pass', version: 'V2', synchronization: 'pass',
+      freshness: 'pass', schema: 'pass', consumers: 'pass', evidence: 'Reviewed results' }] };
+}
+function setup(options: { snapshot?: DiscoverySnapshot | null; records?: MigrationRecord[]; runs?: DiscoveryRun[]; error?: string; workspaceView?: string; bulk?: boolean } = {}) {
+  const onSelect = vi.fn(), onOpen = vi.fn(), onWorkspace = vi.fn(), onCheckVersion = vi.fn(), enqueue = vi.fn(async () => {});
+  const onDiscovery = vi.fn();
+  const onCheckVersions = vi.fn();
+  const component = (records = options.records || []) => <EndpointInventory records={records} busy={false}
+    onSelect={onSelect} onOpen={onOpen} onWorkspace={onWorkspace} onCheckVersion={onCheckVersion} onCheckVersions={options.bulk ? onCheckVersions : undefined} onDiscovery={onDiscovery} workspaceView={options.workspaceView}
+    discovery={{ snapshot: options.snapshot === null ? undefined : options.snapshot || snapshot,
+      runs: options.runs || [], error: options.error || '', loading: false, running: false,
+      stop: vi.fn(), reload: vi.fn(async () => {}), enqueue }} />;
+  const view = render(component());
+  return { ...view, onSelect, onOpen, onWorkspace, onCheckVersion, onCheckVersions, onDiscovery, enqueue,
+    refresh: (records: MigrationRecord[]) => view.rerender(component(records)) };
+}
+const endpointRows = () => screen.getAllByRole('row', { name: /^SQL endpoint / });
+const chooseTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name} \\(`) }));
+function chooseStatus(name: string) {
+  const search = screen.getByRole('textbox', { name: 'Search status options', hidden: true });
+  const disclosure = search.closest('details')!;
+  fireEvent.click(disclosure.querySelector('summary')!);
+  fireEvent.click(within(disclosure).getByRole('button', { name }));
+}
+
+describe('compact endpoint-first inventory', () => {
+  beforeEach(() => {
+    vi.mocked(loadMigration).mockReset();
+    vi.mocked(loadMigration).mockImplementation(async row => ({ plan: plan(row), events: [] }));
+  });
+
+  it('captures all scoped unchecked endpoints across pages for explicit bulk confirmation and excludes recorded attempts', async () => {
+    const many: DiscoverySnapshot = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: Array.from({ length: 101 }, (_, index) => ({
+      id: id(100 + index), workspaceId: id(1), displayName: `Endpoint ${index}`, description: '', tags: [],
+    })) }] };
+    const attempted = record(0);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...plan(attempted), versionAttempt: {
+      kind: 'version', workspaceId: id(1), endpointId: id(100), requestedAt: stamp, observedAt: stamp,
+      state: 'Unavailable', httpStatus: 404, requestId: null, operationId: null, retryAfterSeconds: null, message: 'API unavailable',
+    } }, events: [] });
+    const view = setup({ snapshot: many, records: [attempted], bulk: true });
+    const button = await screen.findByRole('button', { name: 'Check unchecked versions (100)' });
+    await waitFor(() => expect(button).toBeEnabled());
+    fireEvent.click(button);
+    expect(view.onCheckVersions).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 9' } });
+    expect(screen.queryByRole('button', { name: 'Start version checks' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Check unchecked versions (100)' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Start version checks' }));
+    expect(view.onCheckVersions.mock.calls[0][0]).toHaveLength(100);
+    expect(view.onCheckVersions.mock.calls[0][0].some((row: { endpointId: string }) => row.endpointId === id(100))).toBe(false);
+    expect(screen.queryByRole('button', { name: 'Reset filters' })).not.toBeInTheDocument();
+  });
+
+  it('shows four estate tabs without operational counts or placeholder KPI cards', async () => {
+    const view = setup({ snapshot: null });
+    expect(screen.getAllByRole('tab').map(tab => tab.getAttribute('aria-label'))).toEqual([
+      'SQL endpoints (0)', 'Workspaces (0)', 'Domains (0)', 'Capacities (0)',
+    ]);
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText('Assigned capacities')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Export|Import/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'V1 preflight assessment' })).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Less searching. More clarity.' })).toBeVisible();
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Go to Discovery' })));
+    expect(view.onDiscovery).toHaveBeenCalledOnce();
+    expect(view.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('shows endpoints immediately with workspace, status, and direct version/open actions', () => {
+    const view = setup();
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by Workspace' }));
+    expect(endpointRows()).toHaveLength(4);
+    const row = screen.getByRole('row', { name: 'SQL endpoint TPCH' });
+    expect(within(row).getByText('Advisor')).toBeVisible();
+    expect(within(row).getByText('Version not checked')).toBeVisible();
+    expect(within(row).getByText('Not checked')).toBeVisible();
+    expect(within(row).getByRole('button', { name: 'Check Version' })).toBeEnabled();
+    fireEvent.click(within(row).getByRole('button', { name: 'Check Version' }));
+    expect(view.onCheckVersion).toHaveBeenCalledWith(expect.objectContaining({ workspaceId: id(1), endpointId: id(101) }), undefined);
+    fireEvent.click(within(row).getByRole('button', { name: 'Review TPCH' }));
+    expect(view.onSelect).toHaveBeenCalledWith(snapshot.workspaces[0].endpoints[1], snapshot.workspaces[0].workspace, stamp);
+    expect(screen.queryByText('Endpoint details')).not.toBeInTheDocument();
+  });
+
+  it('counts confirmed versions and strict V1 readiness beyond page 100 and filters through summary tiles', async () => {
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: Array.from({ length: 101 }, (_, i) => ({
+      ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(3, '0')}`,
+    })) }] };
+    const rows = [0, 26, 50, 75, 99].map(i => record(i));
+    const assessment = (row: MigrationRecord): MigrationPlan => ({ ...checked(row, 'V1'), inventoryReconciled: true,
+      preflightAt: stamp, preflightEvidence: 'Expected tables reconciled',
+      preflightAttempt: { ...checked(row, 'V1').versionAttempt!, kind: 'preflight', state: 'Succeeded' },
+      tables: [{ ...newTable('dbo.required'), readiness: 'pass', evidence: 'Supported preflight result' }] });
+    vi.mocked(loadMigration).mockImplementation(async row => ({ events: [], plan:
+      row.endpointId === id(100) ? assessment(row)
+        : row.endpointId === id(126) ? { ...assessment(row), tables: [{ ...newTable('dbo.required'), readiness: 'fail' }] }
+        : row.endpointId === id(150) ? checked(row, 'V2')
+        : row.endpointId === id(175) ? { ...assessment(row), inventoryReconciled: false }
+        : { ...plan(row), versionAttempt: { ...checked(row, 'V1').versionAttempt!, state: 'Unavailable' } },
+    }));
+    const view = setup({ snapshot: data, records: rows });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Legacy · V1' })).toHaveTextContent('3'));
+    expect(screen.getByRole('button', { name: 'Inventoried endpoints' })).toHaveTextContent('101');
+    expect(screen.getByRole('button', { name: 'New · V2' })).toHaveTextContent('1');
+    expect(within(screen.getByRole('region', { name: 'Migration summary' })).getByRole('button', { name: 'Version not confirmed' })).toHaveTextContent('97');
+    expect(screen.getByRole('button', { name: 'Preflight ready' })).toBeVisible();
+    expect(screen.getByText('Not checked: 96')).toBeVisible();
+    for (const name of ['New · V2', 'Version not confirmed']) {
+      fireEvent.click(within(screen.getByRole('region', { name: 'Migration summary' })).getByRole('button', { name }));
+      expect(screen.getByRole('button', { name: 'Preflight ready' })).toBeVisible();
+      expect(screen.getByText('Not checked: 96')).toBeVisible();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Legacy · V1' }));
+    expect(endpointRows()).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Preflight ready' })).toHaveTextContent('1');
+    expect(screen.getByRole('button', { name: 'Blocked' })).toHaveTextContent('1');
+    expect(screen.getByRole('button', { name: 'Inconclusive' })).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).toHaveTextContent('Endpoint 026');
+    expect(screen.getByRole('button', { name: 'Clear endpoint status filter' })).toHaveTextContent('Status: V1');
+    expect(screen.getByRole('button', { name: 'Clear V1 preflight filter' })).toHaveTextContent('Preflight: Blocked');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear V1 preflight filter' }));
+    expect(endpointRows()).toHaveLength(3);
+    expect(screen.getByRole('button', { name: 'Clear endpoint status filter' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Clear V1 preflight filter' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 026' } });
+    expect(screen.getByRole('button', { name: 'Inventoried endpoints' })).toHaveTextContent('1');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear endpoint status filter' }));
+    expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('Endpoint 026');
+    expect(screen.queryByRole('group', { name: 'Active endpoint filters' })).not.toBeInTheDocument();
+    expect(endpointRows()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Inventoried endpoints' }));
+    expect(endpointRows()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Migration summary' })).getByRole('button', { name: 'Version not confirmed' }));
+    expect(screen.getByText('Not checked: 96')).toBeVisible();
+    expect(screen.getByText('Unavailable / unverified: 1')).toBeVisible();
+    expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
+    expect(view.onCheckVersion).not.toHaveBeenCalled();
+    expect(view.onCheckVersions).not.toHaveBeenCalled();
+    expect(view.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('explains unconfirmed versions before filtering and never shows empty V1 readiness cards', async () => {
+    const rows = [record(0), record(1)];
+    vi.mocked(loadMigration).mockImplementation(async row => ({ events: [], plan: { ...plan(row), versionAttempt: {
+      ...checked(row, 'V1').versionAttempt!, state: row.id === rows[0].id ? 'Unavailable' : 'Pending',
+      httpStatus: row.id === rows[0].id ? 404 : 202,
+    } } }));
+    setup({ records: rows });
+    const breakdown = await screen.findByRole('group', { name: 'Unconfirmed version breakdown' });
+    expect(breakdown).toBeVisible();
+    expect(within(breakdown).getByText('Not checked: 2')).toBeVisible();
+    expect(within(breakdown).getByText('Unavailable / unverified: 1')).toBeVisible();
+    expect(within(breakdown).getByText('Check in progress: 1')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Preflight ready' })).not.toBeInTheDocument();
+    expect(screen.getByText('No confirmed V1 endpoints yet. Confirm endpoint versions to identify upgrade candidates.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'New · V2' }));
+    expect(breakdown).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Inventoried endpoints' }));
+    expect(breakdown).toBeVisible();
+  });
+
+  it('does not equate an all-V2 scope with verified table-level completion', async () => {
+    const row = record();
+    vi.mocked(loadMigration).mockResolvedValue({ plan: checked(row, 'V2'), events: [] });
+    setup({ records: [row], snapshot: { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: [snapshot.workspaces[0].endpoints[0]] }] } });
+    expect(await screen.findByText('No confirmed V1 endpoints in this scope. V2 does not establish table-level migration or validation.')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Preflight ready' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Complete' })).not.toBeInTheDocument();
+  });
+
+  it('does not turn unavailable inventory counts into zero-readiness or no-V1 claims', async () => {
+    const row = record();
+    vi.mocked(loadMigration).mockResolvedValue({ plan: checked(row, 'V1'), events: [] });
+    setup({ snapshot: null, records: [row], error: 'Discovery unavailable' });
+    await waitFor(() => expect(loadMigration).toHaveBeenCalled());
+    expect(screen.getByRole('button', { name: 'Legacy · V1' })).toHaveTextContent('Unavailable');
+    expect(screen.queryByRole('region', { name: 'V1 preflight assessment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/No confirmed V1 endpoints/)).not.toBeInTheDocument();
+  });
+
+  it('does not call pending, failed, uncovered or active-upgrade assessments ready', () => {
+    const row = record();
+    const ready: MigrationPlan = { ...checked(row, 'V1'), inventoryReconciled: true, preflightAt: stamp,
+      preflightEvidence: 'Supported assessment', preflightAttempt: { ...checked(row, 'V1').versionAttempt!, kind: 'preflight' },
+      tables: [{ ...newTable('dbo.required'), readiness: 'pass', evidence: 'Required table assessed' }] };
+    for (const state of ['Pending', 'Failed', 'Unavailable', 'Unmapped'] as const) {
+      expect(v1Assessment({ ...ready, preflightAttempt: { ...ready.preflightAttempt!, state } })).toBe('inconclusive');
+    }
+    expect(v1Assessment({ ...ready, tables: [] })).toBe('inconclusive');
+    expect(v1Assessment({ ...ready, preflightAttempt: { ...ready.preflightAttempt!, endpointId: id(999) } })).toBe('inconclusive');
+    expect(v1Assessment({ ...ready, operation: 'Running' })).toBe('inconclusive');
+    expect(v1Assessment(checked(row, 'V1'))).toBe('unassessed');
+  });
+
+  it('shows pending classification instead of zero versions while saved evidence is still loading', async () => {
+    const row = record();
+    let release: ((document: Awaited<ReturnType<typeof loadMigration>>) => void) | undefined;
+    vi.mocked(loadMigration).mockImplementation(() => new Promise(resolve => { release = resolve; }));
+    setup({ records: [row] });
+    expect(screen.getByRole('button', { name: 'Legacy · V1' })).toHaveTextContent('—');
+    expect(screen.getByRole('button', { name: 'Inventoried endpoints' })).toHaveTextContent('4');
+    expect(screen.queryByRole('region', { name: 'V1 preflight assessment' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
+    await act(async () => release?.({ plan: checked(row, 'V1'), events: [] }));
+    expect(screen.getByRole('button', { name: 'Legacy · V1' })).toHaveTextContent('1');
+  });
+
+  it('searches and sorts all 101 workspace endpoints with bounded 25/50 pages and matching top/bottom controls', () => {
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: Array.from({ length: 101 }, (_, i) => ({
+      ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(3, '0')}`,
+    })) }] };
+    const view = setup({ snapshot: data, workspaceView: id(1) });
+    expect(screen.queryByRole('tablist', { name: 'Migration overview sections' })).not.toBeInTheDocument();
+    expect(endpointRows()).toHaveLength(25);
+    expect(screen.getAllByRole('navigation', { name: 'Workspace endpoints pagination' })).toHaveLength(2);
+    const firstPager = screen.getAllByRole('navigation', { name: 'Workspace endpoints pagination' })[0];
+    fireEvent.click(within(firstPager).getByRole('button', { name: 'Last workspace endpoints page' }));
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).toHaveTextContent('Endpoint 100');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace endpoint page size' }), { target: { value: '50' } });
+    expect(endpointRows()).toHaveLength(50);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 100' } });
+    expect(endpointRows()).toHaveLength(1);
+    fireEvent.click(within(endpointRows()[0]).getByRole('button', { name: 'Check Version' }));
+    expect(view.onCheckVersion).toHaveBeenCalledWith(expect.objectContaining({ endpointId: id(200), workspaceId: id(1) }), undefined);
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Sort workspace endpoints' }), { target: { value: 'desc' } });
+    expect(endpointRows()[0]).toHaveTextContent('Endpoint 100');
+    expect(screen.getByRole('table', { name: 'SQL endpoints' })).not.toHaveTextContent('Workspace groups');
+    expect(screen.getAllByRole('columnheader').map(header => header.textContent)).toEqual(['SQL endpoint', 'Sync status', 'Last checked', 'Actions']);
+  });
+
+  it('merges manual identities into canonical rows and keeps workspace registration in its own table', async () => {
+    const endpoint = { ...record(), name: 'Manual endpoint label', workspaceId: null };
+    const workspace = { ...record(), id: 'workspace-record', kind: 'workspace', endpointId: null, name: 'Manual workspace label' };
+    const view = setup({ records: [endpoint, workspace] });
+    expect(endpointRows()).toHaveLength(4);
+    expect(screen.queryByText('Manual endpoint label')).not.toBeInTheDocument();
+    const row = screen.getByRole('row', { name: 'SQL endpoint AdventureWorks' });
+    expect(within(row).getByText('Manual')).toBeVisible();
+    fireEvent.click(within(row).getByRole('button', { name: 'Review AdventureWorks' }));
+    expect(view.onOpen).toHaveBeenCalledWith(endpoint);
+    chooseTab('Workspaces');
+    expect(screen.getAllByRole('row', { name: /^Workspace (?:Advisor|advisor-app|Learning)$/ })).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Review Advisor' }));
+    expect(view.onOpen).toHaveBeenCalledWith(workspace);
+    await waitFor(() => expect(loadMigration).toHaveBeenCalledTimes(2));
+  });
+
+  it('keeps unresolved registrations searchable and explicitly domain-unknown without assuming GUIDs', async () => {
+    const rows = [{ ...record(), name: 'Manual entry', workspaceId: null, endpointId: null },
+      { ...record(1), name: 'Auto entry', workspaceId: null, endpointId: null, mode: 'auto' }];
+    setup({ snapshot: null, records: rows });
+    expect(endpointRows()).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: 'Check Version' }).every(button => button.hasAttribute('disabled'))).toBe(true);
+    expect(screen.queryByText('More filters')).not.toBeInTheDocument();
+    expect(screen.queryByRole('textbox', { name: 'Search domain options', hidden: true })).not.toBeInTheDocument();
+    expect(endpointRows()).toHaveLength(2);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Manual entry' } });
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).toHaveTextContent('Manual entry');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'missing' } });
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByText(/Reading saved status/)).not.toBeInTheDocument());
+  });
+
+  it('does not assign an ambiguous endpoint ID to either similarly named workspace', async () => {
+    const ambiguous = { ...snapshot, workspaces: [snapshot.workspaces[0], { ...snapshot.workspaces[1],
+      endpoints: [{ ...snapshot.workspaces[0].endpoints[0], workspaceId: id(2) }] }] };
+    await act(async () => { setup({ snapshot: ambiguous, records: [{ ...record(), name: 'Unresolved endpoint', workspaceId: null }] }); });
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by Workspace' }));
+    expect(endpointRows()).toHaveLength(4);
+    expect(screen.getByRole('row', { name: 'SQL endpoint Unresolved endpoint' })).toHaveTextContent('Not resolved');
+  });
+
+  it('keeps estate tabs keyboard accessible and restores endpoint search when returning', () => {
+    setup();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'TPCH' } });
+    expect(endpointRows()).toHaveLength(1);
+    fireEvent.keyDown(screen.getByRole('tab', { name: /^SQL endpoints/ }), { key: 'End' });
+    expect(screen.getByRole('tab', { name: /^Capacities/ })).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('tab', { name: /^Capacities/ }), { key: 'Home' });
+    expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('TPCH');
+    expect(endpointRows()).toHaveLength(1);
+  });
+
+  it('deduplicates capacity assignments and retains workspace-reported region without inventing a state', () => {
+    const unavailable = { ...snapshot, workspaces: snapshot.workspaces.map(item => ({ ...item, capacity: null,
+      capacityError: { code: 'HTTP403', message: 'Capacity access denied', requestId: null, retryAfterSeconds: null } })) };
+    setup({ snapshot: unavailable });
+    chooseTab('Capacities');
+    expect(within(screen.getByRole('table', { name: 'Capacities' })).getAllByRole('row')).toHaveLength(2);
+    expect(screen.getByRole('table', { name: 'Capacities' })).toHaveTextContent('West US 3');
+    expect(screen.getByRole('table', { name: 'Capacities' })).toHaveTextContent('Unavailable');
+    expect(screen.queryByText('Active')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '3 workspaces' }));
+    expect(screen.getByRole('table', { name: 'Workspaces' })).toBeVisible();
+  });
+
+  it('retains incomplete-inventory warnings and links to Discovery without operational tabs', () => {
+    const view = setup({ snapshot: { ...snapshot, workspaceErrors: [{ workspace: snapshot.workspaces[0].workspace,
+      error: { code: 'HTTP403', message: 'Workspace access denied', requestId: null, retryAfterSeconds: null } }] } });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'TPCH' } });
+    expect(screen.queryByRole('tab', { name: /Discovery Issues/ })).not.toBeInTheDocument();
+    expect(screen.queryByText('Inventory has discovery findings or incomplete observations.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Endpoint list incomplete' }));
+    expect(view.onDiscovery).toHaveBeenCalledOnce();
+    expect(endpointRows()).toHaveLength(1);
+  });
+
+  it('filters by saved API version beyond the current page, never by a registration timestamp', async () => {
+    const row = record(30);
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
+      endpoints: Array.from({ length: 31 }, (_, i) => ({ ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(2, '0')}` })) }] };
+    vi.mocked(loadMigration).mockResolvedValue({ plan: checked(row, 'V1'), events: [] });
+    setup({ snapshot: data, records: [row] });
+    expect(endpointRows()).toHaveLength(25);
+    expect(loadMigration).toHaveBeenCalledTimes(1);
+    chooseStatus('V1');
+    const found = await screen.findByRole('row', { name: 'SQL endpoint Endpoint 30' });
+    expect(endpointRows()).toHaveLength(1);
+    expect(found).toHaveTextContent('V1 - Upgrade required');
+    expect(found.querySelector('time')).toHaveAttribute('dateTime', stamp);
+    expect(loadMigration).toHaveBeenCalledTimes(1);
+  });
+
+  it('requires current successful API and complete table validation for the Verified label', async () => {
+    const row = record();
+    const complete = validated(row);
+    vi.mocked(loadMigration).mockResolvedValueOnce({ plan: complete, events: [] });
+    setup({ records: [row] });
+    expect(await screen.findByText('V2 - Verified')).toBeVisible();
+    chooseStatus('Verified');
+    expect(endpointRows()).toHaveLength(1);
+  });
+
+  it('keeps partial V2 upgrades unverified', async () => {
+    const row = record();
+    vi.mocked(loadMigration).mockResolvedValueOnce({ plan: { ...checked(row, 'V2'), operation: 'Succeeded',
+      tables: [newTable('dbo.remaining')] }, events: [] });
+    setup({ records: [row] });
+    expect(await screen.findByText('V2 - Partial / unresolved')).toBeVisible();
+    expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
+  });
+
+  it('does not replace a failed evidence read with success or use updatedAt as Last checked', async () => {
+    vi.mocked(loadMigration).mockRejectedValueOnce(new Error('Evidence service unavailable'));
+    setup({ records: [record()] });
+    const alert = await within(screen.getByRole('row', { name: 'SQL endpoint AdventureWorks' })).findByRole('alert');
+    expect(alert).toHaveTextContent('Evidence service unavailable');
+    expect(screen.getByRole('row', { name: 'SQL endpoint AdventureWorks' }).querySelector('time')).toBeNull();
+    fireEvent.click(within(alert).getByRole('button', { name: 'Retry evidence' }));
+    await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument());
+    expect(within(screen.getByRole('row', { name: 'SQL endpoint AdventureWorks' })).getByText('Version not checked')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('preserves GET operation tracking for a pending version check', async () => {
+    const row = record();
+    const pending = checked(row, 'V1');
+    pending.versionAttempt = { ...pending.versionAttempt!, state: 'Pending', operationId: id(99) };
+    vi.mocked(loadMigration).mockResolvedValue({ plan: pending, events: [] });
+    const view = setup({ records: [row] });
+    fireEvent.click(await screen.findByRole('button', { name: 'Check assessment progress' }));
+    expect(view.onCheckVersion).toHaveBeenCalledWith(expect.objectContaining({ record: row }), id(99));
+  });
+
+  it('refreshes status when the durable snapshot pointer changes', async () => {
+    const row = record();
+    vi.mocked(loadMigration).mockResolvedValueOnce({ plan: checked(row, 'V1'), events: [] });
+    const view = setup({ records: [row] });
+    await screen.findByText('V1 - Upgrade required');
+    vi.mocked(loadMigration).mockResolvedValueOnce({ plan: checked(row, 'V2'), events: [] });
+    view.refresh([{ ...row, snapshotId: 'new-snapshot' }]);
+    await screen.findByText('V2 - Validation required');
+    expect(screen.queryByText('V1 - Upgrade required')).not.toBeInTheDocument();
+    expect(loadMigration).toHaveBeenCalledTimes(2);
+  });
+
+  it('rejects saved version evidence for a different endpoint instead of showing its status', async () => {
+    const row = record();
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...checked(row, 'V2'), endpointId: id(999) }, events: [] });
+    setup({ records: [row] });
+    expect(await within(screen.getByRole('row', { name: 'SQL endpoint AdventureWorks' })).findByRole('alert')).toHaveTextContent('different inventory scope');
+    expect(screen.queryByText('V2 - Validation required')).not.toBeInTheDocument();
+  });
+
+  it('bounds a 61,001-endpoint estate to 25 rows, searches the full estate, and optionally groups without disclosures', () => {
+    const large: DiscoverySnapshot = { ...snapshot, scannedWorkspaces: 3001, totalWorkspaces: 3001,
+      workspaces: Array.from({ length: 3001 }, (_, i) => ({ ...snapshot.workspaces[0],
+        workspace: { ...snapshot.workspaces[0].workspace, id: id(i + 1), displayName: `Workspace ${String(i).padStart(4, '0')}` },
+        endpoints: Array.from({ length: i === 3000 ? 1001 : 20 }, (_, j) => ({ ...snapshot.workspaces[0].endpoints[0],
+          id: id(j + 10000), workspaceId: id(i + 1), displayName: i === 3000 ? `SQL endpoint ${String(j).padStart(4, '0')}` : `Endpoint ${j}` })) })) };
+    const view = setup({ snapshot: large });
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by Workspace' }));
+    expect(screen.getByRole('tab', { name: 'SQL endpoints (61001)' })).toHaveTextContent('61,001');
+    expect(endpointRows()).toHaveLength(25);
+    expect(screen.getAllByRole('button', { name: 'Check Version' })).toHaveLength(25);
+    expect(loadMigration).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Last sql endpoints page' }));
+    expect(endpointRows()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Review SQL endpoint 1000' }));
+    expect(view.onSelect).toHaveBeenLastCalledWith(large.workspaces[3000].endpoints[1000], large.workspaces[3000].workspace, stamp);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'SQL endpoint 1000' } });
+    expect(endpointRows()).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Toggle workspace Workspace 3000' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by Workspace' }));
+    expect(screen.getByRole('button', { name: 'Toggle workspace Workspace 3000' })).toBeVisible();
+  });
+
+  it('exposes every filter directly with consistent inline labels', () => {
+    setup();
+    const toolbar = screen.getByRole('group', { name: 'Inventory filters' });
+    expect(within(toolbar).getByRole('textbox', { name: 'Search discovered inventory' })).toBeVisible();
+    for (const label of ['Workspace', 'Status', 'Capacity', 'Tag']) {
+      expect(within(toolbar).getByText(`${label}: All`, { selector: 'summary span' })).toBeVisible();
+    }
+    expect(screen.queryByText('More filters')).not.toBeInTheDocument();
+  });
+
+  it('hides the duplicate workspace column, anchors groups with metadata, and collapses only the selected workspace', () => {
+    const view = setup();
+    expect(screen.getByRole('switch', { name: 'Group by Workspace' })).toHaveAttribute('aria-checked', 'true');
+    const group = screen.getByRole('article', { name: 'Workspace group Advisor' });
+    const table = within(group).getByRole('table', { name: 'SQL endpoints in Advisor' });
+    expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['SQL endpoint', 'Sync status', 'Last checked', 'Actions']);
+    expect(screen.getByText('Sync status', { selector: 'div' })).toBeVisible();
+    expect(within(screen.getByRole('row', { name: 'SQL endpoint TPCH' })).getAllByRole('cell')).toHaveLength(4);
+    const toggle = screen.getByRole('button', { name: 'Toggle workspace Advisor' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveTextContent('2 endpoints');
+    expect(group).toHaveTextContent('Analytics capacity');
+    expect(group).toHaveTextContent('F64');
+    expect(group).toHaveTextContent('West US 3');
+    expect(within(group).getByTitle('Capacity state: Active')).toHaveTextContent('Active');
+    expect(within(group).queryByLabelText('Migration summary for Advisor')).not.toBeInTheDocument();
+    expect(within(group).queryByText(/0 verified/)).not.toBeInTheDocument();
+    expect(within(table).queryByText('Auto')).not.toBeInTheDocument();
+    const fabric = within(group).getByRole('link', { name: 'Open Advisor workspace in Fabric' });
+    expect(fabric).toHaveAttribute('href', `https://app.fabric.microsoft.com/groups/${id(1)}/list`);
+    expect(fabric).toHaveAttribute('target', '_blank');
+    expect(within(table).getAllByRole('button', { name: /^Review / })).toHaveLength(2);
+    expect(screen.getAllByRole('article', { name: /^Workspace group / })).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'View workspace Advisor' }));
+    expect(view.onWorkspace).toHaveBeenCalledWith(snapshot.workspaces[0]);
+    fireEvent.click(toggle);
+    expect(within(group).getByLabelText('Migration summary for Advisor')).toHaveTextContent('2 not checked');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('row', { name: 'SQL endpoint TPCH' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('row', { name: 'SQL endpoint AdventureWorks' })).not.toBeInTheDocument();
+    expect(within(group).queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'SQL endpoint Warehouse advisor' })).toBeVisible();
+    fireEvent.click(toggle);
+    expect(endpointRows()).toHaveLength(4);
+    fireEvent.click(screen.getByRole('switch', { name: 'Group by Workspace' }));
+    const flat = screen.getByRole('table', { name: 'SQL endpoints' });
+    expect(within(flat).getAllByRole('columnheader')).toHaveLength(5);
+    expect(within(flat).getByRole('columnheader', { name: 'Workspace' })).toBeVisible();
+    expect(screen.queryByRole('article', { name: /^Workspace group / })).not.toBeInTheDocument();
+  });
+
+  it('counts a full filtered workspace across pages while retaining the 25-endpoint rendering bound', () => {
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
+      endpoints: Array.from({ length: 31 }, (_, i) => ({ ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${i}` })) }] };
+    setup({ snapshot: data });
+    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('31 endpoints');
+    expect(endpointRows()).toHaveLength(25);
+    fireEvent.click(screen.getByRole('button', { name: 'Next sql endpoints page' }));
+    expect(endpointRows()).toHaveLength(6);
+    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('31 endpoints');
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 30' } });
+    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('1 endpoint');
+  });
+
+  it('removes identifier disclosures from rows while preserving full-ID search and actions', () => {
+    const view = setup();
+    expect(screen.queryByLabelText('Identifiers for TPCH')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: id(101) } });
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).not.toHaveTextContent(id(101));
+    fireEvent.click(within(endpointRows()[0]).getByRole('button', { name: 'Review TPCH' }));
+    expect(view.onSelect).toHaveBeenCalledWith(snapshot.workspaces[0].endpoints[1], snapshot.workspaces[0].workspace, stamp);
+  });
+
+  it('pages searchable workspace options without building thousands of native options', () => {
+    const data = { ...snapshot, workspaces: Array.from({ length: 60 }, (_, i) => ({
+      ...snapshot.workspaces[0], workspace: { ...snapshot.workspaces[0].workspace, id: id(i + 1), displayName: `Workspace ${i}` },
+      endpoints: [{ ...snapshot.workspaces[0].endpoints[0], workspaceId: id(i + 1) }],
+    })) };
+    setup({ snapshot: data });
+    const search = screen.getByRole('textbox', { name: 'Search workspace options', hidden: true });
+    const disclosure = search.closest('details')!;
+    fireEvent.click(disclosure.querySelector('summary')!);
+    expect(within(screen.getByRole('list', { name: 'Workspace options' })).getAllByRole('listitem')).toHaveLength(10);
+    fireEvent.click(screen.getByRole('button', { name: 'Next workspace options page' }));
+    fireEvent.change(search, { target: { value: id(60) } });
+    fireEvent.click(screen.getByRole('button', { name: `Workspace 59 ${id(60)}` }));
+    expect(disclosure.open).toBe(false);
+    expect(document.activeElement).toBe(disclosure.querySelector('summary'));
+    expect(endpointRows()).toHaveLength(1);
+    expect(screen.getByRole('article', { name: 'Workspace group Workspace 59' })).toContainElement(endpointRows()[0]);
+    expect(document.querySelectorAll('option').length).toBe(0);
+  });
+
+  it('reads the entire summary scope with at most four simultaneous requests while rendering 25 rows', async () => {
+    const rows = Array.from({ length: 50 }, (_, i) => record(i));
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: rows.map(row => ({
+      ...snapshot.workspaces[0].endpoints[0], id: row.endpointId!, displayName: row.name,
+    })) }] };
+    let active = 0, peak = 0;
+    const pending: (() => void)[] = [];
+    vi.mocked(loadMigration).mockImplementation(row => new Promise(resolve => {
+      active++; peak = Math.max(peak, active);
+      pending.push(() => { active--; resolve({ plan: plan(row), events: [] }); });
+    }));
+    setup({ snapshot: data, records: rows });
+    expect(loadMigration).toHaveBeenCalledTimes(4);
+    await act(async () => { while (pending.length) { pending.shift()!(); await Promise.resolve(); } });
+    await waitFor(() => expect(loadMigration).toHaveBeenCalledTimes(50));
+    expect(peak).toBe(4);
+    expect(endpointRows()).toHaveLength(25);
+  });
+
+  it('keeps the four-request bound when filters change while prior reads are still pending', async () => {
+    const rows = Array.from({ length: 10 }, (_, i) => record(i));
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: rows.map(row => ({
+      ...snapshot.workspaces[0].endpoints[0], id: row.endpointId!, displayName: row.name,
+    })) }] };
+    let active = 0, peak = 0;
+    const pending: (() => void)[] = [];
+    vi.mocked(loadMigration).mockImplementation(row => new Promise(resolve => {
+      active++; peak = Math.max(peak, active);
+      pending.push(() => { active--; resolve({ plan: plan(row), events: [] }); });
+    }));
+    setup({ snapshot: data, records: rows });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 9' } });
+    expect(loadMigration).toHaveBeenCalledTimes(4);
+    await act(async () => pending.splice(0).forEach(resolve => resolve()));
+    expect(loadMigration).toHaveBeenCalledTimes(5);
+    await act(async () => pending.splice(0).forEach(resolve => resolve()));
+    expect(peak).toBe(4);
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).toHaveTextContent('Version not checked');
+  });
+
+  it('separates unchecked, unavailable, and migration follow-up statuses across all pages', async () => {
+    const rows = [record(), record(1), record(30), record(29)];
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
+      endpoints: Array.from({ length: 31 }, (_, i) => ({ ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(2, '0')}` })) }] };
+    vi.mocked(loadMigration).mockImplementation(async row => ({
+      plan: row.id === rows[0].id ? validated(row) : row.id === rows[1].id ? checked(row, 'V2') : row.id === rows[3].id ? {
+        ...plan(row), versionAttempt: { ...checked(row, 'V2').versionAttempt!, state: 'Unavailable' },
+      } : {
+        ...checked(row, 'V2'), preflightAttempt: { ...checked(row, 'V2').versionAttempt!, kind: 'preflight', state: 'Failed' },
+        tables: [{ ...newTable('dbo.blocked'), readiness: 'fail', freshness: 'fail' }],
+      }, events: [],
+    }));
+    setup({ snapshot: data, records: rows });
+    await screen.findByText('V2 - Verified');
+    chooseStatus('Migration follow-up');
+    await waitFor(() => expect(loadMigration).toHaveBeenCalledWith(rows[2]));
+    await waitFor(() => expect(screen.getByText('1-2 of 2 sql endpoints')).toBeVisible());
+    expect(screen.queryByRole('row', { name: 'SQL endpoint Endpoint 00' })).not.toBeInTheDocument();
+    expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 01' })).toHaveTextContent('Validation pending');
+    const failed = screen.getByRole('row', { name: 'SQL endpoint Endpoint 30' });
+    expect(failed).toHaveTextContent('Preflight check failed');
+    expect(failed).toHaveTextContent('Preflight blockers');
+    expect(failed).toHaveTextContent('Validation checks failed');
+    expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
+    chooseStatus('Check unavailable');
+    await waitFor(() => expect(screen.getByText('1-1 of 1 sql endpoints')).toBeVisible());
+    expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 29' })).toHaveTextContent('Version API unavailable');
+    chooseStatus('Not checked');
+    await waitFor(() => expect(screen.getByText('27 of 31 endpoints match')).toBeVisible());
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    expect(screen.getByText('1-25 of 31 sql endpoints')).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Endpoint attention view' })).not.toBeInTheDocument();
+  });
+
+  it('keeps unread off-page evidence explicit in workspace summaries and mixed origins visible on children', () => {
+    const row = record(30);
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
+      endpoints: Array.from({ length: 31 }, (_, i) => ({ ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(2, '0')}` })) }] };
+    setup({ snapshot: data, records: [row] });
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace Advisor' }));
+    expect(screen.getByLabelText('Migration summary for Advisor')).toHaveTextContent('30 not checked');
+    expect(screen.getByLabelText('Migration summary for Advisor')).toHaveTextContent('1 evidence unread');
+    expect(loadMigration).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace Advisor' }));
+    expect(screen.getByText('Mixed origins')).toBeVisible();
+    expect(within(endpointRows()[0]).getByText('Auto')).toBeVisible();
+  });
+
+  it('keeps known capacity state separate from verified migration status', async () => {
+    const row = record();
+    const item = snapshot.workspaces[0];
+    const data = { ...snapshot, workspaces: [{ ...item, endpoints: [item.endpoints[0]], capacity: { ...item.capacity!, state: 'Paused' } }] };
+    vi.mocked(loadMigration).mockResolvedValue({ plan: validated(row), events: [] });
+    setup({ snapshot: data, records: [row] });
+    await screen.findByText('V2 - Verified');
+    chooseStatus('Verified');
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).toHaveTextContent('V2 - Verified');
+    expect(endpointRows()[0]).toHaveTextContent('Capacity state: Paused');
+    expect(screen.queryByText('Capacity unavailable')).not.toBeInTheDocument();
+  });
+
+  it('filters parent domains including descendants and distinguishes explicit unassignment from older unknown observations', () => {
+    const parent = { id: id(800), displayName: 'Finance', description: '', parentDomainId: null };
+    const child = { id: id(801), displayName: 'Reporting', description: '', parentDomainId: parent.id };
+    const data = { ...snapshot, domains: [parent, child], workspaces: [
+      { ...snapshot.workspaces[0], workspace: { ...snapshot.workspaces[0].workspace, domainId: parent.id }, domain: parent, domainPath: [parent] },
+      { ...snapshot.workspaces[1], workspace: { ...snapshot.workspaces[1].workspace, domainId: child.id }, domain: child, domainPath: [parent, child] },
+      { ...snapshot.workspaces[2], workspace: { ...snapshot.workspaces[2].workspace, domainId: null }, domain: null, domainPath: [] },
+      { ...snapshot.workspaces[2], workspace: { ...snapshot.workspaces[2].workspace, id: id(4), displayName: 'Older snapshot' },
+        endpoints: [{ ...snapshot.workspaces[2].endpoints[0], workspaceId: id(4) }] },
+    ] };
+    setup({ snapshot: data });
+    const search = screen.getByRole('textbox', { name: 'Search domain options', hidden: true });
+    const disclosure = search.closest('details')!;
+    const choose = (name: string, value: string) => {
+      fireEvent.click(disclosure.querySelector('summary')!);
+      fireEvent.click(within(disclosure).getByRole('button', { name: `${name} ${value}` }));
+    };
+    choose('Finance', parent.id);
+    expect(endpointRows()).toHaveLength(3);
+    expect(screen.getAllByRole('article', { name: /^Workspace group / })).toHaveLength(2);
+    expect(screen.getByText(/Domain filter includes subdomains/)).toBeVisible();
+    expect(screen.getByText('Finance / Reporting', { selector: 'span.truncate' })).toBeVisible();
+    expect(within(disclosure).queryByRole('button', { name: /Unknown \/ unavailable/ })).not.toBeInTheDocument();
+    choose('No domain assigned (1)', 'unassigned');
+    expect(endpointRows()).toHaveLength(1);
+    expect(screen.queryByText('Domain: Unassigned')).not.toBeInTheDocument();
+    fireEvent.click(disclosure.querySelector('summary')!);
+    fireEvent.click(within(disclosure).getByRole('button', { name: 'All' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Older snapshot' } });
+    expect(endpointRows()).toHaveLength(1);
+    expect(screen.getByRole('article', { name: 'Workspace group Older snapshot' })).toBeVisible();
+    expect(screen.queryByRole('textbox', { name: 'Search mode options', hidden: true })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    chooseTab('Domains');
+    expect(screen.getByRole('tab', { name: 'Domains (2)' })).toBeVisible();
+    const domainRows = screen.getByRole('table', { name: 'Assigned domains' }).querySelectorAll('tbody tr');
+    expect(domainRows).toHaveLength(2);
+    expect(domainRows[0]).toHaveTextContent('Finance');
+    expect(within(domainRows[0] as HTMLElement).getAllByRole('cell').map(cell => cell.textContent).slice(1, 3)).toEqual(['2', '3']);
+    fireEvent.click(within(domainRows[0] as HTMLElement).getByRole('button', { name: 'View workspaces' }));
+    expect(screen.getByRole('tab', { name: /^Workspaces/ })).toHaveAttribute('aria-selected', 'true');
+    expect(within(screen.getByRole('table', { name: 'Workspaces' })).getAllByRole('row')).toHaveLength(3);
+  });
+
+  it('surfaces unavailable domain discovery without relabeling verified migration as failed or unassigned', async () => {
+    const failure = { code: 'HTTP403', message: 'Domain.Read.All is required', requestId: 'domain-trace', retryAfterSeconds: null };
+    const item = snapshot.workspaces[0];
+    vi.mocked(loadMigration).mockResolvedValue({ plan: validated(record()), events: [] });
+    setup({ records: [record()], snapshot: { ...snapshot, domainError: failure, domains: [], workspaces: [{
+      ...item, workspace: { ...item.workspace, domainId: id(800) }, endpoints: [item.endpoints[0]],
+      domain: null, domainPath: [], domainError: failure,
+    }] } });
+    expect(await screen.findByText('V2 - Verified')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByText('Domain: Name unavailable')).not.toBeInTheDocument();
+    expect(screen.queryByText('Domain: Unassigned')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Endpoint list incomplete' })).not.toBeInTheDocument();
+  });
+});

@@ -1,0 +1,10 @@
+{
+  "version": "2026.11.16-r10",
+  "releasedAt": "2026-11-16",
+  "notes": [
+    "Made relevant version and V1 preflight breakdowns visible by default without selecting a scorecard.",
+    "Added clear guidance for scopes with unconfirmed versions or no confirmed V1 endpoints instead of irrelevant zero-readiness cards.",
+    "Made scorecards filter endpoints only, with removable status and preflight chips that preserve the remaining inventory scope.",
+    "Upgrade execution and response-based verification remain disabled pending API integration."
+  ]
+}

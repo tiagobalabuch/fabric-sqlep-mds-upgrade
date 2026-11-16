@@ -1,0 +1,1106 @@
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import App from '@/App';
+import { listMigrations, loadMigration, saveMigration } from '@/services/migration-store';
+import { initialPlan, newTable } from '@/lib/migration';
+import { resolvedRegistration } from '@/services/discovery-store';
+import type { DiscoveryIssue, DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
+import type { DiscoverySnapshot, WorkspaceInventory } from '@/services/fabric-discovery';
+import { ItemOverview } from '@/components/ItemOverview';
+import { runMigrationAssessment } from '@/services/migration-assessment';
+import { acknowledgeIssue, listIssuePage, loadIssueSummary } from '@/services/discovery-issues';
+import type { AssessmentResult } from '@rayfin-app/shared';
+import { appRelease, supportDetails } from '@/lib/app-release';
+
+vi.mock('@/services/migration-assessment', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/migration-assessment')>(), runMigrationAssessment: vi.fn(),
+}));
+
+const discovery = vi.hoisted(() => ({ enqueue: vi.fn(async () => {}), reload: vi.fn(async () => {}), stop: vi.fn(),
+  runs: [] as DiscoveryRun[], snapshot: undefined as DiscoverySnapshot | undefined, running: false, loading: false, error: '' }));
+vi.mock('@/hooks/use-persistent-discovery', () => ({ usePersistentDiscovery: () => discovery }));
+vi.mock('@/services/discovery-store', async importOriginal => ({
+  ...await importOriginal<typeof import('@/services/discovery-store')>(),
+  resolvedRegistration: vi.fn(),
+  getDiscoveryRun: vi.fn(async (id: string) => discovery.runs.find(run => run.id === id)),
+  listDiscoveryPage: vi.fn(async () => ({ items: discovery.runs.slice(0, 10), hasNextPage: discovery.runs.length > 10, endCursor: 'next' })),
+  countDiscoveryRuns: vi.fn(async () => discovery.runs.length),
+}));
+vi.mock('@/services/discovery-issues', () => ({ listIssuePage: vi.fn(async () => ({ items: [], hasNextPage: false })), acknowledgeIssue: vi.fn(),
+  loadIssueSummary: vi.fn(async () => ({ unreviewed: 0, unresolved: 0 })), resolveIssue: vi.fn(), reopenIssue: vi.fn() }));
+
+vi.mock('@/services/migration-store', () => ({
+  listMigrations: vi.fn(async () => []),
+  loadMigration: vi.fn(),
+  saveMigration: vi.fn(),
+  parseDocument: vi.fn(),
+}));
+
+async function blurAndSave(label: string) {
+  fireEvent.blur(screen.getByLabelText(label));
+  await waitFor(() => expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent(/^Saved$/));
+}
+
+function addExisting(label: string) {
+  fireEvent.click(screen.getByText('Add existing', { selector: 'summary' }));
+  fireEvent.click(screen.getByRole('button', { name: label }));
+}
+
+describe('migration cockpit', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('IntersectionObserver', class { observe() {} disconnect() {} });
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
+    Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: vi.fn(() => ({ cancel: vi.fn() })) });
+    vi.mocked(runMigrationAssessment).mockReset();
+    vi.mocked(loadMigration).mockReset();
+    vi.mocked(loadMigration).mockImplementation(async record => ({ plan: { ...initialPlan, name: record.name,
+      kind: record.kind === 'workspace' ? 'workspace' : 'endpoint', workspaceId: record.workspaceId || '', endpointId: record.endpointId || '' }, events: [] }));
+    discovery.snapshot = undefined;
+    discovery.runs = [];
+    vi.mocked(loadIssueSummary).mockResolvedValue({ unreviewed: 0, unresolved: 0 });
+    vi.mocked(listIssuePage).mockResolvedValue({ items: [], hasNextPage: false });
+    vi.mocked(listMigrations).mockResolvedValue([]);
+    vi.mocked(saveMigration).mockImplementation(async ({ plan }, existing) => ({
+      id: existing?.id ?? 'record', name: plan.name || plan.endpointId || plan.workspaceId,
+      workspaceId: plan.workspaceId || null, endpointId: plan.endpointId || null, kind: plan.kind,
+      mode: existing?.mode || plan.mode || 'manual',
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: new Date().toISOString(), owner_id: 'owner',
+    }));
+  });
+
+  it('does not turn acknowledged metadata findings into an actionable discovery indicator', async () => {
+    vi.mocked(loadIssueSummary).mockResolvedValue({ unreviewed: 0, unresolved: 1 });
+    const failure = { code: 'Forbidden', message: 'Capacity permission unavailable', requestId: null, retryAfterSeconds: null };
+    discovery.snapshot = { startedAt: '2026-11-15T10:00:00Z', completedAt: '2026-11-15T10:01:00Z',
+      scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [], workspaces: [{
+        workspace: { id: '00000000-0000-0000-0000-000000000001', displayName: 'Workspace', description: '', type: 'Workspace', tags: [],
+          capacityId: '00000000-0000-0000-0000-000000000002', capacityRegion: null },
+        endpoints: [], endpointState: 'complete', endpointError: null, capacity: null, capacityError: failure,
+      }] };
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', expect.stringContaining('No findings need review.')));
+    expect(screen.getByRole('button', { name: 'Open Discovery' }).querySelector('.text-warning')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Endpoint list incomplete' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+    expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible();
+    expect(discovery.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('keeps estate, discovery and guide in one header and exposes the playbook through dismissible Help', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { level: 1, name: 'Migration overview' });
+    expect(screen.queryByRole('complementary')).not.toBeInTheDocument();
+    const header = screen.getByRole('banner', { name: 'Application header' });
+    const navigation = within(header).getByRole('navigation', { name: 'Main navigation' });
+    expect(screen.getAllByRole('navigation', { name: 'Main navigation' })).toHaveLength(1);
+    expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
+    expect(screen.queryByText('METADATA SYNC, IN FOCUS.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Explore your SQL endpoints by workspace and domain/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Open Discovery' })).toBeVisible();
+    fireEvent.click(screen.getByText('Add existing', { selector: 'summary' }));
+    expect(screen.getByRole('button', { name: 'Add existing workspace' })).toBeVisible();
+    fireEvent.keyDown(screen.getByText('Add existing', { selector: 'summary' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Add existing workspace' })).not.toBeVisible();
+    expect(within(navigation).getByRole('button', { name: 'Discovery' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Rediscover' })).not.toBeInTheDocument();
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Discovery' }));
+    expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Rediscover' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Issues' })).toBeVisible();
+    expect(screen.queryByText('METADATA SYNC, IN FOCUS.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Migration overview' })).toBeVisible();
+    expect(screen.getByText('MD SyncLens Help')).not.toBeVisible();
+    expect(screen.queryByText('Every table counts.')).not.toBeInTheDocument();
+    const help = screen.getByLabelText('Migration help');
+    fireEvent.click(help);
+    const helpPanel = screen.getByRole('region', { name: 'MD SyncLens Help' });
+    expect(helpPanel).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Open migration documentation' })).toHaveAttribute('href', 'https://learn.microsoft.com/fabric/data-engineering/sql-analytics-endpoint-metadata-sync');
+    fireEvent.click(within(helpPanel).getByText('Permissions & API prerequisites', { selector: 'summary' }));
+    expect(within(helpPanel).getByRole('link', { name: 'Workspace & item permissions' })).toHaveAttribute('href', 'https://learn.microsoft.com/fabric/security/permission-model');
+    expect(within(helpPanel).getByRole('link', { name: 'API scopes & reference requirements' })).toHaveAttribute('href', 'https://learn.microsoft.com/rest/api/fabric/articles/scopes');
+    expect(helpPanel).toHaveTextContent('signing in alone does not establish access');
+    expect(within(helpPanel).queryByRole('link', { name: /Report an issue|Feedback/ })).not.toBeInTheDocument();
+    fireEvent.keyDown(help, { key: 'Escape' });
+    expect(helpPanel).not.toBeVisible();
+    expect(help).toHaveFocus();
+    fireEvent.click(help);
+    fireEvent.click(screen.getByRole('button', { name: 'Close migration help' }));
+    expect(helpPanel).not.toBeVisible();
+    expect(help).toHaveFocus();
+    fireEvent.click(help);
+    fireEvent.pointerDown(screen.getByRole('heading', { level: 1, name: 'Migration overview' }));
+    expect(helpPanel).not.toBeVisible();
+    fireEvent.click(help);
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Migration guide' }));
+    expect(helpPanel).not.toBeVisible();
+    expect(screen.getByRole('heading', { level: 1, name: 'Migration guide' })).toBeVisible();
+    expect(screen.queryByText('METADATA SYNC, IN FOCUS.')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Guide execution scope')).not.toBeInTheDocument();
+    expect(screen.queryByText(/An operational runbook, not a readiness certificate/)).not.toBeInTheDocument();
+    expect(within(navigation).getByRole('button', { name: 'Migration guide' })).toHaveAttribute('aria-current', 'page');
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Migration overview' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'Migration overview' })).toBeVisible();
+    expect(saveMigration).not.toHaveBeenCalled();
+    expect(discovery.enqueue).not.toHaveBeenCalled();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it('shows the deployed release on every page and opens focused, dismissible support details without customer data', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      render(<App />);
+      await screen.findByRole('heading', { level: 1, name: 'Migration overview' });
+      const footer = screen.getByRole('contentinfo', { name: 'Application information' });
+      fireEvent.click(within(footer).getByRole('button', { name: `MD SyncLens · Release ${appRelease.version}` }));
+      expect(screen.getByLabelText('Migration help')).toHaveFocus();
+      const about = screen.getByRole('region', { name: 'About MD SyncLens' });
+      expect(about).toHaveTextContent(appRelease.buildId);
+      expect(within(about).getByText(appRelease.buildId)).not.toBeVisible();
+      expect(within(about).getByText(appRelease.builtAt)).not.toBeVisible();
+      expect(within(about).getByText('Release date (UTC)')).not.toBeVisible();
+      fireEvent.click(within(about).getByText('Technical build details', { selector: 'summary' }));
+      expect(within(about).getByText(appRelease.buildId)).toBeVisible();
+      expect(within(about).getByText(appRelease.builtAt)).toBeVisible();
+      fireEvent.click(within(about).getByText('Release notes', { selector: 'summary' }));
+      expect(within(about).getByText(appRelease.notes[0])).toBeVisible();
+      fireEvent.click(within(about).getByRole('button', { name: 'Copy support details' }));
+      expect(await within(about).findByRole('status')).toHaveTextContent('Support details copied.');
+      expect(writeText).toHaveBeenCalledWith(supportDetails());
+      expect(writeText.mock.calls[0][0]).not.toMatch(/UpdadeSQLEPV2|workspace|endpoint|token|owner/i);
+      fireEvent.keyDown(screen.getByLabelText('Migration help'), { key: 'Escape' });
+      expect(about).not.toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Migration guide' }));
+      expect(within(footer).getByRole('button', { name: `MD SyncLens · Release ${appRelease.version}` })).toBeVisible();
+      await act(async () => { fireEvent.click(screen.getByRole('button', { name: /^Discovery$/ })); });
+      expect(within(footer).getByRole('button', { name: `MD SyncLens · Release ${appRelease.version}` })).toBeVisible();
+      expect(saveMigration).not.toHaveBeenCalled();
+      expect(runMigrationAssessment).not.toHaveBeenCalled();
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('clears stale copy success and reports clipboard failure with a retry and manual-copy path', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error('Denied')).mockResolvedValueOnce(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      render(<App />);
+      await screen.findByRole('heading', { level: 1, name: 'Migration overview' });
+      fireEvent.click(screen.getByLabelText('Migration help'));
+      const about = screen.getByRole('region', { name: 'About MD SyncLens' });
+      const copy = within(about).getByRole('button', { name: 'Copy support details' });
+      fireEvent.click(copy);
+      await within(about).findByRole('status');
+      fireEvent.click(copy);
+      expect(await within(about).findByRole('alert')).toHaveTextContent(/clipboard permissions.*expand Technical build details to copy manually/);
+      expect(within(about).queryByRole('status')).not.toBeInTheDocument();
+      fireEvent.click(copy);
+      await within(about).findByRole('status');
+      expect(within(about).queryByRole('alert')).not.toBeInTheDocument();
+    } finally {
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('ignores dismissed clipboard results and keeps confirmation for 1.5 seconds after the latest copy', async () => {
+    const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+    let finishDismissed!: () => void;
+    const writeText = vi.fn().mockImplementationOnce(() => new Promise<void>(resolve => { finishDismissed = resolve; }))
+      .mockRejectedValueOnce(new Error('Denied')).mockResolvedValue(undefined);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    try {
+      render(<App />);
+      await screen.findByRole('heading', { level: 1, name: 'Migration overview' });
+      const help = screen.getByLabelText('Migration help');
+      fireEvent.click(help);
+      fireEvent.click(screen.getByRole('button', { name: 'Copy support details' }));
+      expect(screen.getByRole('button', { name: 'Copying support details...' })).toBeDisabled();
+      fireEvent.keyDown(help, { key: 'Escape' });
+      fireEvent.click(help);
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copy support details' })));
+      expect(screen.getByRole('alert')).toHaveTextContent('Could not copy support details');
+      await act(async () => finishDismissed());
+      expect(screen.getByRole('alert')).toBeVisible();
+      expect(screen.queryByRole('button', { name: 'Copied' })).not.toBeInTheDocument();
+      vi.useFakeTimers();
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copy support details' })));
+      expect(screen.getByRole('button', { name: 'Copied' })).toHaveClass('text-success');
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copied' })));
+      await act(async () => vi.advanceTimersByTimeAsync(1499));
+      expect(screen.getByRole('button', { name: 'Copied' })).toBeEnabled();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByRole('button', { name: 'Copy support details' })).toBeEnabled();
+      expect(screen.queryByRole('status')).not.toBeInTheDocument();
+      expect(saveMigration).not.toHaveBeenCalled();
+      expect(runMigrationAssessment).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+      if (descriptor) Object.defineProperty(navigator, 'clipboard', descriptor);
+      else Reflect.deleteProperty(navigator, 'clipboard');
+    }
+  });
+
+  it('removes the overview attention mark after the final persisted acknowledgement and restores it when marked unreviewed', async () => {
+    let acknowledged = false;
+    const finding: DiscoveryIssue = { id: 'finding', kind: 'capacity', resourceId: 'capacity', area: 'Capacity unavailable', code: 'HTTP403',
+      message: 'Capacity access denied', affectedItems: JSON.stringify([{ id: 'workspace', name: 'Workspace' }]),
+      firstSeenAt: '2026-11-15T10:00:00Z', lastSeenAt: '2026-11-15T10:01:00Z', lastRunId: null,
+      acknowledgedAt: '', resolvedAt: '', owner_id: 'owner' };
+    vi.mocked(loadIssueSummary).mockImplementation(async () => ({ unreviewed: acknowledged ? 0 : 1, unresolved: 1 }));
+    vi.mocked(listIssuePage).mockImplementation(async filter => ({
+      items: filter.state === 'unreviewed' && acknowledged ? [] : [{ ...finding, acknowledgedAt: acknowledged ? finding.lastSeenAt : '' }], hasNextPage: false,
+    }));
+    vi.mocked(acknowledgeIssue).mockImplementation(async (_id, value) => { acknowledged = value; return finding; });
+    render(<App />);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', '1 finding needs review.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge issue' }));
+    await screen.findByText(/Finding acknowledged/);
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' }).querySelector('.text-warning')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', expect.stringContaining('acknowledged findings remain unresolved'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+    fireEvent.change(screen.getByRole('combobox', { name: 'Issue review state' }), { target: { value: 'unresolved' } });
+    fireEvent.click(await screen.findByRole('button', { name: 'Mark unreviewed' }));
+    await screen.findByText('Finding returned to Needs review.');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', '1 finding needs review.'));
+  });
+
+  it.each(['complete', 'cancel', 'save-failure'])('preserves queued version trace safety: %s', async mode => {
+    const cancel = mode === 'cancel';
+    const workspaceId = '00000000-0000-0000-0000-000000000001';
+    const endpointIds = ['00000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-000000000003'];
+    discovery.snapshot = { startedAt: '2026-11-15T10:00:00Z', completedAt: '2026-11-15T10:01:00Z',
+      scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [], workspaces: [{
+        workspace: { id: workspaceId, displayName: 'Workspace', description: '', type: 'Workspace', capacityId: null, capacityRegion: null, tags: [] },
+        endpoints: endpointIds.map((id, index) => ({ id, workspaceId, displayName: `Endpoint ${index}`, description: '', tags: [] })),
+        endpointState: 'complete', endpointError: null, capacity: null, capacityError: null,
+      }] };
+    const documents = new Map<string, Parameters<typeof saveMigration>[0]>();
+    vi.mocked(saveMigration).mockImplementation(async (document, existing) => {
+      if (mode === 'save-failure' && document.plan.versionAttempt?.state === 'Unavailable') throw new Error('Final trace write denied');
+      const saved = { id: existing?.id || document.plan.endpointId, name: document.plan.name, workspaceId,
+        endpointId: document.plan.endpointId, kind: 'endpoint', mode: 'auto', snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+      documents.set(saved.id, document);
+      return saved;
+    });
+    vi.mocked(loadMigration).mockImplementation(async record => documents.get(record.id)!);
+    let finishFirst!: (result: AssessmentResult) => void;
+    vi.mocked(runMigrationAssessment).mockImplementationOnce(() => new Promise(resolve => { finishFirst = resolve; }));
+    vi.mocked(runMigrationAssessment).mockImplementation(async plan => ({
+      attempt: { kind: 'version', workspaceId, endpointId: plan.endpointId, requestedAt: '2026-11-15T10:01:00Z',
+        observedAt: '2026-11-15T10:01:01Z', state: 'Unavailable', message: 'API unavailable', httpStatus: 404,
+        requestId: null, operationId: null, retryAfterSeconds: null }, version: null, tables: null,
+    }));
+    render(<App />);
+    const start = await screen.findByRole('button', { name: 'Check unchecked versions (2)' });
+    await waitFor(() => expect(start).toBeEnabled());
+    fireEvent.click(start); fireEvent.click(screen.getByRole('button', { name: 'Start version checks' }));
+    await waitFor(() => expect(runMigrationAssessment).toHaveBeenCalledOnce());
+    if (cancel) fireEvent.click(screen.getByRole('button', { name: 'Cancel pending checks' }));
+    await act(async () => finishFirst({ attempt: { kind: 'version', workspaceId, endpointId: endpointIds[0],
+      requestedAt: '2026-11-15T10:01:00Z', observedAt: '2026-11-15T10:01:01Z', state: 'Unavailable', message: 'API unavailable',
+      httpStatus: 404, requestId: null, operationId: null, retryAfterSeconds: null }, version: null, tables: null }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Cancel pending checks' })).not.toBeInTheDocument());
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(mode === 'complete' ? 2 : 1);
+    expect(saveMigration).toHaveBeenCalledTimes(mode === 'complete' ? 4 : 2);
+    expect(documents.size).toBe(mode === 'complete' ? 2 : 1);
+    for (const document of documents.values()) {
+      expect(document.plan.versionAttempt?.state).toBe(mode === 'save-failure' ? 'Unknown' : 'Unavailable');
+      expect(document.events.map(event => event.action)).toContain('Version API check requested');
+      if (mode !== 'save-failure') expect(document.events.map(event => event.action)).toContain('Version check: Unavailable');
+      const evidence = document.events.flatMap(event => event.assessment ? [event.assessment] : []);
+      expect(evidence).toHaveLength(mode === 'save-failure' ? 1 : 2);
+      expect(evidence[0]).toMatchObject({ phase: 'request', attempt: { state: 'Unknown', endpointId: document.plan.endpointId } });
+      if (mode !== 'save-failure') expect(evidence[1]).toMatchObject({
+        phase: 'result', correlationId: evidence[0].correlationId, attempt: { state: 'Unavailable', httpStatus: 404 },
+      });
+    }
+    expect(new Set([...documents.values()].map(document => document.events.find(event => event.assessment)?.assessment?.correlationId)).size).toBe(documents.size);
+    if (mode === 'save-failure') {
+      expect(screen.getByRole('alert')).toHaveTextContent('Final trace write denied');
+      expect(screen.getByRole('region', { name: 'Version check batch' })).toHaveTextContent('1 outcome uncertain');
+      expect(screen.getByText('Outcome uncertain')).toBeInTheDocument();
+    } else expect(screen.queryByText('Outcome uncertain')).not.toBeInTheDocument();
+  });
+
+  it('returns from a running scan without stopping it or clearing overview filters', async () => {
+    vi.mocked(listMigrations).mockResolvedValue([{ id: 'record', name: 'TPCH', kind: 'endpoint',
+      workspaceId: '00000000-0000-0000-0000-000000000001', endpointId: '00000000-0000-0000-0000-000000000002',
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' }]);
+    render(<App />);
+    const search = await screen.findByRole('textbox', { name: 'Search discovered inventory' });
+    fireEvent.change(search, { target: { value: 'TPCH' } });
+    discovery.running = true;
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+      expect(await screen.findByRole('button', { name: 'Stop scan' })).toBeVisible();
+      fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+      expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('TPCH');
+      expect(discovery.stop).not.toHaveBeenCalled();
+      expect(discovery.enqueue).not.toHaveBeenCalled();
+    } finally { discovery.running = false; }
+  });
+
+  it('opens the exact saved discovery run from compact item details, including later history pages', async () => {
+    const workspaceId = '00000000-0000-0000-0000-000000000001';
+    const endpointId = '00000000-0000-0000-0000-000000000101';
+    const stamp = '2026-11-15T12:00:00.000Z';
+    discovery.runs = Array.from({ length: 12 }, (_, i) => ({
+      id: `saved-run-${i}`, scope: 'environment', target: '', registrationId: null, workspaceId: null,
+      resolvedEndpointId: null, status: 'Completed', queuedAt: stamp, startedAt: stamp, finishedAt: stamp,
+      message: '', scannedWorkspaces: 1, totalWorkspaces: 1, workspaceCount: 1, endpointCount: 1,
+      workspaceFailures: 0, added: 1, changed: 0, unchanged: 0, snapshotId: null, chunkCount: 0, owner_id: 'owner',
+    }));
+    discovery.snapshot = { startedAt: stamp, completedAt: stamp, scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [], workspaces: [{
+      workspace: { id: workspaceId, displayName: 'Advisor', type: 'Workspace', capacityId: null, description: '', capacityRegion: null, tags: null },
+      endpoints: [{ id: endpointId, workspaceId, displayName: 'AdventureWorks', description: '', tags: null }],
+      endpointState: 'complete', endpointError: null, capacity: null, capacityError: null,
+      observation: { runId: 'saved-run-10', firstSeenAt: stamp, lastSeenAt: stamp, changedAt: stamp, notSeenInLatestFullScan: false },
+    }] };
+    const view = render(<App />);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      fireEvent.click(await screen.findByRole('button', { name: 'AdventureWorks' }));
+      const overview = screen.getByRole('region', { name: 'Selected item information' });
+      expect(within(overview).getByRole('region', { name: 'Item details' })).toBeVisible();
+      expect(within(overview).getByTitle(endpointId)).toHaveTextContent(endpointId);
+      expect(within(overview).getByTitle(workspaceId)).toHaveTextContent(workspaceId);
+      expect(within(overview).getByText('Workspace ID')).toBeVisible();
+      expect(within(overview).getByText('Domain')).toBeVisible();
+      expect(within(overview).getByText('Not reported by discovery')).toBeVisible();
+      expect(within(overview).queryByText('Endpoint & workspace')).not.toBeInTheDocument();
+      expect(within(overview).queryByText('Capacity & discovery')).not.toBeInTheDocument();
+      expect(within(overview).queryByText('Tags not returned')).not.toBeInTheDocument();
+      const provenance = within(overview).getByRole('region', { name: 'Discovery' });
+      expect(within(provenance).getByText('Last inventory observation')).toHaveAttribute('title', expect.stringContaining('Partial scans can retain older endpoint information'));
+      expect(within(overview).getByRole('region', { name: 'Capacity information' })).not.toContainElement(provenance);
+      expect(within(overview).getByTitle(stamp)).toHaveAttribute('datetime', stamp);
+      expect(within(overview).getByRole('link', { name: 'Open Advisor workspace in Fabric' })).toHaveAttribute('href', `https://app.fabric.microsoft.com/groups/${workspaceId}/list`);
+      fireEvent.click(within(provenance).getByRole('button', { name: 'View source run' }));
+      await waitFor(() => expect(screen.getByRole('listitem', { name: 'Discovery run saved-run-10' })).toHaveFocus());
+      expect(screen.queryByRole('listitem', { name: 'Discovery run saved-run-0' })).not.toBeInTheDocument();
+      if (attempt === 0) {
+        const help = screen.getByLabelText('Migration help');
+        help.focus();
+        discovery.runs = [{ ...discovery.runs[0], id: 'new-run' }, ...discovery.runs];
+        view.rerender(<App />);
+        expect(help).toHaveFocus();
+        fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
+      }
+    }
+    expect(saveMigration).not.toHaveBeenCalled();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { state: 'resolved', domainId: 'reporting', expected: 'Finance / Reporting' },
+    { state: 'unassigned', domainId: null, expected: 'No domain assigned' },
+    { state: 'not reported', domainId: undefined, expected: 'Not reported by discovery' },
+    { state: 'unresolved', domainId: 'reporting', expected: 'Domain name not resolved' },
+    { state: 'lookup failed', domainId: 'reporting', expected: 'Domain lookup unavailable' },
+  ])('explains $state domain metadata without inferring unassignment or hiding failures', ({ state, domainId, expected }) => {
+    const workspaceId = '00000000-0000-0000-0000-000000000001';
+    const capacityId = '00000000-0000-0000-0000-000000000009';
+    const parent = { id: 'finance', displayName: 'Finance', description: '', parentDomainId: null };
+    const domain = { id: 'reporting', displayName: 'Reporting', description: 'Reporting domain', parentDomainId: parent.id };
+    const item: WorkspaceInventory = {
+      workspace: { id: workspaceId, displayName: 'Advisor', type: 'Workspace', capacityId, description: '', capacityRegion: null, tags: null, domainId },
+      endpoints: [], endpointState: 'complete', endpointError: null, capacityError: null,
+      capacity: { id: capacityId, displayName: 'Analytics capacity', sku: 'F16', region: 'West US 3', state: 'Active' },
+      domain: state === 'resolved' ? domain : null, domainPath: state === 'resolved' ? [parent, domain] : [],
+      domainError: state === 'lookup failed' ? { code: 'HTTP403', message: 'Domain.Read.All is required', requestId: 'domain-trace', retryAfterSeconds: null } : null,
+    };
+    render(<ItemOverview plan={{ ...initialPlan, workspaceId }} records={[]} item={item}
+      onRecord={vi.fn()} onEndpoint={vi.fn()} onWorkspace={vi.fn()} />);
+    const identity = screen.getByRole('region', { name: 'Workspace and item identifiers' });
+    expect(within(identity).getByText('Domain')).toBeVisible();
+    expect(within(identity).getByText(expected)).toBeVisible();
+    if (state !== 'unassigned') expect(within(identity).queryByText('No domain assigned')).not.toBeInTheDocument();
+    if (state === 'lookup failed') expect(within(identity).getByRole('alert')).toHaveTextContent('Domain.Read.All is required [HTTP403] Request ID: domain-trace');
+    if (state === 'resolved') expect(within(identity).getByText('Reporting domain')).toBeVisible();
+    const capacity = screen.getByRole('region', { name: 'Capacity information' });
+    expect(within(capacity).getByText('Capacity ID')).toBeVisible();
+    expect(within(capacity).getByTitle(capacityId)).toHaveTextContent(capacityId);
+    expect(within(capacity).queryByText('Discovery')).not.toBeInTheDocument();
+    expect(screen.getByText('No saved inventory observation is available.')).toBeVisible();
+  });
+
+  it('keeps unavailable source runs disabled and preserves last-known inventory warnings', () => {
+    const stamp = '2026-11-15T12:00:00.000Z';
+    const item: WorkspaceInventory = {
+      workspace: { id: 'workspace', displayName: 'Advisor', type: 'Workspace', capacityId: null, description: '', capacityRegion: null, tags: null },
+      endpoints: [], endpointState: 'error', endpointError: null, capacity: null, capacityError: null,
+      observation: { runId: 'missing-run', firstSeenAt: stamp, lastSeenAt: stamp, changedAt: stamp, notSeenInLatestFullScan: true },
+    };
+    const onDiscoveryRun = vi.fn();
+    render(<ItemOverview plan={initialPlan} records={[]} item={item}
+      onRecord={vi.fn()} onEndpoint={vi.fn()} onWorkspace={vi.fn()} />);
+    const provenance = screen.getByRole('region', { name: 'Discovery' });
+    const source = within(provenance).getByRole('button', { name: 'View source run' });
+    expect(source).toBeDisabled();
+    fireEvent.click(source);
+    expect(onDiscoveryRun).not.toHaveBeenCalled();
+    expect(within(provenance).getByText('Source run not available in loaded history.')).toBeVisible();
+    expect(within(provenance).getByText('Not seen in the latest full scan. Last-known information is retained.')).toBeVisible();
+    expect(within(provenance).getByTitle(stamp)).toHaveAttribute('datetime', stamp);
+  });
+
+  it.each(['tracked', 'discovered'] as const)('checks the exact %s endpoint inline without navigating or duplicating its record', async origin => {
+    const workspaceId = '00000000-0000-0000-0000-000000000003';
+    const endpointId = '00000000-0000-0000-0000-000000000001';
+    const otherId = '00000000-0000-0000-0000-000000000002';
+    const at = new Date().toISOString();
+    const target: MigrationRecord = { id: 'target', name: 'Target endpoint', workspaceId, endpointId, kind: 'endpoint',
+      mode: 'manual', snapshotId: 'initial', chunkCount: 1, updatedAt: at, owner_id: 'owner' };
+    const other: MigrationRecord = { ...target, id: 'other', name: 'Other endpoint', endpointId: otherId };
+    const records = origin === 'tracked' ? [target, other] : [other];
+    const documents = new Map<string, Awaited<ReturnType<typeof loadMigration>>>(records.map(row => [row.id,
+      { plan: { ...initialPlan, name: row.name, workspaceId, endpointId: row.endpointId! }, events: [] }]));
+    vi.mocked(listMigrations).mockResolvedValue(records);
+    vi.mocked(loadMigration).mockImplementation(async row => documents.get(row.id)!);
+    vi.mocked(saveMigration).mockImplementation(async (document, existing) => {
+      const saved: MigrationRecord = { ...target, id: existing?.id || 'new-record', mode: existing?.mode || document.plan.mode,
+        snapshotId: `saved-${vi.mocked(saveMigration).mock.calls.length}`, updatedAt: at };
+      documents.set(saved.id, document);
+      return saved;
+    });
+    vi.mocked(runMigrationAssessment).mockResolvedValue({ attempt: { kind: 'version', workspaceId, endpointId,
+      requestedAt: at, observedAt: at, state: 'Succeeded', httpStatus: 200, requestId: null, operationId: null,
+      retryAfterSeconds: null, message: 'Synthetic version fixture' }, version: 'V1', tables: null });
+    discovery.snapshot = { startedAt: at, completedAt: at, totalWorkspaces: 1, scannedWorkspaces: 1, workspaceErrors: [],
+      workspaces: [{ workspace: { id: workspaceId, displayName: 'Advisor', type: 'Workspace', tags: [], description: '',
+          capacityId: null, capacityRegion: null },
+        endpoints: [{ id: endpointId, workspaceId, displayName: target.name, tags: [], description: '' },
+          { id: otherId, workspaceId, displayName: other.name, tags: [], description: '' }],
+        endpointState: 'complete', endpointError: null, capacity: null, capacityError: null }] };
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Other endpoint' }));
+    await screen.findByRole('heading', { level: 1, name: 'Other endpoint' });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
+    const row = screen.getByRole('row', { name: 'SQL endpoint Target endpoint' });
+    fireEvent.click(within(row).getByRole('button', { name: 'Check Version' }));
+    await screen.findByText('V1 - Upgrade required');
+    expect(screen.getByRole('heading', { level: 1, name: 'Migration overview' })).toBeVisible();
+    expect(runMigrationAssessment).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, endpointId }), 'version', '');
+    expect(saveMigration).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(saveMigration).mock.calls[0][1]?.id).toBe(origin === 'tracked' ? 'target' : undefined);
+    expect(vi.mocked(saveMigration).mock.calls[1][1]?.id).toBe(origin === 'tracked' ? 'target' : 'new-record');
+    expect(vi.mocked(saveMigration).mock.calls[1][0].plan.version).toBe('V1');
+    expect(screen.getAllByRole('row', { name: /^SQL endpoint / })).toHaveLength(2);
+    expect(screen.getByRole('row', { name: 'SQL endpoint Other endpoint' })).not.toHaveTextContent('V1');
+    expect(discovery.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('quickly registers a name-only endpoint without requiring planning fields or a workspace ID', async () => {
+    render(<App />);
+    expect(await screen.findByRole('heading', { name: 'Migration overview' })).toBeVisible();
+    addExisting('Add existing SQL endpoint');
+    expect(screen.queryByRole('button', { name: /Save registration|Save details|Save evidence/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Workspace ID')).not.toBeVisible();
+    expect(screen.getByLabelText('Migration owner')).not.toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Use table list' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Reviewed endpoint' } });
+    expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
+    expect(saveMigration).not.toHaveBeenCalled();
+    await blurAndSave('Endpoint name');
+    expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
+      name: 'Reviewed endpoint', endpointId: '', workspaceId: '', tables: [], owner: '',
+    }) }), undefined);
+    expect(discovery.enqueue).toHaveBeenCalledWith(expect.objectContaining({ name: 'Reviewed endpoint', endpointId: null }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
+    expect(screen.getByRole('article', { name: /^Workspace group / })).toHaveTextContent('Manual');
+    expect(screen.queryByText('Registered inventory')).not.toBeInTheDocument();
+  });
+
+  it('registers a workspace by ID only without pretending it is an endpoint migration', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing workspace');
+    expect(screen.queryByLabelText('Item type')).not.toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: 'not-an-id' } });
+    fireEvent.blur(screen.getByLabelText('Workspace ID'));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(saveMigration).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: '00000000-0000-0000-0000-000000000001' } });
+    await blurAndSave('Workspace ID');
+    expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
+      kind: 'workspace', workspaceId: '00000000-0000-0000-0000-000000000001', name: '', endpointId: '',
+    }) }), undefined);
+  });
+
+  it('registers endpoint planning details without asking for a table selection', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing SQL endpoint');
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Endpoint' } });
+    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
+    expect(screen.getByLabelText('Workspace ID')).toHaveValue('');
+    fireEvent.change(screen.getByLabelText('Migration owner'), { target: { value: 'Owner' } });
+    expect(screen.queryByLabelText('Expected tables - one schema-qualified name per line')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Use table list' })).not.toBeInTheDocument();
+    expect(screen.getByText(/Migration targets the entire SQL endpoint/)).toBeVisible();
+    await blurAndSave('Migration owner');
+    expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
+      owner: 'Owner', tables: [],
+    }) }), undefined);
+  });
+
+  it('can enrich a saved name-only registration with real IDs without losing the other ID', async () => {
+    const record = { id: 'record', name: 'Endpoint', workspaceId: null, endpointId: null, snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name }, events: [] });
+    const app = render(<App showItemDetails />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Item details' }));
+    await screen.findByLabelText('Endpoint name');
+    fireEvent.change(screen.getByLabelText('SQL analytics endpoint ID'), { target: { value: '00000000-0000-0000-0000-000000000001' } });
+    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
+    fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: '00000000-0000-0000-0000-000000000002' } });
+    expect(screen.getByLabelText('SQL analytics endpoint ID')).toHaveValue('00000000-0000-0000-0000-000000000001');
+    await blurAndSave('Workspace ID');
+    expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
+      workspaceId: '00000000-0000-0000-0000-000000000002', endpointId: '00000000-0000-0000-0000-000000000001',
+    }) }), record);
+    app.rerender(<App />);
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('tab', { name: 'Item details' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('SQL analytics endpoint ID')).not.toBeInTheDocument();
+  });
+
+  it('preserves previous table evidence when editing planning details without exposing table-list inputs', async () => {
+    const record = { id: 'record', name: 'Endpoint', workspaceId: null, endpointId: null, snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name,
+      tables: [newTable('dbo.Customers')], preflightAt: '2026-11-14T10:00:00Z', preflightEvidence: 'Old assessment', inventoryReconciled: true }, events: [] });
+    render(<App showItemDetails />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Item details' }));
+    await screen.findByLabelText('Endpoint name');
+    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
+    expect(screen.queryByLabelText('Expected tables - one schema-qualified name per line')).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Migration owner'), { target: { value: 'Owner' } });
+    await blurAndSave('Migration owner');
+    expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
+      owner: 'Owner', preflightAt: '2026-11-14T10:00:00Z', preflightEvidence: 'Old assessment', inventoryReconciled: true,
+      tables: [expect.objectContaining({ name: 'dbo.Customers' })],
+    }) }), record);
+  });
+
+  it('keeps a successful registration saved and surfaces a background queue failure', async () => {
+    discovery.enqueue.mockRejectedValueOnce(new Error('Queue unavailable'));
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing SQL endpoint');
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Endpoint' } });
+    await blurAndSave('Endpoint name');
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('alert')).toHaveTextContent('Registration was saved, but background discovery could not be queued');
+    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Saved');
+  });
+
+  it('loads discovered IDs without silently accepting old assessment evidence or losing planning fields', async () => {
+    const record = { id: 'record', name: 'Endpoint', workspaceId: null, endpointId: null, snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name, owner: 'Owner',
+      preflightEvidence: 'Old assessment', inventoryReconciled: true, tables: [newTable('dbo.Customers')] }, events: [] });
+    vi.mocked(resolvedRegistration).mockResolvedValueOnce({
+      workspace: { id: '00000000-0000-0000-0000-000000000001', displayName: 'Workspace', type: 'Workspace', description: '', tags: [], capacityId: null, capacityRegion: null },
+      endpoint: { id: '00000000-0000-0000-0000-000000000002', workspaceId: '00000000-0000-0000-0000-000000000001', displayName: 'Endpoint', description: '', tags: [] },
+    });
+    render(<App showItemDetails />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Item details' }));
+    await screen.findByLabelText('Endpoint name');
+    expect(screen.getByLabelText('SQL analytics endpoint ID')).toHaveValue('00000000-0000-0000-0000-000000000002');
+    await blurAndSave('SQL analytics endpoint ID');
+    expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
+      owner: 'Owner', workspaceId: '00000000-0000-0000-0000-000000000001', preflightEvidence: '', inventoryReconciled: false,
+    }) }), record);
+  });
+
+  it('surfaces a permanent service failure without a fabricated inventory', async () => {
+    let rejectLoad: ((reason: Error) => void) | undefined;
+    vi.mocked(listMigrations).mockImplementationOnce(() => new Promise((_, reject) => { rejectLoad = reject; }));
+    render(<App />);
+    await act(async () => rejectLoad?.(new Error('Data service unavailable')));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load saved inventory');
+    await waitFor(() => expect(screen.queryByText('Loading saved inventory...')).toBeNull());
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+  });
+
+  it('opens an endpoint in a focused read-only view and returns to the same inventory without creating a record', async () => {
+    discovery.snapshot = {
+      startedAt: '2026-11-14T17:00:00Z', completedAt: '2026-11-14T17:01:00Z', scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [],
+      workspaces: [{
+        workspace: { id: 'workspace', displayName: 'Workspace', type: 'Workspace', description: '', capacityId: null, capacityRegion: 'West US 3', tags: [] },
+        endpoints: ['TPCH', 'Other endpoint'].map(name => ({ id: name, displayName: name, workspaceId: 'workspace', description: '', tags: [] })),
+        endpointState: 'complete', endpointError: null, capacity: null, capacityError: null,
+      }],
+    };
+    const confirm = vi.spyOn(window, 'confirm');
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'TPCH' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Review TPCH' }));
+    expect(screen.getByRole('heading', { level: 1, name: 'TPCH' })).toBeVisible();
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('article')).not.toBeInTheDocument();
+    expect(screen.queryByText('Registered inventory')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add existing SQL endpoint' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Selected item information' })).not.toHaveTextContent('Other endpoint');
+    fireEvent.keyDown(screen.getByRole('tab', { name: 'Overview' }), { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'Item history' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
+    expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('TPCH');
+    expect(confirm).not.toHaveBeenCalled();
+    expect(saveMigration).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it('keeps saved endpoint evidence behind the workflow tab and shows history only for that item', async () => {
+    const record = { id: 'record', name: 'Endpoint', workspaceId: null, endpointId: null, snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name, tables: [newTable('dbo.Customers')] },
+      events: [{ at: '2026-11-14T17:00:00Z', action: 'Endpoint evidence saved', detail: 'Selected endpoint only' }] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    await screen.findByRole('tab', { name: 'Migration workflow' });
+    expect(screen.queryByLabelText('Endpoint name')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Migration workflow' }));
+    expect(screen.queryByLabelText('Endpoint name')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Registration' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Optional details' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Migration owner')).not.toBeInTheDocument();
+    const workflow = screen.getByRole('navigation', { name: 'Migration steps' });
+    expect(within(workflow).getAllByRole('button').map(button => button.textContent)).toEqual([
+      '1Check version', '2Run preflight', '3Run upgrade', '4Review results', '5Validate',
+    ]);
+    expect(screen.getByText('STEP 1 OF 5')).toBeVisible();
+    expect(screen.getByText('0 of 5 steps verified')).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /maintenance window, required tables/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check Version' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'View preflight' })).toBeEnabled();
+    fireEvent.click(within(workflow).getByRole('button', { name: /Run preflight/ }));
+    expect(screen.getByRole('region', { name: 'Preflight action panel' })).toHaveTextContent('Check table readiness');
+    expect(screen.queryByRole('region', { name: 'Preflight table results' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
+    fireEvent.click(within(workflow).getByRole('button', { name: /Run upgrade/ }));
+    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    expect(screen.getByText('Awaiting API integration. No upgrade can be submitted yet.')).toBeVisible();
+    for (const label of ['Recorded operation state', 'Response mode', 'Operation ID (required for asynchronous completion)',
+      'Request submitted at (ISO UTC)', 'Operation evidence / attempt history', 'Change note for the next saved revision']) {
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
+    }
+    expect(screen.queryByText('Notebook-led execution:')).not.toBeInTheDocument();
+    fireEvent.click(within(workflow).getByRole('button', { name: /Review results/ }));
+    expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveTextContent('No upgrade results yet');
+    fireEvent.click(screen.getByText('How to interpret results', { selector: 'summary' }));
+    expect(screen.getByRole('region', { name: 'How to interpret upgrade results' })).toHaveTextContent("Failed tables remain on V1 and don't sync automatically.");
+    fireEvent.click(within(workflow).getByRole('button', { name: /Validate/ }));
+    expect(screen.getByText('STEP 5 OF 5')).toBeVisible();
+    expect(screen.getByText('Upgrade results are required before validation can complete.')).toBeVisible();
+    expect(screen.queryByLabelText('dbo.Customers version')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'End of workflow' })).toBeDisabled();
+    expect(screen.queryByLabelText('Pipeline and final acceptance evidence')).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Item details' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Item history' }));
+    expect(screen.getByText('Endpoint evidence saved')).toBeVisible();
+    expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Migration guide' }));
+    expect(screen.getByRole('heading', { name: 'Prepare outside the app' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Review pipelines after validation' })).toBeVisible();
+    fireEvent.click(screen.getByLabelText('06 Review pipelines after validation'));
+    expect(screen.getByText(/observation period, and recovery approach/)).toBeVisible();
+    expect(screen.getByText(/Rerun each affected pipeline end to end/)).toBeVisible();
+  });
+
+  it('opens finding-specific guide remediation and returns to the same endpoint preflight without submitting an API check', async () => {
+    const record: MigrationRecord = { id: 'record', kind: 'endpoint', name: 'Selected endpoint',
+      workspaceId: '00000000-0000-0000-0000-000000000001', endpointId: '00000000-0000-0000-0000-000000000002',
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId!,
+      endpointId: record.endpointId!, preflightEvidence: 'Reviewed existing table results', tables: [
+        { ...newTable('dbo.Events'), readiness: 'fail', finding: 'Multipart checkpoints are not supported.' },
+      ], preflightAttempt: { kind: 'preflight', workspaceId: record.workspaceId!, endpointId: record.endpointId!, state: 'Succeeded',
+        requestedAt: '2026-11-16T15:00:00Z', observedAt: '2026-11-16T15:01:00Z', httpStatus: 200,
+        requestId: 'synthetic-normalized-result', operationId: null, retryAfterSeconds: null, message: 'Synthetic normalized readiness.' } }, events: [] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Selected endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(screen.getByRole('button', { name: /Run preflight/ }));
+    fireEvent.click(screen.getByLabelText('Details for dbo.Events'));
+    fireEvent.click(screen.getByRole('button', { name: 'Review remediation guidance for dbo.Events' }));
+    await screen.findByRole('heading', { name: 'Common preflight blockers' });
+    await waitFor(() => expect(document.querySelector('#multipart-checkpoints')).toHaveFocus());
+    expect(screen.getByRole('tabpanel', { name: 'Multipart checkpoints' })).toBeVisible();
+    expect(screen.getByText(/Selected endpoint: Selected endpoint/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Open endpoint assessment' }));
+    await screen.findByRole('heading', { name: 'Run preflight' });
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.Events');
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    expect(saveMigration).not.toHaveBeenCalled();
+  });
+
+  it.each(['endpoint', 'workspace'] as const)('hides Item details for a saved %s without changing its data or exposing the panel through keyboard navigation', async kind => {
+    const record = { id: 'record', kind, name: 'Saved item', workspaceId: null, endpointId: null,
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, kind, name: record.name, owner: 'Preserved owner' }, events: [] });
+    render(<App />);
+    if (kind === 'workspace') fireEvent.click(screen.getByRole('tab', { name: /Workspaces \(/ }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Saved item' }));
+    const tabs = await screen.findByRole('tablist', { name: 'Selected item sections' });
+    expect(within(tabs).getAllByRole('tab').map(tab => tab.textContent)).toEqual(kind === 'workspace'
+      ? ['Overview', 'Item history'] : ['Overview', 'Migration workflow', 'Item history']);
+    expect(screen.queryByRole('tab', { name: 'Item details' })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Saved item' })).toHaveFocus());
+    fireEvent.keyDown(within(tabs).getByRole('tab', { name: 'Overview' }), { key: 'ArrowRight' });
+    expect(within(tabs).getByRole('tab', { name: kind === 'workspace' ? 'Item history' : 'Migration workflow' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Save details' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Migration owner')).not.toBeInTheDocument();
+    expect(saveMigration).not.toHaveBeenCalled();
+  });
+
+  it('automatically saves before navigating away and clears the revision note for the next item', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing SQL endpoint');
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'First draft' } });
+    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
+    fireEvent.change(screen.getByLabelText('Change note for the next saved revision'), { target: { value: 'First item only' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    expect(confirm).not.toHaveBeenCalled();
+    addExisting('Add existing SQL endpoint');
+    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
+    expect(screen.getByLabelText('Change note for the next saved revision')).toHaveValue('');
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    confirm.mockRestore();
+  });
+
+  async function openApiStep(kind: 'version' | 'preflight', baseline = false) {
+    const record = { id: 'record', name: 'Endpoint', workspaceId: '00000000-0000-0000-0000-000000000001',
+      endpointId: '00000000-0000-0000-0000-000000000002', snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId, endpointId: record.endpointId,
+      tables: [newTable('dbo.Ready'), newTable('dbo.Missing')],
+      ...(baseline ? { version: 'V1', versionCheckedAt: new Date().toISOString(), versionEvidence: 'Recorded baseline' } : {}) }, events: [] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: kind === 'version' ? /Check version/ : /Run preflight/ }));
+    const at = new Date().toISOString();
+    return { attempt: { kind, workspaceId: record.workspaceId, endpointId: record.endpointId, requestedAt: at, observedAt: at,
+      state: 'Succeeded', httpStatus: 200, requestId: 'trace-test', operationId: null, retryAfterSeconds: null, message: 'Test adapter response.' },
+      version: kind === 'version' ? 'V2' : null, tables: kind === 'preflight' ? [] : null } satisfies AssessmentResult;
+  }
+
+  it('shares target context across all steps and places actions in centered panels rather than headers', async () => {
+    const fixture = await openApiStep('version');
+    const context = screen.getByRole('region', { name: 'Migration context' });
+    expect(context).toHaveTextContent('Endpoint');
+    expect(context).toHaveTextContent('Name unavailable');
+    expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument();
+    const navigation = screen.getByRole('navigation', { name: 'Migration steps' });
+    for (const [title, action] of [['Check version', 'Check Version'], ['Run preflight', 'Run preflight'],
+      ['Run upgrade', 'Upgrade endpoint'], ['Review results', 'Review preflight'], ['Validate', 'Recheck endpoint']]) {
+      fireEvent.click(within(navigation).getByRole('button', { name: new RegExp(title) }));
+      expect(screen.getByRole('region', { name: 'Migration context' })).toBe(context);
+      expect(within(context).getByRole('button', { name: `Copy Workspace ID ${fixture.attempt.workspaceId}` })).toBeVisible();
+      expect(within(context).getByRole('button', { name: `Copy SQL endpoint ID ${fixture.attempt.endpointId}` })).toBeVisible();
+      const stepHeader = screen.getByLabelText('Current migration step');
+      expect(within(stepHeader).queryByRole('button')).not.toBeInTheDocument();
+      expect(screen.getByRole('group', { name: 'Step actions' })).toContainElement(screen.getByRole('button', { name: action }));
+      expect(screen.queryByText('Execution safeguards')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Review common preflight blockers' })).not.toBeInTheDocument();
+      expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check Version' })).not.toBeInTheDocument();
+      expect(within(screen.getByLabelText('Selected item header')).queryByRole('status', { name: 'Endpoint migration status' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('region', { name: 'Migration target' })).not.toBeInTheDocument();
+      expect(screen.queryByText(/Scope:/)).not.toBeInTheDocument();
+    }
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    expect(saveMigration).not.toHaveBeenCalled();
+  });
+
+  it('keeps unavailable preflight concise without a contradictory ready state and retains technical trace details', async () => {
+    const fixture: AssessmentResult = await openApiStep('preflight');
+    fixture.attempt.state = 'Unavailable'; fixture.attempt.httpStatus = 404; fixture.tables = null;
+    fixture.attempt.message = 'Fabric returned HTTP 404. API not available yet.';
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.getByRole('alert')).toHaveTextContent('API unavailable');
+    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 404');
+    expect(screen.getByRole('alert')).toHaveTextContent('Last attempt:');
+    expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Ready to assess/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole('group', { name: 'Step actions' })).getByRole('button', { name: 'Run preflight' })).toBeEnabled();
+    expect(screen.getByText('Fabric returned HTTP 404. API not available yet.')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View API trace' }));
+    expect(screen.getByText('API trace details', { selector: 'summary' })).toHaveFocus();
+    expect(screen.getByText('Fabric returned HTTP 404. API not available yet.')).toBeVisible();
+    expect(screen.getByText(`POST https://api.fabric.microsoft.com/v1/workspaces/${fixture.attempt.workspaceId}/sqlEndpoints/${fixture.attempt.endpointId}/preflightMetadataSyncUpgrade`)).toBeVisible();
+  });
+
+  it('rechecks version from Validate without implying full validation and briefly shows actual save feedback', async () => {
+    const fixture: AssessmentResult = await openApiStep('version');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Validate/ }));
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Recheck endpoint' })));
+    expect(runMigrationAssessment).toHaveBeenCalledWith(expect.anything(), 'version', '');
+    expect(screen.getByText('STEP 5 OF 5')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
+    expect(screen.getByText('Upgrade results are required before validation can complete.')).toBeVisible();
+    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Saved');
+    await waitFor(() => expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument(), { timeout: 4500 });
+    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
+  });
+
+  it('keeps the step action in place while a preflight request is running without prematurely reporting uncertainty', async () => {
+    const fixture: AssessmentResult = await openApiStep('preflight');
+    let finish: ((result: AssessmentResult) => void) | undefined;
+    vi.mocked(runMigrationAssessment).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Run preflight' }));
+    await waitFor(() => expect(runMigrationAssessment).toHaveBeenCalledOnce());
+    const actions = screen.getByRole('group', { name: 'Step actions' });
+    expect(within(actions).getByRole('button', { name: 'Running preflight...' })).toBeDisabled();
+    expect(screen.getByText('Waiting for the API response.')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
+    fixture.attempt.state = 'Pending';
+    fixture.attempt.operationId = '00000000-0000-0000-0000-000000000003';
+    fixture.tables = null;
+    await act(async () => finish?.(fixture));
+    expect(screen.getByRole('group', { name: 'Step actions' })).toBe(actions);
+    expect(within(actions).getByRole('button', { name: 'Check assessment progress' })).toBeEnabled();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('executes and durably records a 404 version attempt without requiring optional preparation fields', async () => {
+    const fixture: AssessmentResult = await openApiStep('version');
+    fixture.attempt.state = 'Unavailable'; fixture.attempt.httpStatus = 404; fixture.attempt.message = 'Fabric returned HTTP 404. API not available yet.'; fixture.version = null;
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    expect(screen.queryByLabelText('Reported endpoint version')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Version checked at (ISO UTC)')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    const assessment = screen.getByRole('region', { name: 'Metadata sync assessment' });
+    expect(within(assessment).getByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('Not assessed');
+    expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check Version' })).not.toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { name: 'Endpoint' })).toHaveLength(1);
+    expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('More item actions')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Check Version' })).toHaveLength(1);
+    await act(async () => fireEvent.click(within(assessment).getByRole('button', { name: 'Check Version' })));
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    expect(within(assessment).getByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('Version API unavailable');
+    expect(runMigrationAssessment).toHaveBeenCalledWith(expect.objectContaining({ owner: '', permissionsConfirmed: false }), 'version', '');
+    fireEvent.click(within(assessment).getByText('API response (HTTP 404)'));
+    expect(within(assessment).getByRole('alert')).toHaveTextContent('Fabric returned HTTP 404');
+    expect(assessment).toHaveTextContent('Not determined');
+    expect(assessment).not.toHaveTextContent('Not yet checked');
+    expect(within(assessment).getByText('Last check attempt:')).toBeVisible();
+    expect(saveMigration).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(saveMigration).mock.calls[0][0].plan.versionAttempt?.state).toBe('Unknown');
+    expect(vi.mocked(saveMigration).mock.calls[1][0].plan.versionAttempt).toMatchObject({ state: 'Unavailable', httpStatus: 404 });
+    fireEvent.click(within(assessment).getByRole('button', { name: 'View assessment details' }));
+    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version: Unknown');
+    fireEvent.click(screen.getByRole('tab', { name: 'Item history' }));
+    expect(screen.getByText('Version check: Unavailable')).toBeVisible();
+  });
+
+  it('populates assessment cards while keeping previous missing rows unresolved without manual coverage approval', async () => {
+    const fixture: AssessmentResult = await openApiStep('preflight');
+    fixture.tables = [{ name: 'dbo.Ready', readiness: 'pass', finding: '' }, { name: 'dbo.Blocked', readiness: 'fail', finding: 'Checkpoint required.' }];
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.getByRole('button', { name: 'Ready: 1 table' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Blocked: 1 table' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.Blocked');
+    expect(screen.getByRole('table')).not.toHaveTextContent('dbo.Missing');
+    expect(screen.getByText('Previously recorded tables not returned (1)', { selector: 'summary' })).toBeVisible();
+    const savesBeforeFiltering = vi.mocked(saveMigration).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Ready: 1 table' }));
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.Ready');
+    expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
+    expect(screen.getByText('Results incomplete')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Review common preflight blockers' })).toBeVisible();
+    const search = screen.getByRole('textbox', { name: 'Search table results' });
+    fireEvent.change(search, { target: { value: 'ready' } });
+    await act(async () => fireEvent.blur(search));
+    expect(runMigrationAssessment).toHaveBeenCalledOnce();
+    expect(saveMigration).toHaveBeenCalledTimes(savesBeforeFiltering);
+    expect(vi.mocked(saveMigration).mock.calls[1][0].plan).toMatchObject({ inventoryReconciled: false, preflightEvidence: expect.stringContaining('trace-test') });
+    const version: AssessmentResult = { ...fixture, attempt: { ...fixture.attempt, kind: 'version' }, tables: null, version: 'V2' };
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(version);
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Check version/ }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check Version' })));
+    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
+    expect(vi.mocked(saveMigration).mock.calls[3][0].plan.versionCheckedAt).toBe(version.attempt.observedAt);
+  });
+
+  it('keeps the version action on every endpoint tab and does not label a V2 response as completed validation', async () => {
+    const fixture: AssessmentResult = await openApiStep('version');
+    fixture.version = 'V1';
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    fireEvent.click(screen.getByRole('tab', { name: 'Item history' }));
+    await act(async () => fireEvent.click(within(screen.getByLabelText('Selected item header')).getByRole('button', { name: 'Check Version' })));
+    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version: V1');
+    expect(screen.getByText('Legacy V1 detected')).toBeVisible();
+    expect(within(screen.getByLabelText('Selected item header')).queryByRole('status')).not.toBeInTheDocument();
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...fixture, version: 'V2' });
+    fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check Version' })));
+    expect(screen.getByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('V2 - Validation required');
+    expect(screen.getByRole('status', { name: 'Endpoint migration status' })).not.toHaveTextContent('V2 - Verified');
+    expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
+    const assessment = screen.getByRole('region', { name: 'Metadata sync assessment' });
+    expect(within(assessment).getByText('Current version').nextElementSibling).toHaveTextContent('V2');
+    expect(within(assessment).getByText('Readiness').nextElementSibling).not.toHaveTextContent('Complete');
+  });
+
+  it('shows V2 verified only with current version evidence and all required table validation', async () => {
+    const workspaceId = '00000000-0000-0000-0000-000000000001';
+    const endpointId = '00000000-0000-0000-0000-000000000002';
+    const at = new Date().toISOString();
+    const record = { id: 'record', name: 'Endpoint', workspaceId, endpointId, snapshotId: 'snapshot', chunkCount: 1, updatedAt: at, owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValueOnce([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, workspaceId, endpointId, name: record.name,
+      version: 'V2', versionCheckedAt: at, versionEvidence: 'Version evidence',
+      versionAttempt: { kind: 'version', workspaceId, endpointId, requestedAt: at, observedAt: at, state: 'Succeeded',
+        httpStatus: 200, requestId: 'test', operationId: null, retryAfterSeconds: null, message: 'Synthetic normalized evidence' },
+      preflightAt: at, preflightEvidence: 'Assessment evidence', inventoryReconciled: true,
+      operation: 'Succeeded', operationMode: 'Synchronous', submittedAt: at, operationEvidence: 'Complete operation results',
+      tables: [{ ...newTable('dbo.Required'), readiness: 'pass', version: 'V2', synchronization: 'pass',
+        freshness: 'pass', schema: 'pass', consumers: 'pass', evidence: 'Per-table validation evidence' }],
+    }, events: [] });
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    expect(await screen.findByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('V2 - Verified');
+    fireEvent.click(screen.getByRole('tab', { name: 'Migration workflow' }));
+    expect(screen.getByText('1 of 5 steps verified')).toBeVisible();
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Review results/ }));
+    expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveTextContent('No upgrade results yet');
+    fireEvent.click(screen.getByText('Previously recorded upgrade evidence (read-only)', { selector: 'summary' }));
+    expect(screen.getByText('Complete operation results')).toBeVisible();
+    expect(screen.getByText(/dbo.Required: recorded version V2/)).toBeVisible();
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    expect(saveMigration).not.toHaveBeenCalled();
+  });
+
+  it('retains an ambiguous preflight attempt across saves and does not offer another POST', async () => {
+    await openApiStep('preflight');
+    vi.mocked(runMigrationAssessment).mockRejectedValueOnce(new Error('Invocation timed out'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.getByRole('alert')).toHaveTextContent('Assessment outcome unknown');
+    expect(screen.getByRole('button', { name: 'Run preflight' })).toBeDisabled();
+    expect(screen.queryByRole('region', { name: 'Preflight table results' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
+    expect(vi.mocked(saveMigration).mock.calls[1][0].plan.preflightAttempt?.state).toBe('Unknown');
+  });
+
+  it('resumes an accepted preflight through its operation instead of submitting another assessment', async () => {
+    const fixture: AssessmentResult = await openApiStep('preflight');
+    fixture.attempt.state = 'Pending';
+    fixture.attempt.operationId = '00000000-0000-0000-0000-000000000003';
+    fixture.attempt.retryAfterSeconds = 0;
+    fixture.tables = null;
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.queryByRole('button', { name: 'Run preflight' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Check assessment progress' })).toBeEnabled();
+    const completed: AssessmentResult = { ...fixture, attempt: { ...fixture.attempt, state: 'Succeeded' }, tables: [{ name: 'dbo.Ready', readiness: 'pass', finding: '' }] };
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(completed);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check assessment progress' })));
+    expect(vi.mocked(runMigrationAssessment).mock.calls[1][2]).toBe(fixture.attempt.operationId);
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.Ready');
+  });
+
+  it('allows browsing the prepared flow without self-certifying preflight or sending an upgrade', async () => {
+    const fixture: AssessmentResult = await openApiStep('preflight', true);
+    expect(screen.getAllByRole('button', { name: 'Run preflight' })).toHaveLength(1);
+    expect(screen.getByRole('region', { name: 'Preflight action panel' })).toHaveTextContent('Check table readiness');
+    expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'View upgrade' })).toBeEnabled();
+    fixture.tables = [{ name: 'dbo.Ready', readiness: 'pass', finding: '' }, { name: 'dbo.Missing', readiness: 'pass', finding: '' }];
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rerun preflight' })).toBeVisible();
+    expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Saved');
+    expect(saveMigration).toHaveBeenCalledTimes(2);
+    expect(vi.mocked(saveMigration).mock.calls[1][0].plan.inventoryReconciled).toBe(false);
+    expect(screen.getByRole('button', { name: 'View upgrade' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'View upgrade' }));
+    expect(screen.getByText('STEP 3 OF 5')).toBeVisible();
+    const upgrade = screen.getByRole('button', { name: 'Upgrade endpoint' });
+    expect(upgrade).toBeDisabled();
+    fireEvent.click(upgrade);
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
+    expect(saveMigration).toHaveBeenCalledTimes(2);
+    fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
+    expect(screen.getByText(`POST https://api.fabric.microsoft.com/v1/workspaces/${fixture.attempt.workspaceId}/sqlEndpoints/${fixture.attempt.endpointId}/upgradeMetadataSync`)).toBeVisible();
+    expect(screen.getByText('Not submitted by the app. Execution awaits API integration.')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View upgrade results' }));
+    expect(screen.getByText('STEP 4 OF 5')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'View validation' }));
+    expect(screen.getByText('STEP 5 OF 5')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Previous step' }));
+    expect(screen.getByText('STEP 4 OF 5')).toBeVisible();
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps failed auto-saves unsaved and pauses repeat creation attempts', async () => {
+    vi.mocked(saveMigration).mockRejectedValueOnce(new Error('Persistence unavailable'));
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing SQL endpoint');
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Unsaved endpoint' } });
+    fireEvent.blur(screen.getByLabelText('Endpoint name'));
+    expect(await screen.findByRole('alert')).toHaveTextContent('automatic retries are paused');
+    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Not saved');
+    expect(screen.getByLabelText('Endpoint name')).toHaveValue('Unsaved endpoint');
+    fireEvent.blur(screen.getByLabelText('Endpoint name'));
+    await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    expect(discovery.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('preserves edits arriving during a save and updates the same registration rather than duplicating it', async () => {
+    let finish: ((value: MigrationRecord) => void) | undefined;
+    vi.mocked(saveMigration).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing SQL endpoint');
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Original name' } });
+    fireEvent.blur(screen.getByLabelText('Endpoint name'));
+    await waitFor(() => expect(saveMigration).toHaveBeenCalledTimes(1));
+    fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Latest name' } });
+    await act(async () => finish?.({ id: 'record', name: 'Original name', workspaceId: null, endpointId: null,
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: new Date().toISOString(), owner_id: 'owner' }));
+    await waitFor(() => expect(saveMigration).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent(/^Saved$/));
+    expect(vi.mocked(saveMigration).mock.calls[1][0].plan.name).toBe('Latest name');
+    expect(vi.mocked(saveMigration).mock.calls[1][1]?.id).toBe('record');
+    expect(screen.getByLabelText('Endpoint name')).toHaveValue('Latest name');
+    fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
+    expect(screen.getByRole('row', { name: 'SQL endpoint Latest name' })).toBeVisible();
+    expect(screen.queryByRole('row', { name: 'SQL endpoint Original name' })).not.toBeInTheDocument();
+  });
+});

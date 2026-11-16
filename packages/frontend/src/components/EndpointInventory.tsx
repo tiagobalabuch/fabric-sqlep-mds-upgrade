@@ -1,0 +1,514 @@
+import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, ArrowUpRight, ChevronDown, Cpu, Database, FolderClosed, Globe2, Layers3, LoaderCircle, Network, Radar, Search, Sparkles, Tag, X } from 'lucide-react';
+import type { FabricEndpoint, FabricTag, FabricWorkspace, MigrationRecord } from '@rayfin-app/shared';
+import { discoveryError, type WorkspaceInventory } from '@/services/fabric-discovery';
+import type { DiscoveryController } from '@/hooks/use-persistent-discovery';
+import { endpointStatus, initialPlan, isGuid, v1Assessment, v1AssessmentLabels, type MigrationPlan, type V1Assessment } from '@/lib/migration';
+import { inventoryEndpoints, inventoryIndex, inventoryMode, inventoryDomainLabel, matchesInventoryDomain, type InventoryEndpoint } from '@/lib/inventory';
+import { loadMigration } from '@/services/migration-store';
+import { InventoryFilter, InventoryPagination } from './InventoryNavigation';
+import { discoveryOverview } from '@/lib/discovery-issues';
+import { MigrationSummary, type MigrationCounts } from './MigrationSummary';
+import { AssessmentAction } from './MigrationAssessment';
+import { Identifier, MetadataProperty, RelativeTime, StatePill, StatusPill } from './MetadataPresentation';
+
+interface Props {
+  records: MigrationRecord[];
+  busy: boolean;
+  checking?: string;
+  onSelect(endpoint: FabricEndpoint, workspace: FabricWorkspace, observedAt: string): void;
+  onOpen(record: MigrationRecord): void;
+  onWorkspace?(item: WorkspaceInventory): void;
+  onCheckVersion?(row: InventoryEndpoint, operationId?: string): void;
+  onCheckVersions?(rows: InventoryEndpoint[]): void;
+  discovery: DiscoveryController;
+  onDiscovery?(): void;
+  workspaceView?: string;
+  active?: boolean;
+  evidenceLoading?: boolean;
+}
+
+type Tab = 'endpoints' | 'workspaces' | 'domains' | 'capacities';
+type Evidence = {
+  key: string;
+  status: ReturnType<typeof endpointStatus>;
+  checkedAt: string;
+  attempt?: MigrationPlan['versionAttempt'];
+  reasons: string[];
+  error?: string;
+  assessment: V1Assessment;
+};
+const input = 'min-h-control rounded-lg border border-border bg-card px-300 py-200 text-200';
+const link = 'inline-flex min-h-control items-center gap-100 rounded-lg px-200 text-200 font-medium text-primary hover:bg-accent disabled:opacity-50';
+const cell = 'px-400 py-300 text-left align-middle text-200';
+const evidenceKey = (row: InventoryEndpoint) => `${row.record?.snapshotId}:${row.workspaceId}:${row.endpointId}`;
+const inventoryEvidenceReads = new Set<Promise<void>>();
+const statusOptions = [
+  { id: 'v1', name: 'V1' }, { id: 'v2', name: 'V2' }, { id: 'verified', name: 'Verified' },
+  { id: 'unconfirmed', name: 'Version not confirmed' }, { id: 'checking', name: 'Checking' },
+  { id: 'unassessed', name: 'Not checked' }, { id: 'unavailable', name: 'Check unavailable' },
+  { id: 'unverified', name: 'Check unverified' }, { id: 'followup', name: 'Migration follow-up' },
+];
+
+export function EndpointInventory({ records, busy, checking, onSelect, onOpen, onWorkspace, onCheckVersion, onCheckVersions, discovery, onDiscovery, workspaceView, active = true, evidenceLoading = false }: Props) {
+  const { snapshot, running, loading, progress, runs } = discovery;
+  const [actionError, setActionError] = useState('');
+  const [query, setQuery] = useState('');
+  const [scope, setScope] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [assessmentFilter, setAssessmentFilter] = useState<V1Assessment | 'all'>('all');
+  const [capacityFilter, setCapacityFilter] = useState('all');
+  const [tagFilter, setTagFilter] = useState('all');
+  const [domainFilter, setDomainFilter] = useState('all');
+  const [grouped, setGrouped] = useState(!workspaceView);
+  const [pageSize, setPageSize] = useState(25);
+  const [sort, setSort] = useState('asc');
+  const [collapsed, setCollapsed] = useState(new Set<string>());
+  const [page, setPage] = useState(0);
+  const [tab, setTab] = useState<Tab>('endpoints');
+  const [evidence, setEvidence] = useState(new Map<string, Evidence>());
+  const evidenceCache = useRef(new Map<string, Evidence>());
+  const reads = useRef(inventoryEvidenceReads);
+  const [retry, setRetry] = useState(0);
+  const [batchTargets, setBatchTargets] = useState<{ scope: string; rows: InventoryEndpoint[] }>();
+  const error = discovery.error || actionError;
+  const workspaces = useMemo(() => snapshot?.workspaces ?? [], [snapshot]);
+  const index = useMemo(() => inventoryIndex(workspaces, records, runs), [workspaces, records, runs]);
+  const endpoints = useMemo(() => inventoryEndpoints(workspaces, index), [workspaces, index]);
+  const workspaceRows = useMemo(() => [
+    ...workspaces.map(item => ({ key: item.workspace.id, name: item.workspace.displayName, id: item.workspace.id,
+      item, record: index.workspaceRecords.get(item.workspace.id),
+      count: item.endpoints.length + (index.workspacePending.get(item.workspace.id)?.length ?? 0) })),
+    ...index.standalone.filter(record => record.kind === 'workspace').map(record => ({
+      key: `record:${record.id}`, name: record.name, id: record.workspaceId || '', record, item: undefined, count: 0,
+    })),
+  ], [workspaces, index]);
+  const capacities = useMemo(() => {
+    const groups = new Map<string, { id: string; name: string; item: WorkspaceInventory; count: number }>();
+    for (const item of workspaces) {
+      const id = item.workspace.capacityId;
+      if (!id) continue;
+      const existing = groups.get(id);
+      if (existing) existing.count++;
+      else groups.set(id, { id, name: item.capacity?.displayName || 'Capacity unavailable', item, count: 1 });
+    }
+    return [...groups.values()];
+  }, [workspaces]);
+  const overview = useMemo(() => discoveryOverview(snapshot, runs), [snapshot, runs]);
+  const domains = useMemo(() => [...new Map(workspaces.filter(item => item.workspace.domainId).map(item => [
+    item.workspace.domainId!, { id: item.workspace.domainId!, name: item.domain && !item.domainError ? inventoryDomainLabel(item) : 'Domain name not resolved', item },
+  ])).values()].map(domain => {
+    const members = workspaces.filter(item => matchesInventoryDomain(item, domain.id));
+    return { ...domain, workspaces: members.length, endpoints: members.reduce((count, item) => count + item.endpoints.length + (index.workspacePending.get(item.workspace.id)?.length ?? 0), 0) };
+  }), [workspaces, index]);
+  const tags = useMemo(() => [...new Map(workspaces.flatMap(item => item.workspace.tags ?? []).map(tag => [tag.id, tag.displayName])).entries()]
+    .map(([id, name]) => ({ id, name })), [workspaces]);
+  const workspaceOptions = useMemo(() => workspaceRows.filter(row => row.id).map(row => ({ id: row.id, name: row.name })), [workspaceRows]);
+  const domainOptions = useMemo(() => {
+    const domains = new Map<string, string>();
+    for (const item of workspaces) {
+      if (item.domainError) continue;
+      const path = item.domainPath ?? (item.domain ? [item.domain] : []);
+      for (let i = 0; i < path.length; i++) domains.set(path[i].id, path.slice(0, i + 1).map(domain => domain.displayName).join(' / '));
+    }
+    const unassigned = workspaces.filter(item => item.workspace.domainId === null).length;
+    return [...(unassigned ? [{ id: 'unassigned', name: `No domain assigned (${unassigned})` }] : []),
+      ...[...domains].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name))];
+  }, [workspaces]);
+  const needle = useDeferredValue(query.trim().toLowerCase());
+  const matches = (values: (string | null | undefined)[]) => !needle || values.some(value => value?.toLowerCase().includes(needle));
+  const preliminary = useMemo(() => endpoints.filter(row =>
+    (!workspaceView || row.workspaceId === workspaceView)
+    &&
+    (scope === 'all' || row.workspaceId === scope)
+    && (capacityFilter === 'all' || row.item?.workspace.capacityId === capacityFilter)
+    && (tagFilter === 'all' || row.item?.workspace.tags?.some(tag => tag.id === tagFilter))
+    && matchesInventoryDomain(row.item, domainFilter)
+    && (!needle || [row.name, row.endpointId, row.workspaceName, row.workspaceId, row.item?.capacity?.displayName,
+      row.item?.capacity?.region, row.item?.workspace.capacityRegion, ...(row.item?.workspace.tags?.map(tag => tag.displayName) ?? []),
+      ...(row.endpoint?.tags?.map(tag => tag.displayName) ?? []), inventoryDomainLabel(row.item), row.item?.workspace.domainId,
+      ...(row.item?.domainPath?.map(domain => domain.id) ?? [])].some(value => value?.toLowerCase().includes(needle)))),
+  [endpoints, scope, capacityFilter, tagFilter, domainFilter, needle, workspaceView]);
+  const ordered = useMemo(() => grouped || workspaceView ? [...preliminary].sort((a, b) =>
+    (grouped ? a.workspaceName.localeCompare(b.workspaceName) : 0) || (sort === 'asc' ? a.name.localeCompare(b.name) : b.name.localeCompare(a.name))) : preliminary, [preliminary, grouped, workspaceView, sort]);
+  const filterEvidence = statusFilter !== 'all';
+  const loadAllEvidence = !workspaceView || filterEvidence;
+  const loadingPage = Math.min(page, Math.max(0, Math.ceil(ordered.length / pageSize) - 1));
+  const candidates = useMemo(() => !active || workspaceView && tab !== 'endpoints' ? [] : [...new Map(
+    (loadAllEvidence ? ordered : ordered.slice(loadingPage * pageSize, (loadingPage + 1) * pageSize))
+      .filter(row => loadAllEvidence || !grouped || !collapsed.has(row.workspaceId))
+      .flatMap(row => row.record ? [[row.record.id, row] as const] : [])).values()],
+  [active, tab, loadAllEvidence, ordered, loadingPage, grouped, collapsed, pageSize, workspaceView]);
+  useEffect(() => {
+    let active = true;
+    let next = 0;
+    async function worker() {
+      while (active && next < candidates.length) {
+        while (reads.current.size >= 4) {
+          await Promise.race(reads.current);
+          if (!active) return;
+        }
+        const row = candidates[next++];
+        const record = row.record;
+        if (!record || evidenceCache.current.get(record.id)?.key === evidenceKey(row)) continue;
+        const task = (async () => {
+          let result: Evidence;
+          try {
+            const document = await loadMigration(record);
+            if (document.plan.kind === 'workspace'
+              || (document.plan.workspaceId && document.plan.workspaceId.toLowerCase() !== row.workspaceId.toLowerCase())
+              || (document.plan.endpointId && document.plan.endpointId.toLowerCase() !== row.endpointId.toLowerCase())) {
+              throw new Error('Saved evidence belongs to a different inventory scope. Review this registration before checking its version.');
+            }
+            result = { key: evidenceKey(row), status: endpointStatus(document.plan),
+              checkedAt: document.plan.versionAttempt?.observedAt || '', attempt: document.plan.versionAttempt,
+              reasons: migrationReasons(document.plan), assessment: v1Assessment(document.plan) };
+          } catch (cause) {
+            result = { key: evidenceKey(row), checkedAt: '',
+              status: { label: 'Evidence unavailable', version: null, verified: false, attention: true },
+              reasons: ['Evidence unavailable'], assessment: 'inconclusive',
+              error: `Could not load saved evidence. ${cause instanceof Error ? cause.message : 'Check the data service and retry.'}` };
+          }
+          if (active) {
+            evidenceCache.current.set(record.id, result);
+            setEvidence(new Map(evidenceCache.current));
+          }
+        })();
+        reads.current.add(task);
+        try { await task; } finally { reads.current.delete(task); }
+      }
+    }
+    void Promise.all(Array.from({ length: Math.min(4, candidates.length) }, worker));
+    return () => { active = false; };
+  }, [candidates, retry]);
+  const evidenceFor = (row: InventoryEndpoint) => row.record && evidence.get(row.record.id)?.key === evidenceKey(row)
+    ? evidence.get(row.record.id) : undefined;
+  const summaryRows = ordered.filter(row => isGuid(row.workspaceId) && isGuid(row.endpointId));
+  const counts: MigrationCounts = { total: summaryRows.length, v1: 0, v2: 0, unconfirmed: 0,
+    unchecked: 0, inconclusive: 0, checking: 0, assessments: { ready: 0, blocked: 0, unassessed: 0, inconclusive: 0 } };
+  const summaryPending = summaryRows.some(row => row.record && !evidenceFor(row));
+  for (const row of summaryRows) {
+    const info = evidenceFor(row);
+    if (info?.status.version === 'V1') { counts.v1++; counts.assessments[info.assessment]++; }
+    else if (info?.status.version === 'V2') counts.v2++;
+    else {
+      counts.unconfirmed++;
+      if (!row.record || info && !info.attempt && info.status.label === 'Not assessed') counts.unchecked++;
+      else if (info?.attempt?.state === 'Pending') counts.checking++;
+      else counts.inconclusive++;
+    }
+  }
+  function selectStatus(value: string) {
+    setStatusFilter(value); setAssessmentFilter('all'); setTab('endpoints'); setPage(0);
+  }
+  const reasonsFor = (row: InventoryEndpoint) => [...new Set([
+    ...(!row.workspaceId || !row.endpointId ? ['Identifiers not resolved'] : []),
+    ...(row.record ? evidenceFor(row)?.reasons ?? [] : ['Version not checked']),
+    ...(row.item?.capacityError ? ['Capacity unavailable'] : row.item?.workspace.capacityId && !row.item.capacity ? ['Capacity details unavailable'] : []),
+    ...(row.item?.capacity?.state && row.item.capacity.state !== 'Active' ? [`Capacity state: ${row.item.capacity.state}`] : []),
+    ...(row.item?.endpointError ? ['Inventory incomplete'] : []),
+    ...(row.item?.domainError ? ['Domain metadata unavailable'] : []),
+    ...(row.item?.observation?.notSeenInLatestFullScan ? ['Not observed in latest full scan'] : []),
+  ])];
+  const visibleEndpoints = ordered.filter(row => {
+    if (statusFilter === 'all') return true;
+    const info = evidenceFor(row);
+    if (!row.record) return statusFilter === 'unassessed' || statusFilter === 'unconfirmed';
+    if (!info) return false;
+    if (assessmentFilter !== 'all') return info.status.version === 'V1' && info.assessment === assessmentFilter;
+    if (statusFilter === 'unconfirmed') return info.status.version === null;
+    if (statusFilter === 'checking') return info.attempt?.state === 'Pending';
+    if (statusFilter === 'verified') return info.status.verified;
+    if (statusFilter === 'unassessed') return !info.attempt && info.status.label === 'Not assessed';
+    if (statusFilter === 'unavailable') return Boolean(info.error || /unavailable|check failed/i.test(info.status.label));
+    if (statusFilter === 'unverified') return /not verified|unknown/i.test(info.status.label);
+    if (statusFilter === 'followup') return !info.status.verified && (Boolean(info.status.version) || /upgrade running|upgrade failed|remediation|partial|investigate/i.test(info.status.label));
+    return info.status.version === (statusFilter === 'v1' ? 'V1' : 'V2');
+  });
+  const visibleWorkspaces = workspaceRows.filter(row => (scope === 'all' || row.id === scope)
+    && (capacityFilter === 'all' || row.item?.workspace.capacityId === capacityFilter)
+    && (tagFilter === 'all' || row.item?.workspace.tags?.some(tag => tag.id === tagFilter))
+    && matchesInventoryDomain(row.item, domainFilter)
+    && matches([row.name, row.id, row.item?.capacity?.displayName, row.item?.capacity?.region, row.item?.workspace.capacityRegion,
+      inventoryDomainLabel(row.item), row.item?.workspace.domainId]));
+  const visibleCapacities = capacities.filter(row => (capacityFilter === 'all' || row.id === capacityFilter)
+    && matches([row.name, row.id, row.item.capacity?.sku, row.item.capacity?.region, row.item.workspace.capacityRegion]));
+  const visibleDomains = domains.filter(row => matches([row.name, row.id]));
+  const total = tab === 'endpoints' ? visibleEndpoints.length : tab === 'workspaces' ? visibleWorkspaces.length
+    : tab === 'capacities' ? visibleCapacities.length : visibleDomains.length;
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(total / pageSize) - 1));
+  const pendingEvidence = candidates.filter(row => !evidenceFor(row)).length;
+  const groupCounts = new Map<string, number>();
+  const groupProgress = new Map<string, { states: Map<string, number>; unread: number }>();
+  const groupOrigins = useMemo(() => {
+    const origins = new Map<string, Set<string>>();
+    for (const row of endpoints) {
+      const modes = origins.get(row.workspaceId) ?? new Set<string>();
+      modes.add(inventoryMode(row.record)); origins.set(row.workspaceId, modes);
+    }
+    return origins;
+  }, [endpoints]);
+  if (grouped) for (const row of visibleEndpoints) {
+    groupCounts.set(row.workspaceId, (groupCounts.get(row.workspaceId) || 0) + 1);
+    const summary = groupProgress.get(row.workspaceId) ?? { states: new Map<string, number>(), unread: 0 };
+    const info = evidenceFor(row);
+    if (row.record && !info) summary.unread++;
+    else {
+      const label = !info || info.status.label === 'Not assessed' ? 'not checked'
+        : info.status.verified ? 'verified' : /Upgrade failed/i.test(info.status.label) ? 'upgrades failed'
+          : /unavailable/i.test(info.status.label) ? 'check unavailable'
+            : /checking|running|in progress/i.test(info.status.label) ? 'in progress'
+              : info.reasons.some(reason => /failed/i.test(reason)) ? 'checks failed'
+                : info.status.attention ? 'follow-up required' : info.status.version === 'V1' ? 'upgrade required' : 'validation pending';
+      summary.states.set(label, (summary.states.get(label) ?? 0) + 1);
+    }
+    groupProgress.set(row.workspaceId, summary);
+  }
+  const tabs: { id: Tab; label: string; count: number }[] = [
+    { id: 'endpoints', label: 'SQL endpoints', count: endpoints.length },
+    { id: 'workspaces', label: 'Workspaces', count: workspaceRows.length },
+    { id: 'domains', label: 'Domains', count: domains.length },
+    { id: 'capacities', label: 'Capacities', count: capacities.length },
+  ];
+  const empty = !snapshot && !records.length && !running;
+  const filtersActive = Boolean(query || scope !== 'all' || statusFilter !== 'all' || assessmentFilter !== 'all' || capacityFilter !== 'all' || tagFilter !== 'all' || domainFilter !== 'all');
+  const batchScope = JSON.stringify([query, scope, statusFilter, assessmentFilter, capacityFilter, tagFilter, domainFilter]);
+  const uncheckedEndpoints = visibleEndpoints.filter(row => isGuid(row.workspaceId) && isGuid(row.endpointId) && (!row.record
+    || Boolean(evidenceFor(row) && !evidenceFor(row)?.error && !evidenceFor(row)?.attempt && evidenceFor(row)?.status.label === 'Not assessed')));
+  const resetFilters = () => { setQuery(''); setScope('all'); setStatusFilter('all'); setAssessmentFilter('all'); setCapacityFilter('all'); setTagFilter('all'); setDomainFilter('all'); setPage(0); };
+  async function discover(record?: MigrationRecord) {
+    setActionError(''); resetFilters();
+    try { await discovery.enqueue(record); }
+    catch (cause) { setActionError(cause instanceof Error ? cause.message : 'Could not queue discovery. Check the data service and retry.'); }
+  }
+  function selectTab(id: Tab) {
+    setTab(id); setPage(0);
+    if (id === 'domains') resetFilters();
+  }
+  function openEndpoint(row: InventoryEndpoint) {
+    if (row.record) onOpen(row.record);
+    else if (row.endpoint && row.item) onSelect(row.endpoint, row.item.workspace, row.observedAt || snapshot?.startedAt || '');
+  }
+  const openWorkspace = (item: WorkspaceInventory, record?: MigrationRecord) => record ? onOpen(record) : onWorkspace?.(item);
+  const slice = <T,>(rows: T[]) => rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
+  const pageGroups = new Map<string, InventoryEndpoint[]>();
+  if (grouped && tab === 'endpoints') for (const row of slice(visibleEndpoints)) {
+    const rows = pageGroups.get(row.workspaceId);
+    if (rows) rows.push(row); else pageGroups.set(row.workspaceId, [row]);
+  }
+  function endpointRow(row: InventoryEndpoint) {
+    const info = evidenceFor(row);
+    const label = info?.status.label === 'Not assessed' ? 'Version not checked' : info?.status.label || (row.record ? 'Loading evidence...' : 'Version not checked');
+    const reasons = reasonsFor(row);
+    const secondaryReasons = reasons.filter(reason => reason !== label && !label.endsWith(` - ${reason}`));
+    const mixedOrigin = (groupOrigins.get(row.workspaceId)?.size ?? 0) > 1;
+    return <tr key={row.key} aria-label={`SQL endpoint ${row.name}`} className="endpoint-grid endpoint-row border-t border-border/40 transition-colors hover:bg-muted/40">
+      <td className={`${cell} endpoint-name`}><div className={`flex items-start gap-200 ${grouped ? 'endpoint-child border-l border-border/70' : ''}`}><Database aria-hidden="true" className="mt-100 icon-size-200 shrink-0 text-primary/80" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-200"><button className="break-words text-300 font-medium text-left hover:text-primary" disabled={busy} onClick={() => openEndpoint(row)}>{row.name}</button>{(!grouped || mixedOrigin) && <ModeBadge record={row.record} />}
+      </div></div></div></td>
+      {!grouped && !workspaceView && <td className={`${cell} endpoint-workspace`}><span className="endpoint-field-label">Workspace</span><button className="text-left hover:text-primary" disabled={busy || !row.item} onClick={() => { if (row.item) openWorkspace(row.item, index.workspaceRecords.get(row.workspaceId)); }}>{row.workspaceName}</button></td>}
+      <td className={`${cell} endpoint-status`}><span className="endpoint-field-label">Sync status</span><StatusPill status={{ ...(info?.status ?? { version: null, verified: false, attention: false }), label }} failed={reasons.some(reason => /failed/i.test(reason))} />
+        {secondaryReasons.length > 0 && <ul aria-label={`Attention reasons for ${row.name}`} className="mt-100 space-y-100 text-muted-foreground">{secondaryReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
+        {info?.error && <div role="alert" className="mt-100 max-w-copy text-warning">{info.error}<button className={link} onClick={() => { if (row.record) { evidenceCache.current.delete(row.record.id); setEvidence(new Map(evidenceCache.current)); setRetry(value => value + 1); } }}>Retry evidence</button></div>}
+      </td>
+      <td className={`${cell} endpoint-checked`}><span className="endpoint-field-label">Last checked</span>{info?.checkedAt ? <RelativeTime value={info.checkedAt} /> : info?.error ? 'Evidence unavailable' : row.record && !info ? 'Loading...' : 'Not checked'}</td>
+      <td className={`${cell} endpoint-actions`}><div className="flex flex-wrap items-center gap-100"><AssessmentAction plan={{ ...initialPlan, workspaceId: row.workspaceId, endpointId: row.endpointId, versionAttempt: info?.attempt }} kind="version" busy={busy} saving={checking !== row.key} inventory blocked={!onCheckVersion}
+        onRun={(_, operationId) => onCheckVersion?.(row, operationId)} /><button className={link} aria-label={`Review ${row.name}`} title={`View migration for ${row.name}`} disabled={busy} onClick={() => openEndpoint(row)}><ArrowRight aria-hidden="true" className="icon-size-200" /></button>
+        {row.record && (!row.workspaceId || !row.endpointId) && <button className={link} disabled={busy || running} onClick={() => void discover(row.record)}>Collect info</button>}</div></td>
+    </tr>;
+  }
+  return <section aria-label="Live endpoint discovery" className="min-w-0 space-y-400">
+    {!workspaceView && <MigrationSummary counts={counts} pending={loading || evidenceLoading || summaryPending} unavailable={Boolean(error && !snapshot)}
+      status={statusFilter} assessment={assessmentFilter} incomplete={overview.incomplete}
+      pendingLookups={ordered.length - summaryRows.length} onStatus={selectStatus}
+      onAssessment={value => { setAssessmentFilter(value); setStatusFilter('v1'); setTab('endpoints'); setPage(0); }}
+      onDiscovery={onDiscovery} />}
+    {!workspaceView && summaryRows.some(row => evidenceFor(row)?.error) && <p role="alert" className="text-200 text-warning">Some saved checks could not be read. Version counts exclude unverified results.
+      <button className={link} onClick={() => { for (const row of summaryRows) if (row.record && evidenceFor(row)?.error) evidenceCache.current.delete(row.record.id); setEvidence(new Map(evidenceCache.current)); setRetry(value => value + 1); }}>Retry saved checks</button>
+    </p>}
+    {!workspaceView && <div role="tablist" aria-label="Migration overview sections" className="flex max-w-full gap-100 overflow-x-auto border-b border-border sm:flex-wrap sm:overflow-visible">
+      {tabs.map((item, index) => <button key={item.id} id={`inventory-${item.id}-tab`} role="tab"
+        aria-label={`${item.label} (${item.count})`} aria-selected={tab === item.id} aria-controls="inventory-panel" tabIndex={tab === item.id ? 0 : -1}
+        onClick={() => selectTab(item.id)}
+        onKeyDown={event => {
+          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+          event.preventDefault();
+          const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+            : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+          selectTab(tabs[next].id);
+          event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#inventory-${tabs[next].id}-tab`)?.focus();
+        }}         className={`inline-flex min-h-control shrink-0 items-center gap-200 border-b-2 px-300 py-200 text-200 font-medium focus-visible:outline-2 focus-visible:outline-ring ${tab === item.id ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
+        {item.label}<span className="rounded-full bg-muted px-200 py-100 font-numeric">{item.count.toLocaleString()}</span>
+      </button>)}
+    </div>}
+    {loading && <p role="status" className="text-200 text-muted-foreground">Loading saved discovery inventory...</p>}
+    {running && <p role="status" className="flex items-center gap-200 text-200 text-primary"><LoaderCircle className="icon-size-200 animate-spin motion-reduce:animate-none" />{progress?.completedAt ? 'Saving discovery and its trace.' : `Scanning ${progress?.scannedWorkspaces ?? 0} of ${progress?.totalWorkspaces ?? 0} workspaces. Saved inventory remains visible.`}</p>}
+    {workspaceView && snapshot?.domainError && <div role="alert" className="rounded-xl border border-warning/25 bg-warning-background p-300 text-200 text-warning"><strong>Domain discovery unavailable</strong><p>{discoveryError(snapshot.domainError)}</p><p>Workspace and endpoint results remain available. Use Rediscover to retry domain enrichment.</p></div>}
+    {error && <div role="alert" className="rounded-xl border border-warning/30 bg-warning-background p-300 text-200 text-warning"><strong>Discovery needs attention</strong><p>{error}</p>{snapshot && <p>Previously saved observations remain visible.</p>}<button className={link} onClick={() => void discovery.reload().catch(cause => setActionError(String(cause)))}>Reload saved discovery</button></div>}
+    <div id={workspaceView ? undefined : 'inventory-panel'} role={workspaceView ? undefined : 'tabpanel'} aria-labelledby={workspaceView ? undefined : `inventory-${tab}-tab`} className="min-w-0 space-y-300">
+        {!empty && <div role="group" aria-label="Inventory filters" className="flex flex-wrap items-center gap-200 rounded-xl border border-border bg-card p-300">
+          <label className="relative min-w-[200px] flex-1 basis-[220px]"><Search className="pointer-events-none absolute left-300 top-200 icon-size-200 text-muted-foreground" /><input aria-label="Search discovered inventory" placeholder="Search endpoints, workspaces, domains, or IDs..." className={`${input} w-full pl-800`} value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
+          {!workspaceView && tab !== 'domains' && tab !== 'capacities' && (domainOptions.length > 0 || domainFilter !== 'all') && <InventoryFilter compact label="Domain" allLabel="All" options={domainOptions} value={domainFilter} onChange={value => { setDomainFilter(value); setPage(0); }} />}
+          {!workspaceView && tab !== 'domains' && tab !== 'capacities' && <InventoryFilter compact label="Workspace" allLabel="All" options={workspaceOptions} value={scope} onChange={value => { setScope(value); setPage(0); }} />}
+          {tab === 'endpoints' && <InventoryFilter compact showIdentifiers={false} label="Status" allLabel="All" options={statusOptions} value={statusFilter} onChange={selectStatus} />}
+          {!workspaceView && (tab === 'endpoints' || tab === 'workspaces' || tab === 'capacities') && <>
+            <InventoryFilter compact label="Capacity" allLabel="All" options={capacities} value={capacityFilter} onChange={value => { setCapacityFilter(value); setPage(0); }} />
+            {tab !== 'capacities' && <InventoryFilter compact label="Tag" allLabel="All" options={tags} value={tagFilter} onChange={value => { setTagFilter(value); setPage(0); }} />}
+          </>}
+          {filtersActive && <button className={`${link} ml-auto`} onClick={resetFilters}>Reset filters</button>}
+        </div>}
+        {tab === 'endpoints' && (statusFilter !== 'all' || assessmentFilter !== 'all') && <div role="group" aria-label="Active endpoint filters" className="flex flex-wrap items-center gap-200">
+          {statusFilter !== 'all' && <button aria-label="Clear endpoint status filter" title="Clear the endpoint status and any preflight filter. Other scope filters are preserved."
+            className={`${link} max-w-full border border-primary/20 bg-accent`} onClick={() => selectStatus('all')}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">Status: {statusOptions.find(option => option.id === statusFilter)?.name ?? statusFilter}</span><X aria-hidden="true" className="icon-size-100 shrink-0" />
+          </button>}
+          {assessmentFilter !== 'all' && <button aria-label="Clear V1 preflight filter" className={`${link} max-w-full border border-primary/20 bg-accent`}
+            onClick={() => { setAssessmentFilter('all'); setPage(0); }}>
+            <span className="min-w-0 [overflow-wrap:anywhere]">Preflight: {v1AssessmentLabels[assessmentFilter]}</span><X aria-hidden="true" className="icon-size-100 shrink-0" />
+          </button>}
+        </div>}
+        {!empty && <div className="flex flex-wrap items-center justify-between gap-200 text-200">
+          <p role="status" className="text-metadata-foreground">{tab === 'endpoints' && filterEvidence && pendingEvidence ? 'Calculating matching statuses...' : `${total.toLocaleString()} of ${(tab === 'endpoints' ? endpoints.filter(row => !workspaceView || row.workspaceId === workspaceView).length : tab === 'workspaces' ? workspaceRows.length : tab === 'domains' ? domains.length : capacities.length).toLocaleString()} ${tab === 'endpoints' ? 'endpoints' : tab} match`}</p>
+          {workspaceView && <div className="flex flex-wrap gap-200">
+            <label>Sort <select aria-label="Sort workspace endpoints" className={input} value={sort} onChange={event => { setSort(event.target.value); setPage(0); }}><option value="asc">Name A-Z</option><option value="desc">Name Z-A</option></select></label>
+            <label>Rows <select aria-label="Workspace endpoint page size" className={input} value={pageSize} onChange={event => { setPageSize(event.target.value === '50' ? 50 : 25); setPage(0); }}><option value="25">25</option><option value="50">50</option></select></label>
+          </div>}
+          {!workspaceView && tab === 'endpoints' && <div className="flex items-center gap-200 text-200">
+            {onCheckVersions && <button className={link} disabled={busy || loading || evidenceLoading || summaryPending || !uncheckedEndpoints.length}
+              title="Read-only version checks for matching unchecked endpoints across all pages. Unavailable and active checks are not retried."
+              onClick={() => setBatchTargets({ scope: batchScope, rows: uncheckedEndpoints })}>Check unchecked versions ({summaryPending ? '—' : uncheckedEndpoints.length})</button>}
+            {grouped && collapsed.size > 0 && <button className={link} onClick={() => setCollapsed(new Set())}>Expand all</button>}
+            <button role="switch" aria-label="Group by Workspace" aria-checked={grouped} title={grouped ? 'Workspace groups - switch to flat list' : 'Flat list - group by workspace'} className="inline-flex min-h-control items-center gap-200 rounded-lg border border-border bg-card px-300 text-muted-foreground hover:bg-accent hover:text-primary" onClick={() => { setGrouped(value => !value); setPage(0); }}><Layers3 aria-hidden="true" className="icon-size-200" /><span className="hidden sm:inline">{grouped ? 'Workspace groups' : 'Flat list'}</span></button>
+          </div>}
+          {batchTargets?.scope === batchScope && !workspaceView && tab === 'endpoints' && <section aria-label="Confirm scoped version checks" className="rounded-xl border border-border bg-card p-300 text-200">
+            <p className="font-medium">Check {batchTargets.rows.length} unchecked endpoints in this filter scope, across all pages?</p>
+            <p className="mt-100 text-metadata-foreground">Each read-only check is recorded separately. No upgrade is submitted. Unavailable and active checks are excluded.</p>
+            <div className="mt-200 flex flex-wrap gap-200"><button className={link} disabled={busy} onClick={() => { onCheckVersions?.(batchTargets.rows); setBatchTargets(undefined); }}>Start version checks</button><button className={link} disabled={busy} onClick={() => setBatchTargets(undefined)}>Cancel version checks</button></div>
+          </section>}
+        </div>}
+        {workspaceView && <InventoryPagination label="Workspace endpoints" total={total} page={currentPage} pageSize={pageSize} onChange={setPage} />}
+        {domainFilter !== 'all' && !['unassigned', 'unknown'].includes(domainFilter) && <p className="text-200 text-muted-foreground">Domain filter includes subdomains. Assignments reflect saved discovery observations.</p>}
+        {tab === 'domains' && <p className="text-200 text-metadata-foreground">Only distinct domains assigned to inventoried workspaces are counted, not the entire domain catalog. Workspace and endpoint totals include subdomains.</p>}
+        {tab === 'endpoints' && pendingEvidence > 0 && <p role="status" className="text-200 text-muted-foreground">Reading saved status: {candidates.length - pendingEvidence}/{candidates.length} tracked endpoints.{filterEvidence && ' Filtered results are incomplete until this finishes.'}</p>}
+        {empty && tab === 'endpoints' ? <div className="flex flex-col items-center rounded-2xl border border-border bg-card px-400 py-800 text-center">
+          <div className="mb-400 rounded-2xl bg-accent p-400 text-primary"><Radar className="icon-size-600" /></div>
+          <h2 className="text-500 font-semibold">Less searching. More clarity.</h2><p className="mt-200 max-w-copy text-200 text-muted-foreground">Discover existing workspaces, SQL endpoints, domains, capacities, and tags. Personal and generated staging items are excluded.</p>
+          <button className="mt-400 inline-flex min-h-control items-center gap-200 rounded-xl bg-primary px-400 py-200 font-semibold text-primary-foreground disabled:opacity-50" disabled={loading || (!onDiscovery && busy)} onClick={() => onDiscovery ? onDiscovery() : void discover()}><Sparkles className="icon-size-200" />{onDiscovery ? 'Go to Discovery' : 'Discover my Fabric environment'}<ArrowRight className="icon-size-200" /></button><p className="mt-200 text-200 text-muted-foreground">Read-only. No endpoint changes.</p>
+        </div> : !total ? <div className="rounded-xl border border-border bg-card p-600 text-center text-200 text-muted-foreground"><p>{tab === 'domains' ? 'No assigned domains match this view.' : tab === 'capacities' ? 'No capacity assignments match this view.' : tab === 'workspaces' ? 'No workspaces match these filters.' : pendingEvidence ? 'Loading matching endpoint statuses...' : 'No SQL endpoints match this view.'}</p>{filtersActive && <button className={link} onClick={resetFilters}>Clear filters</button>}</div> : <>
+          <div className={tab === 'endpoints' ? `endpoint-list ${grouped || workspaceView ? 'endpoint-grouped' : 'endpoint-flat'} ${workspaceView ? 'overflow-x-auto' : ''} max-w-full rounded-2xl border border-border bg-card` : 'max-w-full overflow-x-auto rounded-xl border border-border bg-card'} tabIndex={0} role="region" aria-label={`${tabs.find(item => item.id === tab)?.label} table`}>
+            {tab === 'endpoints' && (grouped ? <div>
+              <div aria-hidden="true" className="endpoint-grid endpoint-headings sticky top-0 z-10 border-b border-border bg-card">{['SQL endpoint', 'Sync status', 'Last checked', 'Actions'].map(header => <div key={header} className="px-400 py-300 text-200 font-semibold text-metadata-foreground">{header}</div>)}</div>
+              {[...pageGroups.entries()].map(([workspaceId, rows]) => {
+              const row = rows[0];
+              const summary = groupProgress.get(workspaceId)!;
+              const mixedOrigin = (groupOrigins.get(workspaceId)?.size ?? 0) > 1;
+              return <article key={workspaceId} aria-label={`Workspace group ${row.workspaceName}`} className="min-w-0 border-b border-border/70 bg-card last:border-b-0">
+                <header className="workspace-header border-b border-border/40 bg-muted/25 px-400 py-300">
+                  <div className="workspace-info">
+                  <button className="inline-flex min-h-control min-w-0 flex-wrap items-center gap-200 text-300 font-semibold" aria-label={`Toggle workspace ${row.workspaceName}`} aria-expanded={!collapsed.has(workspaceId)}
+                    onClick={() => setCollapsed(current => { const next = new Set(current); if (next.has(workspaceId)) next.delete(workspaceId); else next.add(workspaceId); return next; })}>
+                    <ChevronDown aria-hidden="true" className={`icon-size-200 text-muted-foreground transition-transform ${collapsed.has(workspaceId) ? '-rotate-90' : ''}`} /><span className="workspace-icon flex h-800 w-800 items-center justify-center rounded-lg bg-accent text-primary"><FolderClosed aria-hidden="true" className="icon-size-200" /></span>{row.workspaceName}
+                    <span title="Matching endpoints across all pages" className="rounded-full bg-muted px-200 py-100 text-200 font-normal">{groupCounts.get(workspaceId)?.toLocaleString()}{row.item && row.item.endpointState !== 'complete' ? '+' : ''} {groupCounts.get(workspaceId) === 1 ? 'endpoint' : 'endpoints'}</span>
+                  </button>
+                  <div className="workspace-metadata flex min-w-0 flex-wrap items-center gap-200">
+                    {row.item && <CapacityDetails item={row.item} compact />}
+                    <DomainBadge compact item={row.item} onSelect={() => { if (row.item?.workspace.domainId) { setDomainFilter(row.item.workspace.domainId); setPage(0); } }} />
+                    {mixedOrigin ? <span className="text-200 text-muted-foreground">Mixed origins</span> : <ModeBadge record={row.record} />}
+                    {collapsed.has(workspaceId) && <p aria-label={`Migration summary for ${row.workspaceName}`} title="Matching endpoints across all pages. Unread evidence is not assessed." className="flex flex-wrap gap-200 text-200 text-muted-foreground">
+                      {[...summary.states].map(([label, count]) => <span key={label}>{count} {label}</span>)}
+                      {summary.unread > 0 && <span>{summary.unread} evidence unread</span>}
+                      {row.item && row.item.endpointState !== 'complete' && <span className="text-warning">Inventory incomplete</span>}
+                    </p>}
+                  </div>
+                  </div>
+                  <div className="workspace-actions flex items-center gap-200">
+                    <button className={link} aria-label={`View workspace ${row.workspaceName}`} title={`View workspace ${row.workspaceName}`} disabled={busy || !row.item} onClick={() => { if (row.item) openWorkspace(row.item, index.workspaceRecords.get(workspaceId)); }}>Workspace details<ArrowRight aria-hidden="true" className="icon-size-200" /></button>
+                    {isGuid(workspaceId) && <a className="inline-flex min-h-control items-center justify-center gap-100 rounded-lg px-200 text-200 text-primary hover:bg-accent" aria-label={`Open ${row.workspaceName} workspace in Fabric`} title={`Open ${row.workspaceName} workspace in Fabric`} href={`https://app.fabric.microsoft.com/groups/${workspaceId}/list`} target="_blank" rel="noreferrer">Open in Fabric<ArrowUpRight aria-hidden="true" className="icon-size-200" /></a>}
+                  </div>
+                </header>
+                {!collapsed.has(workspaceId) && <div className="max-w-full" role="region" aria-label={`${row.workspaceName} endpoints`}>
+                  <Table grouped endpoint label={`SQL endpoints in ${row.workspaceName}`} headers={['SQL endpoint', 'Sync status', 'Last checked', 'Actions']}>{rows.map(endpointRow)}</Table>
+                </div>}
+              </article>;
+            })}</div> : <Table grouped={Boolean(workspaceView)} endpoint label="SQL endpoints" headers={['SQL endpoint', ...(!workspaceView ? ['Workspace'] : []), 'Sync status', 'Last checked', 'Actions']}>{slice(visibleEndpoints).map(endpointRow)}</Table>)}
+            {tab === 'workspaces' && <Table label="Workspaces" headers={['Workspace', 'Domain', 'SQL endpoints', 'Capacity', 'Region', 'State', 'Actions']}>
+              {slice(visibleWorkspaces).map(row => <tr key={row.key} aria-label={`Workspace ${row.name}`} className="border-t border-border">
+                <td className={cell}><p className="font-semibold">{row.name} <ModeBadge record={row.record} /></p></td><td className={cell}><DomainBadge item={row.item} /></td><td className={cell}>{row.count}{row.item && row.item.endpointState !== 'complete' ? '+' : ''}</td>
+                <td className={cell}>{row.item?.capacity?.displayName || 'Not returned'}</td><td className={cell}>{row.item?.capacity?.region || row.item?.workspace.capacityRegion || 'Not returned'}</td><td className={cell}>{row.item ? <CapacityState item={row.item} /> : row.record ? index.latestRuns.get(row.record.id)?.status || 'Not collected' : 'Not collected'}</td>
+                <td className={cell}><button className={link} aria-label={`Review ${row.name}`} disabled={busy} onClick={() => row.record ? onOpen(row.record) : row.item && onWorkspace?.(row.item)}>Open<ArrowUpRight className="icon-size-100" /></button>{row.record && <button className={link} disabled={busy || running} onClick={() => void discover(row.record)}>Collect info</button>}</td>
+              </tr>)}
+            </Table>}
+            {tab === 'capacities' && <Table label="Capacities" headers={['Capacity', 'SKU', 'Region', 'State', 'Workspaces']}>
+              {slice(visibleCapacities).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><p className="font-semibold">{row.name}</p></td><td className={cell}>{row.item.capacity?.sku || 'Not returned'}</td><td className={cell}>{row.item.capacity?.region || row.item.workspace.capacityRegion || 'Not returned'}</td><td className={cell}><CapacityState item={row.item} /></td><td className={cell}><button className={link} onClick={() => { setCapacityFilter(row.id); setTab('workspaces'); setPage(0); }}>{row.count} workspaces</button></td></tr>)}
+            </Table>}
+            {tab === 'domains' && <Table label="Assigned domains" headers={['Domain', 'Workspaces (incl. subdomains)', 'SQL endpoints (incl. subdomains)', 'Actions']}>
+              {slice(visibleDomains).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><p className="font-semibold">{row.name}</p>{row.item.domainError && <p className="text-warning">Lookup unavailable</p>}</td><td className={cell}>{row.workspaces}</td><td className={cell}>{row.endpoints}</td><td className={cell}><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('workspaces'); setPage(0); }}>View workspaces</button><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('endpoints'); setPage(0); }}>View endpoints</button></td></tr>)}
+            </Table>}
+          </div>
+          <InventoryPagination label={workspaceView ? 'Workspace endpoints' : tabs.find(item => item.id === tab)?.label || 'Items'} total={total} page={currentPage} pageSize={pageSize} onChange={setPage} />
+      </>}
+    </div>
+    <p className="text-200 text-muted-foreground">Discovery uses the Fabric app owner's access. Migration evidence is private to the signed-in user.</p>
+  </section>;
+}
+
+function Table({ label, headers, children, grouped = false, endpoint = false }: { label: string; headers: string[]; children: ReactNode; grouped?: boolean; endpoint?: boolean }) {
+  return <table role="table" aria-label={label} className={`w-full border-collapse ${endpoint ? 'endpoint-table' : 'min-w-[760px]'}`}>
+    <thead className={grouped ? 'sr-only' : endpoint ? 'endpoint-headings bg-muted/50' : 'bg-muted/50'}><tr className={endpoint ? 'endpoint-grid' : undefined} aria-label={`${label} column headings`}>{headers.map(header => <th key={header} scope="col" className={`${cell} font-semibold text-metadata-foreground`}>{header}</th>)}</tr></thead><tbody>{children}</tbody>
+  </table>;
+}
+function migrationReasons(plan: MigrationPlan) {
+  const status = endpointStatus(plan);
+  const reasons: string[] = [];
+  if (!status.version) reasons.push(status.label === 'Not assessed' ? 'Version not checked' : status.label);
+  else if (!status.verified) reasons.push(status.version === 'V1' ? 'Upgrade required' : 'Validation pending');
+  if (status.attention && !reasons.includes(status.label)) reasons.push(status.label);
+  if (plan.tables.some(table => table.readiness === 'fail')) reasons.push('Preflight blockers');
+  if (plan.tables.some(table => [table.synchronization, table.freshness, table.schema, table.consumers].includes('fail'))) reasons.push('Validation checks failed');
+  if (plan.preflightAttempt && plan.preflightAttempt.state !== 'Succeeded') {
+    const state = plan.preflightAttempt.state;
+    reasons.push(state === 'Pending' ? 'Preflight in progress' : state === 'Unknown' ? 'Preflight outcome unknown'
+      : state === 'Unavailable' ? 'Preflight API unavailable' : state === 'Failed' ? 'Preflight check failed' : 'Preflight results not verified');
+  }
+  return [...new Set(reasons)];
+}
+function capacityState(item: WorkspaceInventory) {
+  return item.capacity ? item.capacity.state || 'Not returned' : item.workspace.capacityId ? 'Unavailable' : 'Not applicable';
+}
+export function TagList({ tags }: { tags: FabricTag[] | null }) {
+  if (!tags) return <span className="text-200 text-muted-foreground">Tags not returned</span>;
+  if (!tags.length) return <span className="text-200 text-muted-foreground">No tags</span>;
+  return <div className="flex flex-wrap gap-100">{tags.map(tag => <span key={tag.id} title={tag.id} className="inline-flex items-center gap-100 rounded-md border border-primary/15 bg-accent/60 px-200 py-100 text-200 text-primary"><Tag className="icon-size-100" />{tag.displayName}</span>)}</div>;
+}
+export function CapacityState({ item }: { item: WorkspaceInventory }) {
+  const state = capacityState(item);
+  return <StatePill title={`Capacity state: ${state}`} tone={state === 'Active' ? 'success' : ['Unavailable', 'Paused', 'Inactive'].includes(state) ? 'warning' : 'neutral'}>{state}</StatePill>;
+}
+export function CapacityDetails({ item, compact = false }: { item: WorkspaceInventory; compact?: boolean }) {
+  const capacity = item.capacity;
+  const name = capacity?.displayName ?? (item.workspace.capacityId ? 'Assigned capacity' : 'Not reported');
+  const region = capacity?.region || item.workspace.capacityRegion;
+  if (compact) return capacity || item.workspace.capacityId ? <div className="flex min-w-0 flex-wrap items-center gap-200 text-200 text-muted-foreground">
+    <Cpu aria-hidden="true" className="icon-size-200 shrink-0" /><span title={name} className="max-w-[220px] truncate">{name}</span>
+    {capacity && <span>· {capacity.sku}</span>}
+    {region && <span title={`Region: ${region}`}>· {region}</span>}<CapacityState item={item} />
+  </div> : null;
+  return <div><dl className="metadata-properties">
+    <MetadataProperty label="Capacity"><span className="inline-flex min-h-control max-w-full flex-wrap items-center gap-200"><Cpu aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" /><span className="min-w-0 break-words">{name}</span>{capacity && <StatePill tone="info">{capacity.sku}</StatePill>}{(capacity || item.workspace.capacityId) && <CapacityState item={item} />}</span>
+    </MetadataProperty>
+    {item.workspace.capacityId && <MetadataProperty label="Capacity ID"><Identifier full label="capacity ID" value={item.workspace.capacityId} /></MetadataProperty>}
+    {region && <MetadataProperty label="Region"><span className="inline-flex min-h-control items-center gap-200"><Globe2 aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" />{region}</span></MetadataProperty>}
+  </dl>{item.capacityError && <p role="alert" className="mt-300 break-words text-200 text-warning">{discoveryError(item.capacityError)}</p>}
+  </div>;
+}
+export function ModeBadge({ record }: { record?: Pick<MigrationRecord, 'mode'> }) {
+  const manual = inventoryMode(record) === 'manual';
+  return <span tabIndex={0} title={manual ? 'Added as an existing resource. Migration readiness is assessed separately.' : 'Discovered automatically. Migration readiness is assessed separately.'} className="inline-flex rounded-full bg-muted px-200 py-100 text-200 font-normal text-muted-foreground">{manual ? 'Manual' : 'Auto'}</span>;
+}
+export function DomainBadge({ item, compact = false, onSelect }: { item?: WorkspaceInventory; compact?: boolean; onSelect?(): void }) {
+  if (!item?.domain || item.domainError) return null;
+  const label = inventoryDomainLabel(item);
+  if (compact) return <button title={`Domain: ${label} (${item.workspace.domainId})`} className="inline-flex min-h-control max-w-[260px] items-center gap-100 rounded-lg px-100 text-200 text-metadata-foreground hover:bg-accent hover:text-primary" onClick={onSelect}>Domain: <span className="truncate">{label}</span></button>;
+  return <span title={`Domain: ${label} (${item.workspace.domainId})`} tabIndex={0} className="inline-flex max-w-[260px] items-center gap-100 rounded-md bg-info-background px-200 py-100 text-200 text-info">
+    <Network aria-hidden="true" className="icon-size-100 shrink-0" /><span className="truncate">{label}</span>
+  </span>;
+}

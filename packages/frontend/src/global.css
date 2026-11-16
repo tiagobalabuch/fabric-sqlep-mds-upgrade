@@ -1,0 +1,536 @@
+@import 'tailwindcss';
+
+@custom-variant dark (&:is(.dark *));
+
+/* Bridged tokens — kept in `@theme static` so the CSS vars are always
+   emitted, not tree-shaken when no Tailwind utility consumes them.
+   Required because <VegaVisual> and <DataGrid> read these at runtime via
+   `useCssTheme()` and project them into a JS theme object (Vega's SVG output
+   cannot resolve `var()` references). */
+@theme static {
+  --color-brand: #2563eb;
+  --color-brand-foreground: #2563eb;
+  --color-hover: #f5f5f5; /* row/cell hover surface in DataGrid + visuals */
+}
+
+@theme {
+  /* Color tokens — light theme
+     Usage: bg-*, text-*, border-* (e.g. bg-primary text-primary-foreground)
+     Each token has a -foreground pair for text on that surface. */
+  --color-background: #f8fafc; /* page background */
+  --color-foreground: #0f172a; /* default text */
+
+  --color-card: #ffffff; /* card surfaces */
+  --color-card-foreground: #242424;
+
+  --color-popover: #ffffff; /* popover/dropdown surfaces */
+  --color-popover-foreground: #242424;
+
+  --color-primary: #2563eb; /* primary actions & buttons */
+  --color-primary-hover: #1d4ed8;
+  --color-primary-foreground: #ffffff;
+
+  --color-secondary: #fafafa; /* secondary actions */
+  --color-secondary-foreground: #242424;
+
+  --color-muted: #f1f5f9; /* subtle backgrounds */
+  --color-muted-foreground: #64748b; /* subdued text */
+  --color-metadata-foreground: #475569;
+
+  --color-accent: #eff6ff; /* accent highlights */
+  --color-accent-foreground: #1d4ed8;
+  --color-rail: #202137;
+  --color-rail-foreground: #f6f7ff;
+  --color-rail-muted: #a4a8c3;
+  --color-rail-active: #35364e;
+  --color-rail-accent: #d7ed9f;
+  --color-info: #0f766e;
+  --color-info-background: #f0fdfa;
+  --color-cockpit: #123e38;
+  --color-cockpit-foreground: #f3fcf7;
+  --color-cockpit-muted: #bad6cc;
+  --color-warning: #b45309;
+  --color-warning-background: #fff7e8;
+  --color-success: #166534;
+  --color-success-background: #e6f4ec;
+  --spacing-sidebar: 248px;
+  --spacing-control: 40px;
+  --spacing-content: 1600px;
+  --spacing-editor: 140px;
+  --spacing-copy: 460px;
+  --spacing-logo: 64px;
+  --spacing-orbit: 120px;
+  --spacing-hero: 64px;
+  --spacing-hero-gutter: 40px;
+
+  --color-destructive: #c50f1f; /* errors & destructive actions */
+  --color-destructive-foreground: #ffffff;
+
+  --color-border: #e2e8f0; /* default border */
+  --color-input: #e0e0e0; /* input field borders */
+  --color-ring: #2563eb; /* focus rings */
+
+  --radius-none: 0;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-2xl: 12px;
+  --radius-3xl: 16px;
+  --radius-4xl: 24px;
+  --radius-5xl: 32px;
+  --radius-6xl: 40px;
+  --radius-full: 9999px;
+  --radius: 6px;
+
+  /* Spacing — 4px grid; use only these tokens, no interpolation. *-nudge = base − 2px.
+     Usage: p-*, m-*, gap-* (e.g. p-400 gap-300) */
+  --spacing-none: 0;
+  --spacing-100-nudge: 2px;
+  --spacing-100: 4px;
+  --spacing-200-nudge: 6px;
+  --spacing-200: 8px;
+  --spacing-300-nudge: 10px;
+  --spacing-300: 12px;
+  --spacing-400: 16px;
+  --spacing-500: 20px;
+  --spacing-600: 24px;
+  --spacing-700: 28px;
+  --spacing-800: 32px;
+
+  /* Font Sizes — 100-based scale 
+     Usage: text-* (e.g. text-300, text-hero-900) */
+  --text-100: 10px;
+  --text-200: 12px;
+  --text-300: 14px;
+  --text-400: 16px;
+  --text-500: 20px;
+  --text-600: 24px;
+  --text-hero-700: 28px;
+  --text-hero-800: 32px;
+  --text-hero-900: 40px;
+  --text-hero-1000: 68px;
+
+  /* Line Heights — paired with font sizes
+     Usage: leading-* (e.g. leading-300) */
+  --leading-100: 14px;
+  --leading-200: 16px;
+  --leading-300: 20px;
+  --leading-400: 22px;
+  --leading-500: 28px;
+  --leading-600: 32px;
+  --leading-hero-700: 36px;
+  --leading-hero-800: 40px;
+  --leading-hero-900: 52px;
+  --leading-hero-1000: 92px;
+
+  /* Font Weights
+     Usage: font-* (e.g. font-semibold) */
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* Font Families
+     Usage: font-* (e.g. font-heading, font-base) */
+  --font-heading:
+    'Manrope', 'Bahnschrift', 'Segoe UI', 'Segoe UI Web (West European)',
+    /* headings, titles, display text */ -apple-system, BlinkMacSystemFont,
+    Roboto, 'Helvetica Neue', sans-serif;
+  --font-base:
+    'Manrope', 'Segoe UI', 'Segoe UI Web (West European)',
+    /* body text, labels, UI controls */ -apple-system, BlinkMacSystemFont,
+    Roboto, 'Helvetica Neue', sans-serif;
+  --font-monospace:
+    Consolas, 'Courier New', Courier, monospace; /* code, pre-formatted text */
+  --font-numeric:
+    Bahnschrift, 'Segoe UI',
+    /* KPI values, numeric displays */ 'Segoe UI Web (West European)',
+    -apple-system, BlinkMacSystemFont, Roboto, 'Helvetica Neue', sans-serif;
+
+  /* Icon Sizes — 100-based scale
+     Usage: icon-size-* custom utility (e.g. icon-size-200) */
+  --icon-size-100: 12px;
+  --icon-size-200: 16px;
+  --icon-size-300: 20px;
+  --icon-size-400: 24px;
+  --icon-size-500: 28px;
+  --icon-size-600: 32px;
+  --icon-size-700: 48px;
+}
+
+@utility icon-size-* {
+  width: --value(--icon-size-*);
+  height: --value(--icon-size-*);
+}
+
+@layer base {
+  .dark {
+    --color-brand: #93c5fd;
+    --color-brand-foreground: #93c5fd;
+    /* Color tokens — dark theme */
+    --color-background: #0f172a;
+    --color-foreground: #f1f5f9;
+
+    --color-card: #172033;
+    --color-card-foreground: #f1f5f9;
+
+    --color-popover: #292929;
+    --color-popover-foreground: #ffffff;
+
+    --color-primary: #93c5fd;
+    --color-primary-hover: #bfdbfe;
+    --color-primary-foreground: #0f172a;
+
+    --color-secondary: #1f1f1f;
+    --color-secondary-foreground: #ffffff;
+
+    --color-muted: #243047;
+    --color-muted-foreground: #b6c3d5;
+    --color-metadata-foreground: #cbd5e1;
+
+    --color-accent: #213653;
+    --color-accent-foreground: #bfdbfe;
+    --color-info: #99f6e4;
+    --color-info-background: #193c3b;
+    --color-warning: #f1c47b;
+    --color-warning-background: #3b3020;
+    --color-success: #8cdeb6;
+    --color-success-background: #203e32;
+
+    --color-destructive: #fda4af;
+    --color-destructive-foreground: #0f172a;
+
+    --color-border: #334155;
+    --color-input: #334155;
+    --color-ring: #93c5fd;
+
+    --color-brand: #115ea3;
+    --color-brand-foreground: #479ef5;
+    --color-hover: #3d3d3d;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  body {
+    @apply bg-background text-foreground font-base antialiased;
+  }
+
+  button, input, select, textarea {
+    font-family: inherit;
+  }
+
+  button, a, input, select, textarea, summary, time, [tabindex] {
+    @apply focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring;
+  }
+
+  button {
+    @apply cursor-pointer disabled:cursor-not-allowed disabled:opacity-50;
+  }
+
+  h1, h2, h3 {
+    @apply font-heading;
+  }
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+.metadata-properties {
+  display: grid;
+  gap: 12px;
+}
+.metadata-property {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  font-size: var(--text-300);
+}
+.metadata-property dt {
+  color: var(--color-metadata-foreground);
+  font-size: var(--text-200);
+}
+.metadata-property dd {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+nav[aria-label="Main navigation"] button[aria-current="page"] {
+  box-shadow: inset 0 -2px 0 var(--color-primary);
+}
+main [role="tab"][aria-selected="true"] {
+  background-color: var(--color-accent);
+}
+.endpoint-headings, .endpoint-checked {
+  color: var(--color-metadata-foreground);
+}
+.resource-details .metadata-property {
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: start;
+}
+.resource-details .metadata-property dt {
+  padding-top: 12px;
+}
+.resource-details .metadata-property dd {
+  display: flex;
+  min-height: 40px;
+  flex-direction: column;
+  justify-content: center;
+}
+.resource-details-grid {
+  display: grid;
+  gap: 24px;
+}
+.resource-details-grid > section + section {
+  border-top: 1px solid var(--color-border);
+  padding-top: 24px;
+}
+@keyframes workflow-step-enter {
+  from { opacity: 0; transform: translateX(var(--spacing-400)); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes workflow-status-enter {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.workflow-step-body {
+  animation: workflow-step-enter 160ms ease-out;
+}
+.workflow-status-content {
+  animation: workflow-status-enter 160ms ease-out;
+}
+.history-timeline-enter {
+  animation: workflow-status-enter 180ms ease-out;
+}
+@keyframes help-popover-enter {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+.help-popover-enter {
+  transform-origin: top right;
+  animation: help-popover-enter 150ms ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .workflow-step-body, .workflow-status-content, .history-timeline-enter, .help-popover-enter {
+    animation: none;
+  }
+}
+.assessment-properties {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+.assessment-properties .metadata-property:last-child {
+  grid-column: 1 / -1;
+}
+.assessment-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+}
+.assessment-title-group {
+  display: contents;
+}
+.assessment-title-group h2 {
+  grid-column: 1;
+  grid-row: 1;
+}
+.assessment-title-group > [role="status"] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+.assessment-header > div:last-child {
+  grid-column: 2;
+  grid-row: 1;
+  max-width: 164px;
+}
+.assessment-header button {
+  max-width: 100%;
+}
+.assessment-properties .metadata-property {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+@media (min-width: 640px) {
+  .assessment-header {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .assessment-title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .assessment-header > div:last-child {
+    max-width: none;
+  }
+  .assessment-properties {
+    grid-template-columns: 1fr 1fr 2fr;
+  }
+  .assessment-properties .metadata-property:last-child {
+    grid-column: auto;
+  }
+}
+.workspace-header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: center;
+}
+.workspace-info {
+  display: contents;
+}
+.workspace-info > button {
+  grid-column: 1;
+  grid-row: 1;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.workspace-metadata {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  margin-left: 64px;
+}
+.workspace-actions {
+  grid-column: 2;
+  grid-row: 1;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.endpoint-table, .endpoint-table thead, .endpoint-table tbody {
+  display: block;
+}
+.endpoint-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 100px;
+}
+.endpoint-grid > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.endpoint-name, .endpoint-workspace, .endpoint-actions {
+  grid-column: 1 / -1;
+}
+.endpoint-name button {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.endpoint-checked {
+  padding-left: 0;
+  text-align: right;
+}
+.endpoint-field-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: var(--text-200);
+  color: var(--color-metadata-foreground);
+}
+.endpoint-child {
+  margin-left: 40px;
+  padding-left: 8px;
+}
+.endpoint-actions > div {
+  justify-content: flex-end;
+}
+.endpoint-list div.endpoint-headings {
+  display: none;
+}
+.endpoint-table thead.endpoint-headings {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+@media (max-width: 479px) {
+  .metadata-property {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .resource-details .metadata-property {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .resource-details .metadata-property dt {
+    padding-top: 0;
+  }
+  .workspace-icon {
+    width: 24px;
+    height: 24px;
+  }
+  .workspace-metadata {
+    margin-left: 24px;
+  }
+  .workspace-header {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .workspace-actions {
+    grid-column: 1;
+    grid-row: 3;
+    justify-content: flex-start;
+  }
+}
+@media (min-width: 1000px) {
+  .resource-details-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 40px;
+  }
+  .resource-details-grid > section + section {
+    border-top: 0;
+    border-left: 1px solid var(--color-border);
+    padding-top: 0;
+    padding-left: 24px;
+  }
+  .endpoint-list {
+    --endpoint-columns: minmax(0, 1.35fr) minmax(200px, .8fr) 128px 190px;
+  }
+  .endpoint-flat {
+    --endpoint-columns: minmax(0, 1.35fr) 160px minmax(200px, .8fr) 128px 190px;
+  }
+  .endpoint-grid {
+    grid-template-columns: var(--endpoint-columns);
+  }
+  .endpoint-name, .endpoint-workspace, .endpoint-actions {
+    grid-column: auto;
+  }
+  .endpoint-field-label {
+    display: none;
+  }
+  .endpoint-child {
+    margin-left: 48px;
+    padding-left: 16px;
+  }
+  .endpoint-checked {
+    padding-left: 16px;
+    text-align: left;
+  }
+  .endpoint-actions > div {
+    justify-content: flex-start;
+  }
+  .endpoint-list div.endpoint-headings {
+    display: grid;
+  }
+  .endpoint-table thead.endpoint-headings {
+    position: static;
+    width: auto;
+    height: auto;
+    overflow: visible;
+    clip-path: none;
+  }
+  .endpoint-grouped .endpoint-headings > :first-child {
+    padding-left: 105px;
+  }
+  .endpoint-flat .endpoint-headings th:first-child {
+    padding-left: 40px;
+  }
+}

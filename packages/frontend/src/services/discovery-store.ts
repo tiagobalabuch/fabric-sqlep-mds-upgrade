@@ -1,0 +1,357 @@
+import type { DiscoveryError, DiscoveryRun, FabricEndpoint, FabricWorkspace, InventoryWorkspace, MigrationRecord, FabricDomain } from '@rayfin-app/shared';
+import { getRayfinClient } from '@/lib/rayfin-client';
+import { isGuid } from '@/lib/migration';
+import { collectPages, contentHash, readSnapshot, readSnapshots, stableId, writeSnapshot } from './evidence-blobs';
+import type { DiscoverySnapshot, WorkspaceInventory } from './fabric-discovery';
+import type { FilterInput } from '@microsoft/rayfin-data';
+
+const runFields = ['id', 'scope', 'target', 'registrationId', 'workspaceId', 'resolvedEndpointId', 'status', 'queuedAt', 'startedAt', 'finishedAt',
+  'message', 'scannedWorkspaces', 'totalWorkspaces', 'workspaceCount', 'endpointCount', 'workspaceFailures', 'added', 'changed', 'unchanged', 'archivedAt',
+  'snapshotId', 'chunkCount', 'owner_id'] as const;
+const inventoryFields = ['id', 'workspaceId', 'snapshotId', 'chunkCount', 'contentHash', 'firstRunId', 'lastRunId',
+  'firstSeenAt', 'lastSeenAt', 'changedAt', 'endpointCount', 'owner_id'] as const;
+
+export function dateText(value: unknown): string {
+  if (typeof value === 'string') return value;
+  if (value instanceof Date && Number.isFinite(value.getTime())) return value.toISOString();
+  throw new Error('Saved discovery contains an invalid timestamp.');
+}
+
+function normalizeRun(run: DiscoveryRun): DiscoveryRun {
+  return { ...run, queuedAt: dateText(run.queuedAt), startedAt: dateText(run.startedAt), finishedAt: dateText(run.finishedAt),
+    archivedAt: run.archivedAt ? dateText(run.archivedAt) : null };
+}
+
+export interface DiscoveryHistoryFilter {
+  status: string; scope: string; workspaceId: string; query: string; from: string; to: string; archive: 'current' | 'archived' | 'all';
+}
+export const initialHistoryFilter: DiscoveryHistoryFilter = { status: 'all', scope: 'all', workspaceId: 'all', query: '', from: '', to: '', archive: 'current' };
+
+export async function getDiscoveryRun(id: string): Promise<DiscoveryRun | undefined> {
+  const client = await getRayfinClient();
+  const result = await client.data.DiscoveryRun.select([...runFields]).where({ id: { eq: id } }).first(1).executePaginated();
+  return result.items[0] ? normalizeRun(result.items[0]) : undefined;
+}
+
+export async function listDiscoveryPage(filter: DiscoveryHistoryFilter, cursor?: string) {
+  const conditions: FilterInput<DiscoveryRun>[] = [];
+  if (filter.status !== 'all') conditions.push({ status: { eq: filter.status } });
+  if (filter.scope !== 'all') conditions.push({ scope: { eq: filter.scope } });
+  if (filter.workspaceId !== 'all') conditions.push({ workspaceId: { eq: filter.workspaceId } });
+  if (filter.query.trim()) conditions.push({ or: [{ target: { contains: filter.query.trim() } }, { message: { contains: filter.query.trim() } },
+    ...(isGuid(filter.query.trim()) ? [{ id: { eq: filter.query.trim() } }] : [])] });
+  if (filter.from && filter.to && filter.from > filter.to) throw new Error('The through date must not be before the from date.');
+  if (filter.from) conditions.push({ queuedAt: { gte: new Date(`${filter.from}T00:00:00Z`).toISOString() } });
+  if (filter.to) conditions.push({ queuedAt: { lt: new Date(Date.parse(`${filter.to}T00:00:00Z`) + 86400000).toISOString() } });
+  if (filter.archive !== 'all') conditions.push({ archivedAt: { isNull: filter.archive === 'current' } });
+  const client = await getRayfinClient();
+  let query = client.data.DiscoveryRun.select([...runFields]).where({ and: conditions }).orderBy({ queuedAt: 'desc', id: 'desc' }).first(10);
+  if (cursor) query = query.after(cursor);
+  const result = await query.executePaginated();
+  if (result.hasNextPage && (!result.endCursor || result.endCursor === cursor)) throw new Error('Discovery history returned an incomplete pagination reference.');
+  return { ...result, items: result.items.map(normalizeRun) };
+}
+
+export async function countDiscoveryRuns() {
+  const client = await getRayfinClient();
+  const rows = await client.data.DiscoveryRun.aggregate({ runs: { count: 'endpointCount' } }).execute();
+  const count = rows[0]?.aggregations.runs;
+  if (rows.length !== 1 || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) {
+    throw new Error('Discovery history did not return a valid total count.');
+  }
+  return count;
+}
+
+export async function archiveDiscoveryRun(id: string, archive: boolean) {
+  const run = await getDiscoveryRun(id);
+  if (!run) throw new Error('This discovery run is not available.');
+  if (['Queued', 'Running'].includes(run.status)) throw new Error('Active discovery runs cannot be archived.');
+  return updateDiscovery(run, { archivedAt: archive ? new Date().toISOString() : null });
+}
+
+async function matchingRuns(filter: FilterInput<DiscoveryRun>, limit?: number) {
+  const client = await getRayfinClient();
+  const load = (cursor?: string) => {
+    let query = client.data.DiscoveryRun.select([...runFields]).where(filter).orderBy({ queuedAt: 'desc', id: 'desc' }).first(limit ?? 100);
+    if (cursor) query = query.after(cursor);
+    return query.executePaginated();
+  };
+  return (limit ? (await load()).items : await collectPages(load)).map(normalizeRun);
+}
+
+export async function listDiscoveryContext(): Promise<DiscoveryRun[]> {
+  const client = await getRayfinClient();
+  const [active, recent, latest, rows, registrations] = await Promise.all([
+    matchingRuns({ status: { in: ['Queued', 'Running'] } }),
+    matchingRuns({}, 10),
+    matchingRuns({ snapshotId: { isNull: false } }, 1),
+    inventoryRows(),
+    collectPages(cursor => {
+      let query = client.data.MigrationRecord.select(['id']).orderBy({ id: 'asc' }).first(100);
+      if (cursor) query = query.after(cursor);
+      return query.executePaginated();
+    }),
+  ]);
+  const references = await mapConcurrent(registrations, async record => (await matchingRuns({ registrationId: { eq: record.id } }, 1))[0]);
+  const sourceIds = [...new Set(rows.map(row => row.lastRunId))];
+  const sources: DiscoveryRun[] = [];
+  for (let offset = 0; offset < sourceIds.length; offset += 100) sources.push(...await matchingRuns({ id: { in: sourceIds.slice(offset, offset + 100) } }));
+  let lastFull: DiscoveryRun | undefined;
+  let cursor: string | undefined;
+  for (let page = 0; page < 1000; page++) {
+    let query = client.data.DiscoveryRun.select([...runFields]).where({ scope: { eq: 'environment' },
+      status: { in: ['Completed', 'Partial'] }, workspaceFailures: { eq: 0 } }).orderBy({ queuedAt: 'desc', id: 'desc' }).first(20);
+    if (cursor) query = query.after(cursor);
+    const result = await query.executePaginated();
+    lastFull = result.items.find(run => run.finishedAt && run.scannedWorkspaces === run.totalWorkspaces);
+    if (lastFull || !result.hasNextPage) break;
+    if (!result.endCursor || result.endCursor === cursor) throw new Error('Discovery context pagination is incomplete.');
+    cursor = result.endCursor;
+    if (page === 999) throw new Error('Discovery context exceeded the supported search size.');
+  }
+  return [...new Map([...active, ...recent, ...latest, ...sources, ...references.filter((run): run is DiscoveryRun => Boolean(run)),
+    ...(lastFull ? [normalizeRun(lastFull)] : [])].map(run => [run.id, run])).values()]
+    .sort((a, b) => b.queuedAt.localeCompare(a.queuedAt) || b.id.localeCompare(a.id));
+}
+
+async function identity() {
+  const client = await getRayfinClient();
+  const session = client.auth.getSession();
+  if (!session.isAuthenticated || !session.user) throw new Error('Sign in before saving discovery.');
+  return { client, owner_id: session.user.id };
+}
+
+export async function listDiscoveryRuns(): Promise<DiscoveryRun[]> {
+  const client = await getRayfinClient();
+  return (await collectPages(cursor => {
+    let query = client.data.DiscoveryRun.select([...runFields]).orderBy({ queuedAt: 'asc' }).first(100);
+    if (cursor) query = query.after(cursor);
+    return query.executePaginated();
+  })).map(normalizeRun).sort((a, b) => b.queuedAt.localeCompare(a.queuedAt) || b.finishedAt.localeCompare(a.finishedAt) || b.id.localeCompare(a.id));
+}
+
+async function inventoryRows(): Promise<InventoryWorkspace[]> {
+  const client = await getRayfinClient();
+  const rows = await collectPages(cursor => {
+    let query = client.data.InventoryWorkspace.select([...inventoryFields]).orderBy({ id: 'asc' }).first(100);
+    if (cursor) query = query.after(cursor);
+    return query.executePaginated();
+  });
+  return rows.map(row => ({ ...row, firstSeenAt: dateText(row.firstSeenAt), lastSeenAt: dateText(row.lastSeenAt), changedAt: dateText(row.changedAt) }));
+}
+
+export async function queueDiscovery(record?: MigrationRecord): Promise<DiscoveryRun> {
+  const { client, owner_id } = await identity();
+  const scope = record ? record.kind === 'workspace' ? 'workspace' : 'endpoint' : 'environment';
+  const target = record ? (scope === 'workspace' ? record.workspaceId : record.endpointId) || record.name : '';
+  const active = (await matchingRuns({ status: { in: ['Queued', 'Running'] } })).find(run => ['Queued', 'Running'].includes(run.status)
+    && run.scope === scope && run.target === target && run.registrationId === (record?.id ?? null));
+  if (active) return active;
+  const run: DiscoveryRun = {
+    id: crypto.randomUUID(), scope, target, registrationId: record?.id ?? null, workspaceId: record?.workspaceId ?? null, resolvedEndpointId: null,
+    status: 'Queued', queuedAt: new Date().toISOString(), startedAt: '', finishedAt: '', message: '',
+    scannedWorkspaces: 0, totalWorkspaces: 0, workspaceCount: 0, endpointCount: 0, workspaceFailures: 0,
+    added: 0, changed: 0, unchanged: 0, snapshotId: null, chunkCount: 0, owner_id,
+  };
+  return normalizeRun(await client.data.DiscoveryRun.create(run));
+}
+
+export async function updateDiscovery(run: DiscoveryRun, patch: Partial<DiscoveryRun>) {
+  const client = await getRayfinClient();
+  const updated = await client.data.DiscoveryRun.update({ id: run.id }, patch);
+  return normalizeRun({ ...run, ...updated });
+}
+
+function parseWorkspace(text: string): WorkspaceInventory {
+  const value: unknown = JSON.parse(text);
+  if (!value || typeof value !== 'object' || !('workspace' in value) || !value.workspace
+    || typeof value.workspace !== 'object' || !('id' in value.workspace) || typeof value.workspace.id !== 'string'
+    || !('displayName' in value.workspace) || typeof value.workspace.displayName !== 'string'
+    || !('endpoints' in value) || !Array.isArray(value.endpoints)
+    || !value.endpoints.every(endpoint => endpoint && typeof endpoint.id === 'string' && typeof endpoint.displayName === 'string')
+    || !('endpointState' in value) || !['pending', 'scanning', 'complete', 'error'].includes(String(value.endpointState))
+    || !('capacity' in value) || !('capacityError' in value) || !('endpointError' in value)) {
+    throw new Error('Saved workspace inventory is invalid. Investigate the stored discovery version.');
+  }
+  if (('domainId' in value.workspace && value.workspace.domainId !== undefined && value.workspace.domainId !== null
+      && (typeof value.workspace.domainId !== 'string' || !isGuid(value.workspace.domainId)))
+    || ('domain' in value && value.domain !== null && !validDomain(value.domain))
+    || ('domainPath' in value && (!Array.isArray(value.domainPath) || value.domainPath.length > 64 || !value.domainPath.every(validDomain)))
+    || ('domainError' in value && !validDomainError(value.domainError))) {
+    throw new Error('Saved domain metadata is invalid. Rediscover or investigate the stored discovery version.');
+  }
+  if ('domain' in value && validDomain(value.domain)
+    && (!('domainId' in value.workspace) || value.domain.id !== value.workspace.domainId)) {
+    throw new Error('Saved domain metadata belongs to a different workspace assignment.');
+  }
+  if ('domainPath' in value && Array.isArray(value.domainPath) && value.domainPath.length) {
+    const path = value.domainPath.filter(validDomain);
+    if (!('domain' in value) || !validDomain(value.domain) || path.at(-1)?.id !== value.domain.id
+      || new Set(path.map(domain => domain.id)).size !== path.length
+      || (!('domainError' in value && value.domainError) && path[0].parentDomainId !== null)
+      || path.some((domain, i) => i > 0 && domain.parentDomainId !== path[i - 1].id)) {
+      throw new Error('Saved domain hierarchy is inconsistent with its workspace assignment.');
+    }
+  }
+  return value as WorkspaceInventory;
+}
+
+function validDomain(value: unknown): value is FabricDomain {
+  return Boolean(value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && isGuid(value.id)
+    && 'displayName' in value && typeof value.displayName === 'string' && value.displayName.trim()
+    && 'description' in value && typeof value.description === 'string'
+    && 'parentDomainId' in value && (value.parentDomainId === null || typeof value.parentDomainId === 'string' && isGuid(value.parentDomainId)));
+}
+function validDomainError(value: unknown): value is DiscoveryError | null {
+  return value === null || Boolean(value && typeof value === 'object'
+    && 'code' in value && typeof value.code === 'string' && 'message' in value && typeof value.message === 'string'
+    && 'requestId' in value && (value.requestId === null || typeof value.requestId === 'string')
+    && 'retryAfterSeconds' in value && (value.retryAfterSeconds === null || typeof value.retryAfterSeconds === 'number'));
+}
+
+async function loadWorkspace(row: InventoryWorkspace, saved?: Map<string, string>) {
+  const text = saved ? saved.get(row.id) : await readSnapshot(row.id, row.snapshotId, row.chunkCount);
+  if (text === undefined) throw new Error('Saved workspace content is missing.');
+  if (await contentHash(text) !== row.contentHash) throw new Error('Saved inventory version failed its content check.');
+  const item = parseWorkspace(text);
+  if (item.workspace.id !== row.workspaceId) throw new Error('Saved inventory belongs to a different workspace.');
+  if (item.endpoints.some(endpoint => endpoint.workspaceId !== item.workspace.id)) throw new Error('Saved endpoints belong to a different workspace.');
+  return item;
+}
+
+async function mapConcurrent<T, U>(values: T[], action: (value: T) => Promise<U>): Promise<U[]> {
+  const output: U[] = [];
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(4, values.length) }, async () => {
+    while (next < values.length) {
+      const index = next++;
+      output[index] = await action(values[index]);
+    }
+  }));
+  return output;
+}
+
+export async function loadDiscoveryInventory(runs: DiscoveryRun[]): Promise<DiscoverySnapshot | undefined> {
+  const rows = await inventoryRows();
+  const latest = runs.find(run => run.finishedAt && run.snapshotId);
+  const lastFull = runs.find(run => run.scope === 'environment' && ['Completed', 'Partial'].includes(run.status)
+    && run.finishedAt && run.scannedWorkspaces === run.totalWorkspaces && run.workspaceFailures === 0);
+  if (!rows.length && !latest) return undefined;
+  const saved = await readSnapshots(rows);
+  const workspaces = await mapConcurrent(rows, async row => ({
+    ...await loadWorkspace(row, saved),
+    observation: { runId: row.lastRunId, firstSeenAt: row.firstSeenAt, lastSeenAt: row.lastSeenAt, changedAt: row.changedAt,
+      notSeenInLatestFullScan: Boolean(lastFull && row.lastSeenAt < lastFull.startedAt) },
+  }));
+  workspaces.sort((a, b) => a.workspace.displayName.localeCompare(b.workspace.displayName));
+  let workspaceErrors: DiscoverySnapshot['workspaceErrors'] = [];
+  let domains: FabricDomain[] | undefined;
+  let domainError: DiscoveryError | null | undefined;
+  if (latest?.snapshotId) {
+    const manifest: unknown = JSON.parse(await readSnapshot(latest.id, latest.snapshotId, latest.chunkCount));
+    if (!manifest || typeof manifest !== 'object' || !('workspaceErrors' in manifest) || !Array.isArray(manifest.workspaceErrors)) {
+      throw new Error('Saved discovery history is incomplete.');
+    }
+    workspaceErrors = manifest.workspaceErrors;
+    if ('domains' in manifest) {
+      if (!Array.isArray(manifest.domains) || !manifest.domains.every(validDomain)) throw new Error('Saved domain catalog is invalid.');
+      domains = manifest.domains;
+    }
+    if ('domainError' in manifest) {
+      if (!validDomainError(manifest.domainError)) throw new Error('Saved domain discovery error is invalid.');
+      domainError = manifest.domainError;
+    }
+  }
+  return { startedAt: latest?.startedAt || rows[0].firstSeenAt, completedAt: latest?.finishedAt ?? null, workspaces,
+    scannedWorkspaces: latest?.scannedWorkspaces ?? 0, totalWorkspaces: latest?.totalWorkspaces ?? 0, workspaceErrors, domains, domainError };
+}
+
+export function resolveRegistration(run: DiscoveryRun, snapshot: DiscoverySnapshot) {
+  if (run.scope === 'environment') return { status: 'Completed', message: '', match: undefined };
+  const needle = run.target.trim().toLowerCase();
+  const matches = snapshot.workspaces.flatMap<{ workspace: FabricWorkspace; endpoint: FabricEndpoint | undefined }>(item => {
+    if (run.scope === 'workspace') return [item.workspace.id, item.workspace.displayName].some(value => value.toLowerCase() === needle)
+      ? [{ workspace: item.workspace, endpoint: undefined }] : [];
+    return item.endpoints.filter(endpoint => [endpoint.id, endpoint.displayName].some(value => value.toLowerCase() === needle))
+      .map(endpoint => ({ workspace: item.workspace, endpoint }));
+  });
+  if (matches.length > 1) return { status: 'Needs selection', message: `${matches.length} exact matches. Add the Fabric ID (and parent workspace ID for an endpoint) to the registration, then save to resolve it. No identity was guessed.`, match: undefined };
+  if (run.scope === 'endpoint' && !isGuid(run.target) && (!snapshot.completedAt || snapshot.workspaceErrors.length)) {
+    return { status: 'Incomplete lookup', message: 'Name lookup could not establish uniqueness because some workspace scans were incomplete. Supply the endpoint ID or resolve the scan errors and retry. No identity was guessed.', match: undefined };
+  }
+  if (!matches.length) return { status: 'Not found', message: 'No matching accessible item was returned. Verify the name/ID and app-owner permissions, then retry. Excluded personal/staging items are not inventoried.', match: undefined };
+  return { status: 'Completed', message: `Resolved ${matches[0].workspace.displayName}${matches[0].endpoint ? ` / ${matches[0].endpoint.displayName}` : ''}.`, match: matches[0] };
+}
+
+export async function persistDiscovery(run: DiscoveryRun, snapshot: DiscoverySnapshot, stopped = false): Promise<DiscoveryRun> {
+  const { client, owner_id } = await identity();
+  const existing = new Map((await inventoryRows()).map(row => [row.workspaceId, row]));
+  const observedAt = new Date().toISOString();
+  let added = 0; let changed = 0; let unchanged = 0;
+  const versions = await mapConcurrent(snapshot.workspaces, async source => {
+    const previous = existing.get(source.workspace.id);
+    let item = source;
+    if (previous && source.endpointState !== 'complete') {
+      const old = await loadWorkspace(previous);
+      item = { ...source, endpoints: [...new Map([...old.endpoints, ...source.endpoints].map(endpoint => [endpoint.id, endpoint])).values()] };
+    }
+    const data = { ...item };
+    delete data.observation;
+    const text = JSON.stringify(data);
+    const hash = await contentHash(text);
+    const id = previous?.id ?? await stableId(`${owner_id}/workspace/${item.workspace.id}`);
+    const version = await stableId(`${id}/${hash}`);
+    const chunkCount = previous?.contentHash === hash ? previous.chunkCount : await writeSnapshot(id, version, text, owner_id);
+    const header: InventoryWorkspace = { id, workspaceId: item.workspace.id, snapshotId: version, chunkCount, contentHash: hash,
+      firstRunId: previous?.firstRunId ?? run.id, lastRunId: run.id, firstSeenAt: previous?.firstSeenAt ?? observedAt,
+      lastSeenAt: observedAt, changedAt: previous?.contentHash === hash ? previous.changedAt : observedAt,
+      endpointCount: item.endpoints.length, owner_id };
+    if (previous) await client.data.InventoryWorkspace.update({ id }, header);
+    else await client.data.InventoryWorkspace.create(header);
+    if (!previous || previous.firstRunId === run.id) added++; else if (previous.contentHash === hash) unchanged++; else changed++;
+    return { workspaceId: item.workspace.id, snapshotId: version, previousHash: previous?.contentHash ?? null, contentHash: hash };
+  });
+  const resolution = resolveRegistration(run, snapshot);
+  const incomplete = !snapshot.completedAt || snapshot.workspaceErrors.length > 0 || Boolean(snapshot.domainError)
+    || snapshot.workspaces.some(item => item.endpointState !== 'complete' || item.capacityError || item.domainError);
+  const status = stopped ? 'Cancelled' : resolution.status !== 'Completed' ? resolution.status : incomplete ? 'Partial' : 'Completed';
+  const capacityErrors = new Map<string, { capacityId: string | null; error: DiscoveryError; workspaceIds: string[] }>();
+  for (const item of snapshot.workspaces) {
+    if (!item.capacityError) continue;
+    const key = item.workspace.capacityId ?? '';
+    const group = capacityErrors.get(key);
+    if (group) group.workspaceIds.push(item.workspace.id);
+    else capacityErrors.set(key, { capacityId: item.workspace.capacityId, error: item.capacityError, workspaceIds: [item.workspace.id] });
+  }
+  const manifest = JSON.stringify({ runId: run.id, scope: run.scope, target: run.target, versions,
+    domains: snapshot.domains ?? [], domainError: snapshot.domainError ?? null,
+    workspaceErrors: snapshot.workspaceErrors, capacityErrors: [...capacityErrors.values()], resolution: resolution.match ? {
+      workspaceId: resolution.match.workspace.id, endpointId: resolution.match.endpoint?.id ?? null,
+    } : null, status });
+  const version = await stableId(`${run.id}/${await contentHash(manifest)}`);
+  const chunkCount = await writeSnapshot(run.id, version, manifest, owner_id);
+  return updateDiscovery(run, { status, finishedAt: observedAt, snapshotId: version, chunkCount,
+    workspaceId: resolution.match?.workspace.id ?? run.workspaceId, resolvedEndpointId: resolution.match?.endpoint?.id ?? null,
+    scannedWorkspaces: snapshot.scannedWorkspaces, totalWorkspaces: snapshot.totalWorkspaces,
+    workspaceCount: snapshot.workspaces.length, endpointCount: snapshot.workspaces.reduce((sum, item) => sum + item.endpoints.length, 0),
+    workspaceFailures: snapshot.workspaceErrors.length,
+    added, changed, unchanged, message: stopped ? 'Stopped by user. Saved observations are incomplete.' :
+      `${resolution.message} ${incomplete ? `${snapshot.workspaceErrors.length} workspace failures; ${capacityErrors.size} capacity issues; ${snapshot.domainError || snapshot.workspaces.some(item => item.domainError) ? 'domain metadata unavailable' : 'no domain lookup errors'}. Some observations are incomplete. Previous inventory was retained.` : ''}`.trim() });
+}
+
+export async function resolvedRegistration(recordId: string, runs: DiscoveryRun[]) {
+  const run = runs.find(item => item.registrationId === recordId);
+  if (!run?.snapshotId || !['Completed', 'Partial'].includes(run.status)) return undefined;
+  if (!run.workspaceId || (run.scope === 'endpoint' && !run.resolvedEndpointId)) return undefined;
+  const row = (await inventoryRows()).find(item => item.workspaceId === run.workspaceId);
+  if (!row) throw new Error('Resolved workspace inventory is missing.');
+  const item = await loadWorkspace(row);
+  const endpoint = item.endpoints.find(endpoint => endpoint.id === run.resolvedEndpointId);
+  if (run.resolvedEndpointId && !endpoint) throw new Error('Resolved endpoint was not present in the latest saved workspace inventory.');
+  return { workspace: item.workspace, endpoint };
+}
+
+export async function discoveryManifest(run: DiscoveryRun) {
+  if (!run.snapshotId) throw new Error('This discovery has no completed observation manifest yet.');
+  return readSnapshot(run.id, run.snapshotId, run.chunkCount);
+}
