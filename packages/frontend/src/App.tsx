@@ -597,7 +597,6 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       </main>
         <footer aria-label="Application information" className={`mx-auto ${page === 'guide' ? 'max-w-6xl' : page === 'detail' ? 'max-w-[1280px]' : 'max-w-content'} flex flex-wrap items-center justify-between gap-300 px-400 pb-400 text-200 text-muted-foreground md:px-800 xl:px-hero-gutter`}>
           <p className="flex items-center gap-200"><ShieldCheck aria-hidden="true" className="icon-size-200 shrink-0" />Private, authenticated migration records.</p>
-          <span title="Deployment workspace for this app, not the current inventory filter.">App workspace: UpdadeSQLEPV2</span>
           <button className="min-h-control rounded-lg px-200 text-primary hover:bg-accent" onClick={() => {
             supportCopyRequest.current += 1; setSupportCopy({ state: 'idle' }); setHelpOpen(true);
             helpTrigger.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });

@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.16-r10",
+  "version": "2026.11.16-r11",
   "releasedAt": "2026-11-16",
   "notes": [
-    "Made relevant version and V1 preflight breakdowns visible by default without selecting a scorecard.",
-    "Added clear guidance for scopes with unconfirmed versions or no confirmed V1 endpoints instead of irrelevant zero-readiness cards.",
-    "Made scorecards filter endpoints only, with removable status and preflight chips that preserve the remaining inventory scope.",
+    "Renamed the total scorecard to SQL endpoints and replaced unconfirmed-version text with compact filterable scorecards.",
+    "Simplified V1 preflight cards and moved count explanations into an on-demand About these counts popover.",
+    "Added a scope-preserving Show all endpoints action when the V1 filter has no confirmed matches.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }

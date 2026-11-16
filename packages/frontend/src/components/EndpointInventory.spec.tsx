@@ -142,15 +142,15 @@ describe('compact endpoint-first inventory', () => {
     }));
     const view = setup({ snapshot: data, records: rows });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Legacy · V1' })).toHaveTextContent('3'));
-    expect(screen.getByRole('button', { name: 'Inventoried endpoints' })).toHaveTextContent('101');
+    expect(screen.getByRole('button', { name: 'SQL endpoints' })).toHaveTextContent('101');
     expect(screen.getByRole('button', { name: 'New · V2' })).toHaveTextContent('1');
     expect(within(screen.getByRole('region', { name: 'Migration summary' })).getByRole('button', { name: 'Version not confirmed' })).toHaveTextContent('97');
     expect(screen.getByRole('button', { name: 'Preflight ready' })).toBeVisible();
-    expect(screen.getByText('Not checked: 96')).toBeVisible();
+    expect(within(screen.getByRole('group', { name: 'Unconfirmed version breakdown' })).getByRole('button', { name: 'Not checked' })).toHaveTextContent('96');
     for (const name of ['New · V2', 'Version not confirmed']) {
       fireEvent.click(within(screen.getByRole('region', { name: 'Migration summary' })).getByRole('button', { name }));
       expect(screen.getByRole('button', { name: 'Preflight ready' })).toBeVisible();
-      expect(screen.getByText('Not checked: 96')).toBeVisible();
+      expect(within(screen.getByRole('group', { name: 'Unconfirmed version breakdown' })).getByRole('button', { name: 'Not checked' })).toHaveTextContent('96');
     }
     fireEvent.click(screen.getByRole('button', { name: 'Legacy · V1' }));
     expect(endpointRows()).toHaveLength(3);
@@ -168,18 +168,22 @@ describe('compact endpoint-first inventory', () => {
     expect(screen.queryByRole('button', { name: 'Clear V1 preflight filter' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 026' } });
-    expect(screen.getByRole('button', { name: 'Inventoried endpoints' })).toHaveTextContent('1');
+    expect(screen.getByRole('button', { name: 'SQL endpoints' })).toHaveTextContent('1');
     fireEvent.click(screen.getByRole('button', { name: 'Clear endpoint status filter' }));
     expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('Endpoint 026');
     expect(screen.queryByRole('group', { name: 'Active endpoint filters' })).not.toBeInTheDocument();
     expect(endpointRows()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Inventoried endpoints' }));
+    fireEvent.click(screen.getByRole('button', { name: 'SQL endpoints' }));
     expect(endpointRows()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
     fireEvent.click(within(screen.getByRole('region', { name: 'Migration summary' })).getByRole('button', { name: 'Version not confirmed' }));
-    expect(screen.getByText('Not checked: 96')).toBeVisible();
-    expect(screen.getByText('Unavailable / unverified: 1')).toBeVisible();
+    const breakdown = within(screen.getByRole('group', { name: 'Unconfirmed version breakdown' }));
+    expect(breakdown.getByRole('button', { name: 'Not checked' })).toHaveTextContent('96');
+    expect(breakdown.getByRole('button', { name: 'Unavailable / unverified' })).toHaveTextContent('1');
+    fireEvent.click(breakdown.getByRole('button', { name: 'Unavailable / unverified' }));
+    expect(endpointRows()).toHaveLength(1);
+    expect(endpointRows()[0]).toHaveTextContent('Endpoint 099');
     expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
     expect(view.onCheckVersion).not.toHaveBeenCalled();
     expect(view.onCheckVersions).not.toHaveBeenCalled();
@@ -195,14 +199,24 @@ describe('compact endpoint-first inventory', () => {
     setup({ records: rows });
     const breakdown = await screen.findByRole('group', { name: 'Unconfirmed version breakdown' });
     expect(breakdown).toBeVisible();
-    expect(within(breakdown).getByText('Not checked: 2')).toBeVisible();
-    expect(within(breakdown).getByText('Unavailable / unverified: 1')).toBeVisible();
-    expect(within(breakdown).getByText('Check in progress: 1')).toBeVisible();
+    expect(within(breakdown).getByRole('button', { name: 'Not checked' })).toHaveTextContent('2');
+    expect(within(breakdown).getByRole('button', { name: 'Unavailable / unverified' })).toHaveTextContent('1');
+    expect(within(breakdown).getByRole('button', { name: 'Check in progress' })).toHaveTextContent('1');
     expect(screen.queryByRole('button', { name: 'Preflight ready' })).not.toBeInTheDocument();
-    expect(screen.getByText('No confirmed V1 endpoints yet. Confirm endpoint versions to identify upgrade candidates.')).toBeVisible();
+    expect(screen.getByText('No confirmed V1 endpoints')).toBeVisible();
+    for (const [label, expectedNames] of [
+      ['Not checked', ['Warehouse advisor', 'Learning lakehouse']],
+      ['Unavailable / unverified', ['AdventureWorks']],
+      ['Check in progress', ['TPCH']],
+    ] as const) {
+      fireEvent.click(within(breakdown).getByRole('button', { name: label }));
+      expect(endpointRows().map(row => row.getAttribute('aria-label'))).toEqual(expectedNames.map(name => `SQL endpoint ${name}`));
+      expect(within(breakdown).getByRole('button', { name: label })).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByRole('button', { name: 'Clear endpoint status filter' })).toBeVisible();
+    }
     fireEvent.click(screen.getByRole('button', { name: 'New · V2' }));
     expect(breakdown).toBeVisible();
-    fireEvent.click(screen.getByRole('button', { name: 'Inventoried endpoints' }));
+    fireEvent.click(screen.getByRole('button', { name: 'SQL endpoints' }));
     expect(breakdown).toBeVisible();
   });
 
@@ -210,10 +224,49 @@ describe('compact endpoint-first inventory', () => {
     const row = record();
     vi.mocked(loadMigration).mockResolvedValue({ plan: checked(row, 'V2'), events: [] });
     setup({ records: [row], snapshot: { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: [snapshot.workspaces[0].endpoints[0]] }] } });
-    expect(await screen.findByText('No confirmed V1 endpoints in this scope. V2 does not establish table-level migration or validation.')).toBeVisible();
+    expect(await screen.findByText('No confirmed V1 endpoints')).toBeVisible();
     expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Preflight ready' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Complete' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'V1 preflight assessment' })).not.toBeInTheDocument();
+    expect(screen.getByText(/A V2 endpoint label does not establish/)).not.toBeVisible();
+    fireEvent.click(screen.getByText('About these counts'));
+    expect(screen.getByText(/A V2 endpoint label does not establish/)).toBeVisible();
+    fireEvent.keyDown(screen.getByText('About these counts'), { key: 'Escape' });
+    expect(screen.getByText(/A V2 endpoint label does not establish/)).not.toBeVisible();
+    expect(screen.getByText('About these counts')).toHaveFocus();
+    fireEvent.click(screen.getByText('About these counts'));
+    fireEvent.pointerDown(screen.getByRole('button', { name: 'SQL endpoints' }));
+    expect(screen.getByText(/A V2 endpoint label does not establish/)).not.toBeVisible();
+  });
+
+  it('clears only version filters from the no-V1 empty state and preserves the searched scope', () => {
+    const view = setup();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Advisor' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Legacy · V1' }));
+    expect(screen.getByRole('button', { name: 'Show all endpoints' })).toBeVisible();
+    expect(screen.queryByRole('row', { name: /^SQL endpoint / })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show all endpoints' }));
+    expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('Advisor');
+    expect(endpointRows()).toHaveLength(3);
+    expect(screen.queryByRole('group', { name: 'Active endpoint filters' })).not.toBeInTheDocument();
+    expect(view.onCheckVersion).not.toHaveBeenCalled();
+    expect(view.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('filters unverified responses and unreadable saved evidence into the same scorecard bucket', async () => {
+    const rows = [record(0), record(1)];
+    vi.mocked(loadMigration).mockImplementation(async row => {
+      if (row.id === rows[1].id) throw new Error('Saved document unavailable');
+      return { events: [], plan: { ...plan(row), versionAttempt: { ...checked(row, 'V1').versionAttempt!, state: 'Unmapped' } } };
+    });
+    setup({ records: rows });
+    const breakdown = within(await screen.findByRole('group', { name: 'Unconfirmed version breakdown' }));
+    expect(breakdown.getByRole('button', { name: 'Unavailable / unverified' })).toHaveTextContent('2');
+    fireEvent.click(breakdown.getByRole('button', { name: 'Unavailable / unverified' }));
+    expect(endpointRows()).toHaveLength(2);
+    expect(endpointRows().map(row => row.getAttribute('aria-label'))).toEqual(['SQL endpoint AdventureWorks', 'SQL endpoint TPCH']);
+    expect(screen.getAllByRole('alert').some(alert => alert.textContent?.includes('Some saved checks could not be read'))).toBe(true);
   });
 
   it('does not turn unavailable inventory counts into zero-readiness or no-V1 claims', async () => {
@@ -247,7 +300,7 @@ describe('compact endpoint-first inventory', () => {
     vi.mocked(loadMigration).mockImplementation(() => new Promise(resolve => { release = resolve; }));
     setup({ records: [row] });
     expect(screen.getByRole('button', { name: 'Legacy · V1' })).toHaveTextContent('—');
-    expect(screen.getByRole('button', { name: 'Inventoried endpoints' })).toHaveTextContent('4');
+    expect(screen.getByRole('button', { name: 'SQL endpoints' })).toHaveTextContent('4');
     expect(screen.queryByRole('region', { name: 'V1 preflight assessment' })).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
     await act(async () => release?.({ plan: checked(row, 'V1'), events: [] }));

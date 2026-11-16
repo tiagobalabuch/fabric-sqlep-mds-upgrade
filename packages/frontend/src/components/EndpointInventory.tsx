@@ -47,6 +47,7 @@ const statusOptions = [
   { id: 'v1', name: 'V1' }, { id: 'v2', name: 'V2' }, { id: 'verified', name: 'Verified' },
   { id: 'unconfirmed', name: 'Version not confirmed' }, { id: 'checking', name: 'Checking' },
   { id: 'unassessed', name: 'Not checked' }, { id: 'unavailable', name: 'Check unavailable' },
+  { id: 'inconclusive', name: 'Unavailable / unverified' },
   { id: 'unverified', name: 'Check unverified' }, { id: 'followup', name: 'Migration follow-up' },
 ];
 
@@ -183,6 +184,13 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   }, [candidates, retry]);
   const evidenceFor = (row: InventoryEndpoint) => row.record && evidence.get(row.record.id)?.key === evidenceKey(row)
     ? evidence.get(row.record.id) : undefined;
+  function unconfirmedStatusFor(row: InventoryEndpoint) {
+    if (!isGuid(row.workspaceId) || !isGuid(row.endpointId)) return undefined;
+    const info = evidenceFor(row);
+    if ((row.record && !info) || info?.status.version) return undefined;
+    if (!row.record || info && !info.attempt && info.status.label === 'Not assessed') return 'unassessed';
+    return info?.attempt?.state === 'Pending' ? 'checking' : 'inconclusive';
+  }
   const summaryRows = ordered.filter(row => isGuid(row.workspaceId) && isGuid(row.endpointId));
   const counts: MigrationCounts = { total: summaryRows.length, v1: 0, v2: 0, unconfirmed: 0,
     unchecked: 0, inconclusive: 0, checking: 0, assessments: { ready: 0, blocked: 0, unassessed: 0, inconclusive: 0 } };
@@ -193,8 +201,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     else if (info?.status.version === 'V2') counts.v2++;
     else {
       counts.unconfirmed++;
-      if (!row.record || info && !info.attempt && info.status.label === 'Not assessed') counts.unchecked++;
-      else if (info?.attempt?.state === 'Pending') counts.checking++;
+      if (unconfirmedStatusFor(row) === 'unassessed') counts.unchecked++;
+      else if (unconfirmedStatusFor(row) === 'checking') counts.checking++;
       else counts.inconclusive++;
     }
   }
@@ -213,13 +221,12 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   const visibleEndpoints = ordered.filter(row => {
     if (statusFilter === 'all') return true;
     const info = evidenceFor(row);
-    if (!row.record) return statusFilter === 'unassessed' || statusFilter === 'unconfirmed';
+    if (['unassessed', 'checking', 'inconclusive'].includes(statusFilter)) return unconfirmedStatusFor(row) === statusFilter;
+    if (!row.record) return statusFilter === 'unconfirmed';
     if (!info) return false;
     if (assessmentFilter !== 'all') return info.status.version === 'V1' && info.assessment === assessmentFilter;
     if (statusFilter === 'unconfirmed') return info.status.version === null;
-    if (statusFilter === 'checking') return info.attempt?.state === 'Pending';
     if (statusFilter === 'verified') return info.status.verified;
-    if (statusFilter === 'unassessed') return !info.attempt && info.status.label === 'Not assessed';
     if (statusFilter === 'unavailable') return Boolean(info.error || /unavailable|check failed/i.test(info.status.label));
     if (statusFilter === 'unverified') return /not verified|unknown/i.test(info.status.label);
     if (statusFilter === 'followup') return !info.status.verified && (Boolean(info.status.version) || /upgrade running|upgrade failed|remediation|partial|investigate/i.test(info.status.label));
@@ -271,6 +278,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     { id: 'capacities', label: 'Capacities', count: capacities.length },
   ];
   const empty = !snapshot && !records.length && !running;
+  const noConfirmedV1 = tab === 'endpoints' && statusFilter === 'v1' && assessmentFilter === 'all'
+    && !loading && !evidenceLoading && !summaryPending && !error && !counts.v1 && counts.total > 0;
   const filtersActive = Boolean(query || scope !== 'all' || statusFilter !== 'all' || assessmentFilter !== 'all' || capacityFilter !== 'all' || tagFilter !== 'all' || domainFilter !== 'all');
   const batchScope = JSON.stringify([query, scope, statusFilter, assessmentFilter, capacityFilter, tagFilter, domainFilter]);
   const uncheckedEndpoints = visibleEndpoints.filter(row => isGuid(row.workspaceId) && isGuid(row.endpointId) && (!row.record
@@ -393,7 +402,9 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
           <div className="mb-400 rounded-2xl bg-accent p-400 text-primary"><Radar className="icon-size-600" /></div>
           <h2 className="text-500 font-semibold">Less searching. More clarity.</h2><p className="mt-200 max-w-copy text-200 text-muted-foreground">Discover existing workspaces, SQL endpoints, domains, capacities, and tags. Personal and generated staging items are excluded.</p>
           <button className="mt-400 inline-flex min-h-control items-center gap-200 rounded-xl bg-primary px-400 py-200 font-semibold text-primary-foreground disabled:opacity-50" disabled={loading || (!onDiscovery && busy)} onClick={() => onDiscovery ? onDiscovery() : void discover()}><Sparkles className="icon-size-200" />{onDiscovery ? 'Go to Discovery' : 'Discover my Fabric environment'}<ArrowRight className="icon-size-200" /></button><p className="mt-200 text-200 text-muted-foreground">Read-only. No endpoint changes.</p>
-        </div> : !total ? <div className="rounded-xl border border-border bg-card p-600 text-center text-200 text-muted-foreground"><p>{tab === 'domains' ? 'No assigned domains match this view.' : tab === 'capacities' ? 'No capacity assignments match this view.' : tab === 'workspaces' ? 'No workspaces match these filters.' : pendingEvidence ? 'Loading matching endpoint statuses...' : 'No SQL endpoints match this view.'}</p>{filtersActive && <button className={link} onClick={resetFilters}>Clear filters</button>}</div> : <>
+        </div> : !total ? <div className="rounded-xl border border-border bg-card p-600 text-center text-200 text-muted-foreground"><p>{noConfirmedV1 ? 'No confirmed V1 endpoints' : tab === 'domains' ? 'No assigned domains match this view.' : tab === 'capacities' ? 'No capacity assignments match this view.' : tab === 'workspaces' ? 'No workspaces match these filters.' : pendingEvidence ? 'Loading matching endpoint statuses...' : 'No SQL endpoints match this view.'}</p>{noConfirmedV1
+          ? <button className={link} onClick={() => selectStatus('all')}>Show all endpoints</button>
+          : filtersActive && <button className={link} onClick={resetFilters}>Clear filters</button>}</div> : <>
           <div className={tab === 'endpoints' ? `endpoint-list ${grouped || workspaceView ? 'endpoint-grouped' : 'endpoint-flat'} ${workspaceView ? 'overflow-x-auto' : ''} max-w-full rounded-2xl border border-border bg-card` : 'max-w-full overflow-x-auto rounded-xl border border-border bg-card'} tabIndex={0} role="region" aria-label={`${tabs.find(item => item.id === tab)?.label} table`}>
             {tab === 'endpoints' && (grouped ? <div>
               <div aria-hidden="true" className="endpoint-grid endpoint-headings sticky top-0 z-10 border-b border-border bg-card">{['SQL endpoint', 'Sync status', 'Last checked', 'Actions'].map(header => <div key={header} className="px-400 py-300 text-200 font-semibold text-metadata-foreground">{header}</div>)}</div>

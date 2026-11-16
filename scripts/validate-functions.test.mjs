@@ -16,16 +16,12 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 
 const run = promisify(execFile);
-const template = path.resolve(
+const project = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   '..'
 );
 const validator = path.join(
-  template,
-  '.agents',
-  'skills',
-  'functions-capability',
-  'kit',
+  project,
   'scripts',
   'validate-functions.mjs'
 );

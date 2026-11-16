@@ -159,6 +159,7 @@ describe('migration cockpit', () => {
       render(<App />);
       await screen.findByRole('heading', { level: 1, name: 'Migration overview' });
       const footer = screen.getByRole('contentinfo', { name: 'Application information' });
+      expect(within(footer).queryByText(/^App workspace:/)).not.toBeInTheDocument();
       fireEvent.click(within(footer).getByRole('button', { name: `MD SyncLens · Release ${appRelease.version}` }));
       expect(screen.getByLabelText('Migration help')).toHaveFocus();
       const about = screen.getByRole('region', { name: 'About MD SyncLens' });
