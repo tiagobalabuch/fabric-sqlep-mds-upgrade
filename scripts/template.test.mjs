@@ -70,8 +70,8 @@ test('Git-backed template scaffolds a new identity without copying local state o
     }
     const output = await run(process.execPath, [
       cli, 'init', target, '--template', externalTemplate || `${pathToFileURL(source).href}#template-test`,
-      '--skip-install', '--yes', '--json',
-    ], { cwd: temp, capture: true });
+      '--skip-install', '--yes',
+    ], { cwd: temp, capture: true, captureStderr: true });
     assert.doesNotMatch(output, /project is still usable|Could not run rayfin init|Could not find rayfin CLI/);
     const originalConfig = parseYaml(await readFile(path.join(source, 'rayfin', 'rayfin.yml'), 'utf8'));
     const generatedConfig = parseYaml(await readFile(path.join(target, 'rayfin', 'rayfin.yml'), 'utf8'));

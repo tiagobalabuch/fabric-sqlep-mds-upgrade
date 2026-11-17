@@ -8,16 +8,18 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const gates = ['typecheck', 'build', 'lint', 'test', 'validate:functions'];
 
-export function run(command, args, { cwd = root, capture = false } = {}) {
+export function run(command, args, { cwd = root, capture = false, captureStderr = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd,
-      stdio: capture ? ['inherit', 'pipe', 'inherit'] : 'inherit',
+      stdio: capture ? ['inherit', 'pipe', captureStderr ? 'pipe' : 'inherit'] : 'inherit',
       shell: false,
     });
     let output = '';
     child.stdout?.setEncoding('utf8');
     child.stdout?.on('data', (chunk) => { output += chunk; });
+    child.stderr?.setEncoding('utf8');
+    child.stderr?.on('data', (chunk) => { output += chunk; });
     child.on('error', reject);
     child.on('close', (code, signal) => {
       if (code !== 0) {

@@ -59,8 +59,13 @@ jobs:
           if-no-files-found: error
       - name: Test the actual tagged GitHub template
         env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_CONFIG_GLOBAL: ${{ runner.temp }}/mdsynclens-template.gitconfig
+          GIT_TERMINAL_PROMPT: '0'
           MD_SYNCLENS_TEMPLATE_URL: ${{ steps.release.outputs.template-url }}
-        run: npm run test:template
+        run: |
+          gh auth setup-git --hostname github.com
+          npm run test:template
       - name: Publish as latest stable release
         env:
           GH_TOKEN: ${{ github.token }}

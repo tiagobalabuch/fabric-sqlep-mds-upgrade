@@ -3,7 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
 import { test } from 'node:test';
-import { deploy, validateDeployment, validatePlan } from './deploy.mjs';
+import { deploy, run, validateDeployment, validatePlan } from './deploy.mjs';
 
 const tenant = '11111111-1111-1111-1111-111111111111';
 const workspace = '22222222-2222-2222-2222-222222222222';
@@ -43,6 +43,20 @@ function harness(overrides = {}) {
   };
   return { options, calls, messages, answers };
 }
+
+test('captured CLI failures include stderr diagnostics', async () => {
+  await assert.rejects(run(process.execPath, ['-e',
+    "process.stderr.write('Repository access denied'); process.exitCode = 7;",
+  ], { capture: true, captureStderr: true }), /failed \(7\)[\s\S]*Repository access denied/);
+});
+
+test('combined capture retains soft CLI warnings on a successful exit', async () => {
+  const output = await run(process.execPath, ['-e',
+    "process.stdout.write('Project created'); process.stderr.write('Could not run rayfin init');",
+  ], { capture: true, captureStderr: true });
+  assert.match(output, /Project created/);
+  assert.match(output, /Could not run rayfin init/);
+});
 
 test('check mode installs and validates without authentication or deployment', async () => {
   const h = harness({ checkOnly: true });

@@ -116,6 +116,17 @@ complete [Verify before sharing](#verify-before-sharing).
 | Deployment fails partway through | Keep the installation folder and deployment state. Review the error and CLI diagnostic log, fix the cause, and retry with the same target. Some resources may already exist. |
 | Discovery reports permission findings | Review the [permissions](#permissions) below. Signing in does not grant API permissions or workspace access. |
 
+Private Git repositories require approved GitHub read access through your Git
+credential manager. Fabric sign-in does not grant GitHub access. The release
+workflow uses its job token through a temporary Git credential helper.
+
+### Retrying a failed release
+
+A failed tagged-template check leaves the release as a draft and may reserve
+its tag. Fix the problem, choose a new revision in `app-release.json`, commit and
+push, then start a new **Publish release** run. Rerunning the old run uses its
+old commit, not the fixed workflow. Do not move or overwrite an existing tag.
+
 ### Package-feed access
 
 The installer downloads locked dependencies using `npm ci`. The current lockfile
