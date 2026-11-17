@@ -52,8 +52,8 @@ Copy the desired tag from the latest release when prompted. The updater keeps
 your original folder, preserves the existing app/database identity and private
 settings, and asks before deploying. It blocks schema/dependency changes and
 local customizations for manual review. Verify your existing records afterward.
-Older installations without this command need the
-[one-time manual update](docs/deployment.md#manual-update-or-older-installations).
+Older installations without this command can use the
+[legacy bootstrap](docs/deployment.md#updating-a-release-without-the-updater).
 
 ## Get help
 

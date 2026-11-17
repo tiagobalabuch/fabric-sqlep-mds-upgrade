@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
-import { prepareUpdate, update } from './update.mjs';
+import { prepareUpdate, update, updateOptions } from './update.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const target = {
@@ -17,14 +17,14 @@ const target = {
 const config = 'id: md-synclens\nname: md-synclens\nservices:\n  data:\n    enabled: true\n' +
   '    dialect: mssql\n  auth:\n    allowedRedirectUris:\n      - http://localhost:5173\n';
 
-async function fixture(t, changes = {}) {
+async function fixture(t, changes = {}, legacy = false) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-update-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const source = path.join(temp, 'source');
   const cwd = path.join(temp, 'customer');
   await mkdir(source);
   const files = {
-    'package.json': JSON.stringify({ name: 'md-synclens', scripts: { update: 'node scripts/update.mjs' } }),
+    'package.json': JSON.stringify({ name: 'md-synclens', scripts: legacy ? {} : { update: 'node scripts/update.mjs' } }),
     'package-lock.json': '{"packages":{}}',
     'app-release.json': JSON.stringify({ version: '2026.11.16-r13', notes: ['Old release'] }),
     'rayfin/rayfin.yml': config,
@@ -32,10 +32,14 @@ async function fixture(t, changes = {}) {
     'packages/shared/src/index.ts': 'export {};',
     'packages/frontend/src/App.tsx': 'old frontend',
     'packages/functions/src/function_app.ts': 'backend functions',
+    'packages/functions/deploymetadata.json': JSON.stringify({
+      functionsMetadata: [{ scriptFile: 'src/function_app.ts', functionCode: 'first\nsecond' }],
+    }),
     'scripts/deploy.mjs': 'installer fixture',
     'scripts/update.mjs': 'updater fixture',
     'rayfin-template.yml': 'apiVersion: v1',
   };
+  if (legacy) delete files['scripts/update.mjs'];
   for (const [file, value] of Object.entries(files)) {
     await mkdir(path.dirname(path.join(source, file)), { recursive: true });
     await writeFile(path.join(source, file), value);
@@ -53,20 +57,56 @@ async function fixture(t, changes = {}) {
     .replace('      - http://localhost:5173', '      - http://localhost:5173\n      - https://customer.example.test');
   await writeFile(path.join(cwd, 'rayfin', 'rayfin.yml'), customerConfig);
   await writeFile(path.join(cwd, 'package.json'),
-    JSON.stringify({ name: 'customer-project', scripts: { update: 'node scripts/update.mjs' } }));
+    JSON.stringify({ name: 'customer-project', scripts: legacy ? {} : { update: 'node scripts/update.mjs' } }));
   await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
-    JSON.stringify({ active: 'customer', deployments: { customer: target } }));
+    JSON.stringify({ active: 'customer', deployments: { customer: legacy
+      ? { ...target, rayfinItemId: undefined, fabricItemId: target.rayfinItemId } : target } }));
   await writeFile(path.join(cwd, 'rayfin', '.env.secrets'), 'PRIVATE=fixture-only');
   await writeFile(path.join(cwd, '.npmrc'), 'registry=https://registry.npmjs.org');
   await writeFile(path.join(source, 'app-release.json'),
     JSON.stringify({ version: '2026.11.16-r14', notes: ['A new frontend.'] }));
   await writeFile(path.join(source, 'packages', 'frontend', 'src', 'App.tsx'), 'new frontend');
+  if (legacy) {
+    await writeFile(path.join(source, 'scripts', 'update.mjs'), 'new updater');
+    await writeFile(path.join(source, 'package.json'),
+      JSON.stringify({ name: 'md-synclens', scripts: { update: 'node scripts/update.mjs' } }));
+    await git(['add', '.']);
+  }
   for (const [file, content] of Object.entries(changes)) await writeFile(path.join(source, file), content);
   await commit();
   await git(['-c', 'tag.gpgsign=false', 'tag', 'v2026.11.16-r14']);
   const options = { cwd, tag: 'v2026.11.16-r14', repositoryUrl: pathToFileURL(source).href, log: () => {} };
   return { temp, cwd, options, customerConfig };
 }
+
+test('legacy bootstrap selects the existing installation and rejects invalid arguments', () => {
+  const options = updateOptions(['--from', path.join(os.tmpdir(), 'legacy app')]);
+  assert.equal(options.cwd, path.resolve(os.tmpdir(), 'legacy app'));
+  for (const args of [['--from'], ['--from', ''], ['--from', '--help'], ['--force'], ['--from', 'app', 'extra']]) {
+    assert.throws(() => updateOptions(args), /Usage:/);
+  }
+});
+
+test('external updater prepares an older installation that has no updater script or npm command', async (t) => {
+  const h = await fixture(t, {}, true);
+  await writeFile(path.join(h.cwd, 'packages', 'functions', 'deploymetadata.json'),
+    JSON.stringify({ functionsMetadata: [{ scriptFile: 'src\\function_app.ts', functionCode: 'first\r\nsecond' }] }));
+  const result = await prepareUpdate({ ...h.options, ...updateOptions(['--from', h.cwd]) });
+  assert.equal(result.target.rayfinItemId, target.rayfinItemId);
+  assert.equal(result.target.fabricItemId, target.rayfinItemId);
+  await assert.rejects(readFile(path.join(h.cwd, 'scripts', 'update.mjs')), { code: 'ENOENT' });
+  assert.equal(JSON.parse(await readFile(path.join(h.cwd, 'package.json'))).scripts.update, undefined);
+  assert.equal(await readFile(path.join(result.destination, 'scripts', 'update.mjs'), 'utf8'), 'new updater');
+  assert.equal(JSON.parse(await readFile(path.join(result.destination, 'package.json'))).scripts.update,
+    'node scripts/update.mjs');
+  await writeFile(path.join(h.cwd, 'packages', 'functions', 'deploymetadata.json'),
+    JSON.stringify({ functionsMetadata: [{ scriptFile: 'src\\function_app.ts', functionCode: 'changed code' }] }));
+  await assert.rejects(prepareUpdate(h.options), /Local customization/);
+  await writeFile(path.join(h.cwd, 'rayfin', '.deployments.json'), JSON.stringify({
+    active: 'customer', deployments: { customer: { ...target, fabricItemId: target.fabricTenantId } },
+  }));
+  await assert.rejects(prepareUpdate(h.options), /conflicting app IDs/);
+});
 
 test('prepares clean release separately and preserves identity, settings, and original files', async (t) => {
   const h = await fixture(t);

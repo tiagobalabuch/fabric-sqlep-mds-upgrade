@@ -83,7 +83,11 @@ export async function recordedTarget(directory) {
   }
   const target = registry.deployments?.[registry.active];
   if (!target) throw new Error('The deployment registry has no valid active target. Review rayfin/.deployments.json.');
-  return target;
+  if (target.rayfinItemId && target.fabricItemId &&
+      target.rayfinItemId.toLowerCase() !== target.fabricItemId.toLowerCase()) {
+    throw new Error('The deployment registry contains conflicting app IDs. Stop and review the recorded target.');
+  }
+  return { ...target, rayfinItemId: target.rayfinItemId ?? target.fabricItemId };
 }
 
 export async function deploy({

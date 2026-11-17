@@ -220,11 +220,32 @@ Do not assume deploying the old source reverses remote changes. **No database
 backup is created by the updater**, and retaining the old folder is not a data
 backup. Use your organization's backup/recovery procedures.
 
+### Updating a release without the updater
+
+Releases such as `2026.11.16-r13` have no updater script. Do not run
+`scripts\update.mjs` from that folder or copy just that script into it.
+Instead, download and verify a newer complete release that supports `--from`,
+extract it separately, and run its updater against your existing installation:
+
+```powershell
+npm.cmd exec --yes --package=node@24 -- node "C:\path\to\new-release\scripts\update.mjs" --from "C:\temp\appdeploytest\md-synclens"
+```
+
+Replace the first path with the new extracted release folder. No deployment
+state needs to be copied manually. The old installation must still have its
+installed dependencies and deployment registry. All normal conflict, schema,
+target-identity, and approval checks still apply. The updater does not deploy
+merely because it was downloaded.
+
+Maintainers can use the same command with the updater in a validated repository
+checkout before publishing it. Customers should use a published, verified release.
+The installed folder remains unchanged; after a successful update, use the new
+folder printed by the updater for future `npm run update` commands.
+
 ### Manual update or older installations
 
-Older releases without `npm run update`, and updates blocked for schema or
-customization review, require the following procedure. Do not copy just a new
-updater script into an older release or bypass its checks.
+Updates blocked for schema or customization review require the following
+procedure. Do not bypass the automatic updater's checks.
 
 1. Review the new release notes, especially schema changes, migration instructions,
    and data-loss warnings. Back up your current installation folder to a private

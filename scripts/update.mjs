@@ -19,6 +19,10 @@ const json = async (directory, filename) => JSON.parse(await readFile(path.join(
 const sameSource = (a, b, file) => a.equals(b) ||
   (/\.(?:md|json|ya?ml|ts|tsx|js|mjs|css|html|svg)$/.test(file) ||
     ['.gitignore', 'LICENSE'].includes(file)) && text(a) === text(b);
+const normalizedFunctionMetadata = value => JSON.parse(value.toString('utf8'), (key, entry) =>
+  typeof entry !== 'string' ? entry :
+    key === 'functionCode' ? entry.replace(/\r\n/g, '\n') :
+      key === 'scriptFile' ? entry.replaceAll('\\', '/') : entry);
 
 function versionOrder(version) {
   const match = /^(\d{4})\.(\d{2})\.(\d{2})-r([1-9]\d*)$/.exec(version ?? '');
@@ -121,6 +125,8 @@ export async function prepareUpdate({
         const b = JSON.parse(text(expected));
         a.name = b.name;
         equal = isDeepStrictEqual(a, b);
+      } else if (file === 'packages/functions/deploymetadata.json') {
+        equal = isDeepStrictEqual(normalizedFunctionMetadata(actual), normalizedFunctionMetadata(expected));
       } else {
         equal = sameSource(actual, expected, file);
       }
@@ -215,17 +221,27 @@ export async function update({
   return prepared;
 }
 
+export function updateOptions(args) {
+  const options = { cwd: root };
+  if (!args.length) return options;
+  if (args.length !== 2 || args[0] !== '--from' || !args[1].trim() || args[1].startsWith('--')) {
+    throw new Error('Usage: node scripts/update.mjs [--from "existing installation folder"]');
+  }
+  options.cwd = path.resolve(args[1]);
+  return options;
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
   Promise.resolve().then(async () => {
     if (process.argv.includes('--help')) {
-      console.log('Usage: npm run update\nRequires Node.js 24, Git, an installed app, and read access to the release repository.\nPrepares a separate folder; blocks customizations and schema/dependency changes; never uses --force.');
+      console.log('Usage: npm run update\nLegacy installation: node scripts/update.mjs --from "existing installation folder"\nRun the complete newer release\'s updater; do not copy it into the old app.\nRequires Node.js 24, Git, an installed app, and read access to the release repository.\nPrepares a separate folder; blocks customizations and schema/dependency changes; never uses --force.');
       return;
     }
-    if (process.argv.length > 2) throw new Error('Unknown option. Use --help.');
+    const options = updateOptions(process.argv.slice(2));
     if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('Updates require an interactive terminal.');
     const terminal = createInterface({ input: process.stdin, output: process.stdout });
     try {
-      await update({ ask: question => terminal.question(question) });
+      await update({ ...options, ask: question => terminal.question(question) });
     } finally {
       terminal.close();
     }
