@@ -384,7 +384,7 @@ describe('migration cockpit', () => {
     }] };
     const view = render(<App />);
     for (let attempt = 0; attempt < 2; attempt++) {
-      fireEvent.click(await screen.findByRole('button', { name: 'AdventureWorks' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Review AdventureWorks' }));
       const overview = screen.getByRole('region', { name: 'Selected item information' });
       expect(within(overview).getByRole('region', { name: 'Item details' })).toBeVisible();
       expect(within(overview).getByTitle(endpointId)).toHaveTextContent(endpointId);
@@ -595,7 +595,7 @@ describe('migration cockpit', () => {
     }) }), undefined);
     expect(discovery.enqueue).toHaveBeenCalledWith(expect.objectContaining({ name: 'Reviewed endpoint', endpointId: null }));
     fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
-    expect(screen.getByRole('article', { name: /^Workspace group / })).toHaveTextContent('Manual');
+    expect(screen.getByRole('article', { name: /^Workspace group / })).toHaveTextContent('Added manually');
     expect(screen.queryByText('Registered inventory')).not.toBeInTheDocument();
   });
 
@@ -638,8 +638,9 @@ describe('migration cockpit', () => {
 
   it('offers the workspace endpoint list after metadata is available and does not start a check', async () => {
     discovery.snapshot = { startedAt: '', completedAt: '', scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [], workspaces: [{
-      workspace: { id: '00000000-0000-0000-0000-000000000001', displayName: 'Advisor', description: '', type: 'Workspace', tags: [], capacityId: null, capacityRegion: null },
-      endpoints: [], endpointState: 'complete', endpointError: null, capacity: null, capacityError: null,
+      workspace: { id: '00000000-0000-0000-0000-000000000001', displayName: 'Advisor', description: '', type: 'Workspace', tags: [], capacityId: '00000000-0000-0000-0000-000000000009', capacityRegion: 'West US 3' },
+      endpoints: [], endpointState: 'complete', endpointError: null,
+      capacity: { id: '00000000-0000-0000-0000-000000000009', displayName: 'Analytics capacity', sku: 'F16', state: 'Active', region: 'West US 3' }, capacityError: null,
     }] };
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });
@@ -648,7 +649,12 @@ describe('migration cockpit', () => {
     await blurAndSave('Workspace ID');
     fireEvent.click(screen.getByRole('button', { name: 'View SQL endpoints' }));
     await screen.findByRole('heading', { name: 'Advisor', level: 1 });
-    expect(screen.getByRole('heading', { name: 'SQL endpoints in Advisor' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'SQL endpoints' })).toBeVisible();
+    const header = within(screen.getByLabelText('Selected item header'));
+    expect(header.getByText('West US 3 · F16')).toBeVisible();
+    expect(header.getByText('Added manually')).toBeVisible();
+    expect(screen.queryByText('Workspace type')).not.toBeInTheDocument();
+    expect(screen.getByText('Not reported by discovery')).toHaveClass('text-muted-foreground');
     expect(saveMigration).toHaveBeenCalledTimes(1);
     expect(runMigrationAssessment).not.toHaveBeenCalled();
   });

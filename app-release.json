@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.16-r17",
+  "version": "2026.11.16-r18",
   "releasedAt": "2026-11-17",
   "notes": [
-    "Simplified removal confirmations with short titles and Remove buttons.",
-    "Made the key reassurance prominent: Fabric workspaces and SQL endpoints will not be deleted or changed.",
-    "Kept removal behavior and safeguards unchanged.",
+    "Simplified workspace details, origin badges, observation alignment, and removal action styling.",
+    "Compacted workspace endpoint lists with one count, a combined toolbar, and conditional pagination.",
+    "Clarified Last check attempt timestamps, retained incomplete-inventory warnings, and removed redundant navigation and footer copy.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }

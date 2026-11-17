@@ -24,6 +24,14 @@ items may remain visible, so check their last observation time.
 
 - Use **SQL endpoints**, **Workspaces**, **Domains**, and **Capacities** to explore.
 - Search or filter to narrow the list. Select an endpoint to see its details.
+- Workspace details show returned region/SKU metadata and how the item was
+  added: **Added manually** or **Discovered**. This origin does not establish
+  metadata freshness or migration readiness.
+  The scoped **SQL endpoints** list has one count (matching/total when filtered),
+  a combined search/status/sort toolbar, and one pagination bar only when needed.
+  **Last check attempt** includes failed or unavailable version requests, not
+  just successful checks. Exact UTC times remain available on timestamps.
+  **Incomplete inventory** means the saved endpoint count is not authoritative.
 - If an expected item is missing, check filters and discovery findings.
   Personal workspaces and `StagingLakehouseForDataflows` endpoints are excluded.
 - To register an existing item yourself, use **Add existing** and enter its name

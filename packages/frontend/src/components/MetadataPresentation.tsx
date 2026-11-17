@@ -22,13 +22,13 @@ const tones: Record<StatusTone, string> = {
   danger: 'bg-destructive/10 text-destructive border-destructive/20',
 };
 
-export function StatePill({ children, tone = 'neutral', title }: {
-  children: ReactNode; tone?: StatusTone; title?: string;
+export function StatePill({ children, tone = 'neutral', title, compact = false }: {
+  children: ReactNode; tone?: StatusTone; title?: string; compact?: boolean;
 }) {
-  return <span title={title} className={`inline-flex max-w-full items-center gap-100 rounded-full border px-200 py-100 text-200 font-medium ${tones[tone]}`}>{children}</span>;
+  return <span title={title} className={`inline-flex max-w-full items-center gap-100 rounded-full border px-200 ${compact ? 'py-0 leading-200' : 'py-100'} text-200 font-medium ${tones[tone]}`}>{children}</span>;
 }
 
-export function MetadataProperty({ label, children }: { label: string; children: ReactNode }) {
+export function MetadataProperty({ label, children }: { label: ReactNode; children: ReactNode }) {
   return <div className="metadata-property"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 

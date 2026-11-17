@@ -5,7 +5,7 @@ import {
   Moon, Radar, ShieldCheck, Square, Sun, Trash2, X,
 } from 'lucide-react';
 import type { AssessmentAttempt, AssessmentKind, AssessmentResult, FabricEndpoint, FabricWorkspace, MigrationRecord } from '@rayfin-app/shared';
-import { EndpointInventory } from '@/components/EndpointInventory';
+import { EndpointInventory, ModeBadge } from '@/components/EndpointInventory';
 import { OverviewActions } from '@/components/OverviewActions';
 import { VersionCheckBatch } from '@/components/VersionCheckBatch';
 import { MigrationGuide } from '@/components/MigrationGuide';
@@ -113,6 +113,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     return candidates.length === 1 ? candidates[0] : undefined;
   }, [discovery.snapshot, plan.workspaceId, plan.endpointId]);
   const displayName = (workspaceOnly ? itemContext?.workspace.displayName : itemContext?.endpoints.find(endpoint => endpoint.id === plan.endpointId)?.displayName) || itemName;
+  const workspaceSummary = [itemContext?.capacity?.region || itemContext?.workspace.capacityRegion, itemContext?.capacity?.sku].filter(Boolean).join(' · ');
   const registrationRun = selected ? discovery.runs.find(run => run.registrationId === selected.id) : undefined;
   const registrationSaved = Boolean(selected && !dirty && saveState !== 'failed');
   const registrationDestination = workspaceOnly
@@ -543,7 +544,10 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
             {page === 'discovery' && <nav aria-label="Discovery breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-metadata-foreground"><button aria-label="Back to Migration overview" className="min-h-control rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span>Discovery</span></nav>}
             {page === 'register' && <button className="mb-300 inline-flex min-h-control items-center gap-200 rounded-lg text-primary hover:bg-accent" disabled={busy} onClick={() => void navigate('inventory')}><ArrowLeft className="icon-size-200" />Back to overview</button>}
             <h1 ref={heading} tabIndex={-1} className={`break-words font-semibold tracking-tight ${page === 'inventory' || page === 'discovery' || page === 'guide' ? 'text-600 leading-tight' : 'text-hero-800 leading-hero-800'}`}>{page === 'guide' ? 'Migration guide' : page === 'discovery' ? 'Discovery' : page === 'inventory' ? 'Migration overview' : page === 'register' ? workspaceOnly ? 'Add existing workspace' : 'Add existing SQL endpoint' : displayName}</h1>
-            {page === 'detail' && <p className="mt-100 text-200 text-muted-foreground">{workspaceOnly ? 'Workspace' : 'SQL analytics endpoint'}</p>}
+            {page === 'detail' && <div className="mt-200 flex flex-wrap items-center gap-200 text-200 text-muted-foreground">
+              {(!workspaceOnly || workspaceSummary) && <span>{workspaceOnly ? workspaceSummary : 'SQL analytics endpoint'}</span>}
+              <ModeBadge record={selected ?? { mode: plan.mode || 'manual' }} />
+            </div>}
             {page === 'guide' && <p className="mt-200 text-muted-foreground">Prepare, assess, upgrade, and validate SQL endpoints.</p>}</div>
           {page === 'detail' && detailTab !== 'overview' && detailTab !== 'migration' && <div className="flex flex-wrap items-center gap-300">
             {!workspaceOnly && <><EndpointStatus plan={plan} unsaved={dirty || saveState === 'failed'} />
@@ -553,7 +557,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 }} />
             </>}
           </div>}
-          {page === 'detail' && <button className={`${button} text-destructive disabled:opacity-50`} disabled={removalBlocked}
+          {page === 'detail' && <button className="inline-flex min-h-control items-center gap-200 rounded-lg px-300 py-200 text-200 font-medium text-muted-foreground enabled:hover:bg-muted enabled:hover:text-destructive focus-visible:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" disabled={removalBlocked}
             title="Remove saved app inventory and migration evidence. Fabric resources are not deleted."
             onClick={() => requestRemoval({ kind: workspaceOnly ? 'workspace' : 'endpoint', name: displayName,
               workspaceId: plan.workspaceId, endpointId: plan.endpointId, recordId: selected?.id })}>
@@ -688,7 +692,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
             helpTrigger.current?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
             helpTrigger.current?.focus({ preventScroll: true });
           }}>MD SyncLens · Release {appRelease.version}</button>
-          {page !== 'guide' && <button className="inline-flex min-h-control items-center gap-200 rounded-lg text-primary" onClick={() => navigate('guide')}>Migration guidance <ArrowUpRight aria-hidden="true" className="icon-size-100" /></button>}
+          {page !== 'guide' && <button aria-label="Open Migration guide" className="inline-flex min-h-control items-center gap-200 rounded-lg text-primary" onClick={() => navigate('guide')}>Migration guide <ArrowRight aria-hidden="true" className="icon-size-100" /></button>}
         </footer>
     </div>
   </div>;
