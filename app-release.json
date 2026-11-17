@@ -1,9 +1,10 @@
 {
-  "version": "2026.11.16-r13",
+  "version": "2026.11.16-r14",
   "releasedAt": "2026-11-17",
   "notes": [
-    "Fixed Windows deployment validation failures caused by lowercase drive letters in the installation path.",
-    "The installer now uses canonical Windows paths when launching validation and deployment commands.",
+    "Added persistent registration confirmation, separate discovery progress, and clear next-step actions when adding an existing item.",
+    "Removed optional planning details and promotional copy from add-item pages, keeping only identity fields.",
+    "Replaced the large inventory empty-state banner with a compact No SQL endpoints yet message and Discovery action.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }

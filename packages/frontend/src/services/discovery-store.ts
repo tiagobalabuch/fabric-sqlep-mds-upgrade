@@ -4,6 +4,8 @@ import { isGuid } from '@/lib/migration';
 import { collectPages, contentHash, readSnapshot, readSnapshots, stableId, writeSnapshot } from './evidence-blobs';
 import type { DiscoverySnapshot, WorkspaceInventory } from './fabric-discovery';
 import type { FilterInput } from '@microsoft/rayfin-data';
+import { listMigrations } from './migration-store';
+import { inventoryEndpointWorkspaces } from '@/lib/inventory';
 
 const runFields = ['id', 'scope', 'target', 'registrationId', 'workspaceId', 'resolvedEndpointId', 'status', 'queuedAt', 'startedAt', 'finishedAt',
   'message', 'scannedWorkspaces', 'totalWorkspaces', 'workspaceCount', 'endpointCount', 'workspaceFailures', 'added', 'changed', 'unchanged', 'archivedAt',
@@ -349,6 +351,91 @@ export async function resolvedRegistration(recordId: string, runs: DiscoveryRun[
   const endpoint = item.endpoints.find(endpoint => endpoint.id === run.resolvedEndpointId);
   if (run.resolvedEndpointId && !endpoint) throw new Error('Resolved endpoint was not present in the latest saved workspace inventory.');
   return { workspace: item.workspace, endpoint };
+}
+
+export interface InventoryRemovalTarget {
+  kind: 'workspace' | 'endpoint';
+  name: string;
+  workspaceId: string;
+  endpointId?: string;
+  recordId?: string;
+  cleanupRecordIds?: string[];
+}
+
+export class InventoryRemovalError extends Error {
+  constructor(cause: unknown, readonly target: InventoryRemovalTarget) {
+    super(`App inventory removal was interrupted. ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
+    this.name = 'InventoryRemovalError';
+  }
+}
+
+export async function removeInventoryItem(target: InventoryRemovalTarget): Promise<void> {
+  const remove = () => removeSavedInventoryItem(target);
+  return navigator.locks ? navigator.locks.request('syncshift-discovery', { ifAvailable: true }, lock => {
+    if (!lock) throw new Error('Wait for queued or running discovery to finish before removing an item.');
+    return remove();
+  }) : remove();
+}
+
+async function removeSavedInventoryItem(target: InventoryRemovalTarget): Promise<void> {
+  if ((target.workspaceId && !isGuid(target.workspaceId)) || (target.endpointId && !isGuid(target.endpointId))
+    || (!target.recordId && (target.kind === 'workspace' ? !target.workspaceId : !target.workspaceId || !target.endpointId))) {
+    throw new Error('A saved registration or exact Fabric identifiers are required to remove an item.');
+  }
+  const { client, owner_id } = await identity();
+  if ((await matchingRuns({ status: { in: ['Queued', 'Running'] } }, 1)).length) {
+    throw new Error('Wait for queued or running discovery to finish before removing an item.');
+  }
+  const [records, rows, runs] = await Promise.all([listMigrations(), inventoryRows(), listDiscoveryContext()]);
+  const latest = new Map<string, DiscoveryRun>();
+  for (const run of runs) if (run.registrationId && !latest.has(run.registrationId)) latest.set(run.registrationId, run);
+  const endpointWorkspaces = records.some(record => record.kind !== 'workspace' && record.endpointId && !record.workspaceId)
+    ? inventoryEndpointWorkspaces(await Promise.all(rows.map(row => loadWorkspace(row)))) : new Map<string, string | null>();
+  const same = (left: string | null | undefined, right: string | undefined) => Boolean(left && right && left.toLowerCase() === right.toLowerCase());
+  const requestedIds = new Set([...(target.recordId ? [target.recordId] : []), ...(target.cleanupRecordIds ?? [])]);
+  const removed = records.filter(record => {
+    if (requestedIds.has(record.id)) return true;
+    const run = latest.get(record.id);
+    const resolved = run && ['Completed', 'Partial'].includes(run.status) ? run : undefined;
+    const workspaceId = record.workspaceId || resolved?.workspaceId
+      || (record.kind !== 'workspace' && record.endpointId ? endpointWorkspaces.get(record.endpointId) : undefined);
+    return same(workspaceId, target.workspaceId) && (target.kind === 'workspace'
+      || record.kind !== 'workspace' && same(record.endpointId || resolved?.resolvedEndpointId, target.endpointId));
+  });
+  const ids = [...new Set([...removed.map(record => record.id), ...requestedIds])];
+  const chunks: { id: string }[] = [];
+  for (let offset = 0; offset < ids.length; offset += 100) {
+    chunks.push(...await collectPages(cursor => {
+      let query = client.data.EvidenceChunk.select(['id']).where({ recordId: { in: ids.slice(offset, offset + 100) } })
+        .orderBy({ id: 'asc' }).first(100);
+      if (cursor) query = query.after(cursor);
+      return query.executePaginated();
+    }));
+  }
+  const workspace = rows.find(row => same(row.workspaceId, target.workspaceId));
+  const item = workspace && target.kind === 'endpoint' ? await loadWorkspace(workspace) : undefined;
+  try {
+    if (workspace && target.kind === 'workspace') {
+      await client.data.InventoryWorkspace.delete({ id: workspace.id });
+    } else if (workspace && item && item.endpoints.some(endpoint => same(endpoint.id, target.endpointId))) {
+      const updated: WorkspaceInventory = { ...item, endpoints: item.endpoints.filter(endpoint => !same(endpoint.id, target.endpointId)),
+        endpointState: 'error', endpointError: { code: 'AppInventoryRemoval',
+          message: 'An endpoint was removed from this app inventory. Run Discovery to refresh the list. Fabric resources were not changed.',
+          requestId: null, retryAfterSeconds: null } };
+      const text = JSON.stringify(updated);
+      const hash = await contentHash(text);
+      const version = await stableId(`${workspace.id}/${hash}`);
+      const chunkCount = await writeSnapshot(workspace.id, version, text, owner_id);
+      await client.data.InventoryWorkspace.update({ id: workspace.id }, {
+        snapshotId: version, chunkCount, contentHash: hash, endpointCount: updated.endpoints.length,
+        changedAt: new Date().toISOString(),
+      });
+    }
+    for (const record of removed) await client.data.MigrationRecord.delete({ id: record.id });
+    for (const chunk of chunks) await client.data.EvidenceChunk.delete({ id: chunk.id });
+  } catch (cause) {
+    throw new InventoryRemovalError(cause, { ...target, cleanupRecordIds: ids });
+  }
 }
 
 export async function discoveryManifest(run: DiscoveryRun) {

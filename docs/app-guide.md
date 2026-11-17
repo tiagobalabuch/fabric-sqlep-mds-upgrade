@@ -28,6 +28,29 @@ items may remain visible, so check their last observation time.
   Personal workspaces and `StagingLakehouseForDataflows` endpoints are excluded.
 - To register an existing item yourself, use **Add existing** and enter its name
   or ID. This does not create a workspace or endpoint in Fabric.
+  The add-item page contains identity fields only; endpoint registrations also
+  accept the parent Workspace ID. Planning fields and revision notes are not
+  part of registration. The empty overview offers **Go to Discovery** or points
+  to **Add existing**, without a marketing banner.
+  Changes save when you leave a field, or when you select **Add workspace** /
+  **Add SQL endpoint**. A persistent **Workspace added** / **SQL endpoint added**
+  confirmation distinguishes saving from metadata discovery. Discovery progress
+  and queue failures are reported separately.
+- After adding, select **View discovery progress** while resolving metadata,
+  **View SQL endpoints** for a workspace already in saved inventory, or
+  **Continue to version check** when both endpoint and workspace IDs are present.
+  Continuing does not run a version check or submit an upgrade.
+- To remove saved app data, use the trash action beside a SQL endpoint or
+  workspace, or **Remove from MD SyncLens** on its detail page. Confirm the named
+  item before removal. Removing a workspace also removes its associated saved
+  SQL endpoint registrations. Saved migration records and their evidence are
+  permanently deleted; export evidence first if needed.
+  **No actual Fabric workspace or SQL endpoint is deleted or modified.**
+  Discovery history is retained, and rediscovery can add existing Fabric
+  resources back without restoring deleted migration evidence.
+  Removal is unavailable while discovery or another operation is active.
+  If removal fails or its outcome is uncertain, review the refreshed inventory
+  and the error before explicitly retrying; do not assume nothing was removed.
 
 Discovery does not establish an endpoint's sync version or migration readiness.
 Acknowledging an issue marks it reviewed; it does not fix the underlying problem.

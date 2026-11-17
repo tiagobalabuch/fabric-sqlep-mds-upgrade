@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +8,7 @@ import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
 import { releaseFile } from './package-release.mjs';
+import { prepareUpdate } from './update.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -111,6 +112,31 @@ test('Git-backed template scaffolds a new identity without copying local state o
     const ignore = await readFile(path.join(target, '.gitignore'), 'utf8');
     assert.match(ignore, /rayfin\/\.deployments\.json/);
     assert.match(ignore, /local\.settings\.json/);
+    if (!externalTemplate) {
+      const release = JSON.parse(await readFile(path.join(source, 'app-release.json'), 'utf8'));
+      const nextVersion = release.version.replace(/-r(\d+)$/, (_, revision) => `-r${Number(revision) + 1}`);
+      await git(['-c', 'tag.gpgsign=false', 'tag', `v${release.version}`]);
+      await writeFile(path.join(source, 'app-release.json'), JSON.stringify({ ...release, version: nextVersion }));
+      await git(['add', 'app-release.json']);
+      await git(['-c', 'user.name=Template Test', '-c', 'user.email=test@example.test',
+        '-c', 'commit.gpgsign=false', 'commit', '-m', 'update fixture']);
+      await git(['-c', 'tag.gpgsign=false', 'tag', `v${nextVersion}`]);
+      await symlink(path.join(root, 'node_modules'), path.join(target, 'node_modules'), 'junction');
+      const recorded = {
+        fabricTenantId: '11111111-1111-1111-1111-111111111111',
+        fabricWorkspaceId: '22222222-2222-2222-2222-222222222222',
+        rayfinItemId: '33333333-3333-3333-3333-333333333333',
+        itemName: 'Customer app', hostingUrl: 'https://customer.example.test',
+      };
+      await writeFile(path.join(target, 'rayfin', '.deployments.json'),
+        JSON.stringify({ active: 'host', deployments: { host: recorded } }));
+      const prepared = await prepareUpdate({
+        cwd: target, tag: `v${nextVersion}`, repositoryUrl: pathToFileURL(source).href, log: () => {},
+      });
+      assert.deepEqual(prepared.target, recorded);
+      assert.equal(JSON.parse(await readFile(path.join(prepared.destination, 'package.json'), 'utf8')).name,
+        'customer-md-synclens');
+    }
   } finally {
     await rm(temp, { recursive: true, force: true });
   }

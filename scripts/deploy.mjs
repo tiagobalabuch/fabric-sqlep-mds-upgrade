@@ -73,7 +73,7 @@ async function readJson(filename) {
   return JSON.parse(await readFile(filename, 'utf8'));
 }
 
-async function recordedTarget(directory) {
+export async function recordedTarget(directory) {
   let registry;
   try {
     registry = await readJson(path.join(directory, 'rayfin', '.deployments.json'));
@@ -94,6 +94,7 @@ export async function deploy({
   log = console.log,
   nodeVersion = process.versions.node,
   target = undefined,
+  requireExisting = false,
 } = {}) {
   if (Number(nodeVersion.split('.')[0]) !== 24) {
     throw new Error('Install Node.js 24 LTS (with npm), then retry. The deployment CLI supports this runtime.');
@@ -123,6 +124,13 @@ export async function deploy({
     return;
   }
   const saved = target ?? await recordedTarget(cwd);
+  if (requireExisting) {
+    validateGuid(saved?.rayfinItemId, 'Recorded app ID');
+    const recorded = await recordedTarget(cwd);
+    if (JSON.stringify(recorded) !== JSON.stringify(saved)) {
+      throw new Error('Update deployment state no longer matches the recorded app.');
+    }
+  }
   const prompt = async (label, fallback = '') => {
     const answer = (await ask(`${label}${fallback ? ` [${fallback}]` : ''}: `)).trim();
     return answer || fallback;
@@ -143,6 +151,19 @@ export async function deploy({
   const rayfin = (args, capture = false) => execute(process.execPath, [cli, ...args], { cwd, capture });
   await rayfin(['login', '--tenant', tenantId, '--select']);
   await rayfin(['login', 'status']);
+  const checkExisting = (status) => {
+    if (status.authenticated !== true || status.deployed !== true ||
+        status.item?.id?.toLowerCase() !== saved.rayfinItemId.toLowerCase() ||
+        status.workspace?.id?.toLowerCase() !== workspaceId ||
+        status.deployment?.rayfinItemId?.toLowerCase() !== saved.rayfinItemId.toLowerCase() ||
+        status.deployment?.fabricWorkspaceId?.toLowerCase() !== workspaceId ||
+        !guid.test(status.database?.id)) {
+      throw new Error('Cannot verify the existing app and database. Update stopped; do not create a replacement.');
+    }
+    return status.database.id.toLowerCase();
+  };
+  const databaseId = requireExisting
+    ? checkExisting(JSON.parse(await rayfin(['up', 'status', '--json'], true))) : undefined;
   const args = ['up', '--workspace-id', workspaceId, '--item-name', itemName];
   const preview = JSON.parse(await rayfin([...args, '--dry-run', '--json'], true));
   const plan = validatePlan(preview, workspaceId, itemName);
@@ -155,12 +176,21 @@ export async function deploy({
   }
   const result = JSON.parse(await rayfin([...args, '--json'], true));
   const deployment = validateDeployment(result, workspaceId, itemName);
+  if (requireExisting && deployment.rayfinItemId.toLowerCase() !== saved.rayfinItemId.toLowerCase()) {
+    throw new Error('Deployment returned a different app ID. Stop and investigate; do not retry.');
+  }
   for (const warning of result.warnings ?? []) log(`Warning: ${warning}`);
-  await rayfin(['up', 'status', '--json']);
+  if (requireExisting) {
+    const after = checkExisting(JSON.parse(await rayfin(['up', 'status', '--json'], true)));
+    if (after !== databaseId) throw new Error('Database identity changed. Stop and investigate; update is not verified.');
+  } else {
+    await rayfin(['up', 'status', '--json']);
+  }
   log(`Deployment commands passed. Runtime verification is still required.\nHosting URL: ${deployment.hostingUrl}`);
   log('Open the hosting URL: verify sign-in protection, run Discovery > Rediscover, then create, reload, edit, ' +
     'reload, and delete a registration. Review permission findings. CLI health is not an end-to-end app test.');
   log('Keep this folder, including rayfin/.deployments.json, for updates. Never share its generated state.');
+  return deployment;
 }
 
 async function main() {

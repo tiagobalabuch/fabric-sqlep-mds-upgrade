@@ -1,0 +1,143 @@
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { run } from './deploy.mjs';
+import { prepareUpdate, update } from './update.mjs';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const target = {
+  fabricTenantId: '11111111-1111-1111-1111-111111111111',
+  fabricWorkspaceId: '22222222-2222-2222-2222-222222222222',
+  rayfinItemId: '33333333-3333-3333-3333-333333333333',
+  itemName: 'Customer app', hostingUrl: 'https://customer.example.test',
+};
+const config = 'id: md-synclens\nname: md-synclens\nservices:\n  data:\n    enabled: true\n' +
+  '    dialect: mssql\n  auth:\n    allowedRedirectUris:\n      - http://localhost:5173\n';
+
+async function fixture(t, changes = {}) {
+  const temp = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-update-test-'));
+  t.after(() => rm(temp, { recursive: true, force: true }));
+  const source = path.join(temp, 'source');
+  const cwd = path.join(temp, 'customer');
+  await mkdir(source);
+  const files = {
+    'package.json': JSON.stringify({ name: 'md-synclens', scripts: { update: 'node scripts/update.mjs' } }),
+    'package-lock.json': '{"packages":{}}',
+    'app-release.json': JSON.stringify({ version: '2026.11.16-r13', notes: ['Old release'] }),
+    'rayfin/rayfin.yml': config,
+    'packages/data/src/Record.ts': '@role("owner") class Record {}',
+    'packages/shared/src/index.ts': 'export {};',
+    'packages/frontend/src/App.tsx': 'old frontend',
+    'packages/functions/src/function_app.ts': 'backend functions',
+    'scripts/deploy.mjs': 'installer fixture',
+    'scripts/update.mjs': 'updater fixture',
+    'rayfin-template.yml': 'apiVersion: v1',
+  };
+  for (const [file, value] of Object.entries(files)) {
+    await mkdir(path.dirname(path.join(source, file)), { recursive: true });
+    await writeFile(path.join(source, file), value);
+  }
+  const git = args => run('git', ['-c', 'core.autocrlf=false', ...args], { cwd: source, capture: true });
+  const commit = () => git(['-c', 'user.name=Update Test', '-c', 'user.email=test@example.test',
+    '-c', 'commit.gpgsign=false', 'commit', '-am', 'fixture']);
+  await git(['init']);
+  await git(['add', '.']);
+  await commit();
+  await git(['-c', 'tag.gpgsign=false', 'tag', 'v2026.11.16-r13']);
+  await cp(source, cwd, { recursive: true, filter: file => path.basename(file) !== '.git' });
+  await symlink(path.join(root, 'node_modules'), path.join(cwd, 'node_modules'), 'junction');
+  const customerConfig = config.replaceAll('md-synclens', 'customer-project')
+    .replace('      - http://localhost:5173', '      - http://localhost:5173\n      - https://customer.example.test');
+  await writeFile(path.join(cwd, 'rayfin', 'rayfin.yml'), customerConfig);
+  await writeFile(path.join(cwd, 'package.json'),
+    JSON.stringify({ name: 'customer-project', scripts: { update: 'node scripts/update.mjs' } }));
+  await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
+    JSON.stringify({ active: 'customer', deployments: { customer: target } }));
+  await writeFile(path.join(cwd, 'rayfin', '.env.secrets'), 'PRIVATE=fixture-only');
+  await writeFile(path.join(cwd, '.npmrc'), 'registry=https://registry.npmjs.org');
+  await writeFile(path.join(source, 'app-release.json'),
+    JSON.stringify({ version: '2026.11.16-r14', notes: ['A new frontend.'] }));
+  await writeFile(path.join(source, 'packages', 'frontend', 'src', 'App.tsx'), 'new frontend');
+  for (const [file, content] of Object.entries(changes)) await writeFile(path.join(source, file), content);
+  await commit();
+  await git(['-c', 'tag.gpgsign=false', 'tag', 'v2026.11.16-r14']);
+  const options = { cwd, tag: 'v2026.11.16-r14', repositoryUrl: pathToFileURL(source).href, log: () => {} };
+  return { temp, cwd, options, customerConfig };
+}
+
+test('prepares clean release separately and preserves identity, settings, and original files', async (t) => {
+  const h = await fixture(t);
+  const result = await prepareUpdate(h.options);
+  assert.notEqual(result.destination, h.cwd);
+  assert.deepEqual(result.target, target);
+  assert.equal(await readFile(path.join(result.destination, 'packages', 'frontend', 'src', 'App.tsx'), 'utf8'), 'new frontend');
+  assert.equal(await readFile(path.join(h.cwd, 'packages', 'frontend', 'src', 'App.tsx'), 'utf8'), 'old frontend');
+  assert.equal(await readFile(path.join(result.destination, 'rayfin', 'rayfin.yml'), 'utf8'), h.customerConfig);
+  assert.equal(JSON.parse(await readFile(path.join(result.destination, 'package.json'))).name, 'customer-project');
+  for (const file of ['rayfin/.deployments.json', 'rayfin/.env.secrets', '.npmrc']) {
+    assert.deepEqual(await readFile(path.join(result.destination, file)), await readFile(path.join(h.cwd, file)));
+  }
+  assert.ok(!(await readdir(result.destination)).includes('node_modules'));
+  const answers = ['v2026.11.16-r14', 'UPDATE', 'VERIFIED'];
+  await update({
+    cwd: h.cwd, nodeVersion: '24.0.0', prepare: async () => result, log: () => {},
+    ask: async () => answers.shift(),
+    deployApp: async options => {
+      assert.equal(options.cwd, result.destination);
+      assert.equal(options.requireExisting, true);
+      assert.deepEqual(options.target, target);
+      return { rayfinItemId: target.rayfinItemId };
+    },
+  });
+  const verification = JSON.parse(await readFile(path.join(result.destination, 'update-verification.json'), 'utf8'));
+  assert.equal(verification.verification, 'operator-confirmed');
+  assert.equal(verification.version, '2026.11.16-r14');
+  assert.equal(await readFile(path.join(h.cwd, 'packages', 'frontend', 'src', 'App.tsx'), 'utf8'), 'old frontend');
+});
+
+test('blocks local customizations, missing deployment identity, and downgrades before preparing output', async (t) => {
+  const h = await fixture(t);
+  await writeFile(path.join(h.cwd, 'packages', 'frontend', 'src', 'App.tsx'), 'customer customization');
+  await assert.rejects(prepareUpdate(h.options), /Local customization/);
+  assert.deepEqual((await readdir(h.temp)).sort(), ['customer', 'source']);
+  await assert.rejects(prepareUpdate({ ...h.options, tag: 'v2026.11.16-r13' }), /newer release/);
+  await rm(path.join(h.cwd, 'rayfin', '.deployments.json'));
+  await assert.rejects(prepareUpdate(h.options), /Recorded tenant ID/);
+});
+
+test('blocks schema, access-policy, dependency, and service changes without modifying the installation', async (t) => {
+  for (const changes of [
+    { 'packages/data/src/Record.ts': '@role("everyone") class Record {}' },
+    { 'package-lock.json': '{"packages":{"new-dependency":{}}}' },
+    { 'rayfin/rayfin.yml': config.replace('mssql', 'postgresql') },
+  ]) {
+    const h = await fixture(t, changes);
+    await assert.rejects(prepareUpdate(h.options), /reviewed manual|Schema\/toolchain/);
+    assert.deepEqual((await readdir(h.temp)).sort(), ['customer', 'source']);
+    assert.equal(await readFile(path.join(h.cwd, 'packages', 'data', 'src', 'Record.ts'), 'utf8'),
+      '@role("owner") class Record {}');
+  }
+});
+
+test('operator cancellation never starts deployment; verification cannot silently pass', async () => {
+  let calls = 0;
+  const prepared = { destination: 'fixture', target, version: '2026.11.16-r14' };
+  const options = {
+    nodeVersion: '24.0.0', prepare: async () => prepared, log: () => {},
+    deployApp: async (settings) => {
+      calls++;
+      assert.equal(settings.requireExisting, true);
+      assert.deepEqual(settings.target, target);
+      return { rayfinItemId: target.rayfinItemId };
+    },
+  };
+  let answers = ['v2026.11.16-r14', 'no'];
+  await update({ ...options, ask: async () => answers.shift() });
+  assert.equal(calls, 0);
+  answers = ['v2026.11.16-r14', 'UPDATE', 'no'];
+  await assert.rejects(update({ ...options, ask: async () => answers.shift() }), /runtime verification is incomplete/);
+  assert.equal(calls, 1);
+});

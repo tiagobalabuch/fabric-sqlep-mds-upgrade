@@ -2,6 +2,13 @@
 
 @custom-variant dark (&:is(.dark *));
 
+.inventory-removal-dialog {
+  width: min(var(--spacing-copy), calc(100% - var(--spacing-800)));
+  max-height: calc(100% - var(--spacing-800));
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
 /* Bridged tokens — kept in `@theme static` so the CSS vars are always
    emitted, not tree-shaken when no Tailwind utility consumes them.
    Required because <VegaVisual> and <DataGrid> read these at runtime via

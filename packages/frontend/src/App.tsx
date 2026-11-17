@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Check,
   CircleHelp, Copy, Database, Layers3, LoaderCircle,
-  Moon, Radar, ShieldCheck, Square, Sun, X,
+  Moon, Radar, ShieldCheck, Square, Sun, Trash2, X,
 } from 'lucide-react';
 import type { AssessmentAttempt, AssessmentKind, AssessmentResult, FabricEndpoint, FabricWorkspace, MigrationRecord } from '@rayfin-app/shared';
 import { EndpointInventory } from '@/components/EndpointInventory';
@@ -23,7 +23,8 @@ import type { WorkspaceInventory } from '@/services/fabric-discovery';
 import { useAppTheme } from '@/hooks/use-theme';
 import { usePersistentDiscovery } from '@/hooks/use-persistent-discovery';
 import { useDiscoveryReview } from '@/hooks/use-discovery-review';
-import { getDiscoveryRun, resolvedRegistration } from '@/services/discovery-store';
+import { getDiscoveryRun, InventoryRemovalError, removeInventoryItem, resolvedRegistration, type InventoryRemovalTarget } from '@/services/discovery-store';
+import { RemoveInventoryItem } from '@/components/RemoveInventoryItem';
 import {
   canRegister, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps,
   type MigrationEvent, type MigrationPlan,
@@ -67,6 +68,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const [busy, setBusy] = useState(false);
   const [autoSaveRequested, setAutoSaveRequested] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle');
+  const [registrationDiscovery, setRegistrationDiscovery] = useState<'idle' | 'queueing' | 'queued' | 'failed'>('idle');
   const writing = useRef(false);
   const editRevision = useRef(0);
   const [loading, setLoading] = useState(true);
@@ -77,6 +79,11 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const versionController = useRef<AbortController | undefined>(undefined);
   const [versionActive, setVersionActive] = useState(false);
   const [versionItems, setVersionItems] = useState<VersionQueueItem[]>([]);
+  const [removalTarget, setRemovalTarget] = useState<InventoryRemovalTarget>();
+  const [removing, setRemoving] = useState(false);
+  const [removalError, setRemovalError] = useState('');
+  const removalBlocked = busy || versionActive || discovery.loading || discovery.running
+    || discovery.runs.some(run => ['Queued', 'Running'].includes(run.status));
   useEffect(() => () => versionController.current?.abort(), []);
   useEffect(() => {
     if (!helpOpen) return;
@@ -106,6 +113,11 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     return candidates.length === 1 ? candidates[0] : undefined;
   }, [discovery.snapshot, plan.workspaceId, plan.endpointId]);
   const displayName = (workspaceOnly ? itemContext?.workspace.displayName : itemContext?.endpoints.find(endpoint => endpoint.id === plan.endpointId)?.displayName) || itemName;
+  const registrationRun = selected ? discovery.runs.find(run => run.registrationId === selected.id) : undefined;
+  const registrationSaved = Boolean(selected && !dirty && saveState !== 'failed');
+  const registrationDestination = workspaceOnly
+    ? itemContext ? 'workspace' : 'discovery'
+    : isGuid(plan.workspaceId) && isGuid(plan.endpointId) ? 'migration' : 'discovery';
   const details = page === 'register' || (showItemDetails && detailTab === 'details');
   const workflowWorkspaceName = itemContext?.workspace.displayName || (plan.workspaceName !== plan.workspaceId ? plan.workspaceName : '');
   const workflowEndpointName = itemContext?.endpoints.find(endpoint => endpoint.id === plan.endpointId)?.displayName
@@ -198,7 +210,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   }
   function startNew(kind: 'endpoint' | 'workspace') {
     if (busy || versionController.current || !canDiscard()) return;
-    setAutoSaveRequested(false); setSaveState('idle');
+    setAutoSaveRequested(false); setSaveState('idle'); setRegistrationDiscovery('idle');
     setPlan({ ...initialPlan, kind, tables: [] }); setEvents([]); setSelected(undefined); setActivityNote('');
     setStep(0); setPage('register'); setEditing(true); setDirty(false); setNotice('');
     setTimeout(() => editor.current?.scrollIntoView({ behavior: 'instant', block: 'start' }), 0);
@@ -293,9 +305,14 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       }
       setSaveState('saved');
       if (!selected || selected.name !== saved.name || selected.workspaceId !== saved.workspaceId || selected.endpointId !== saved.endpointId) {
+        if (page === 'register') setRegistrationDiscovery('queueing');
         try {
           await discovery.enqueue(saved);
-        } catch (cause) { setError(`Registration was saved, but background discovery could not be queued. Use Collect info in Migration overview to retry. ${message(cause)}`); }
+          if (page === 'register') setRegistrationDiscovery('queued');
+        } catch (cause) {
+          if (page === 'register') setRegistrationDiscovery('failed');
+          setError(`Registration was saved, but background discovery could not be queued. Use Collect info in Migration overview to retry. ${message(cause)}`);
+        }
       }
       return editRevision.current === revision;
     } catch (cause) {
@@ -303,13 +320,49 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       setError(`Auto-save failed or its outcome is uncertain. Your edits are retained and automatic retries are paused. ${message(cause)} Reload inventory and review the saved item before continuing.`);
       return false;
     } finally { writing.current = false; setBusy(false); }
-  }, [saveState, plan, events, selected, details, step, activityNote, discovery]);
+  }, [saveState, plan, events, selected, details, step, activityNote, discovery, page]);
+
+  async function continueRegistration() {
+    if (!canRegister(plan) || busy || writing.current || saveState === 'failed') return;
+    const destination = registrationDestination;
+    if (!await navigate(destination === 'discovery' ? 'discovery' : 'detail')) return;
+    if (destination !== 'discovery') {
+      setEditing(true); setDetailTab(destination === 'migration' ? 'migration' : 'overview'); setStep(0);
+    }
+  }
+
+  function requestRemoval(target: InventoryRemovalTarget) {
+    if (removalBlocked || writing.current || !canDiscard()) return;
+    setAutoSaveRequested(false); setRemovalError(''); setRemovalTarget(target);
+  }
+
+  async function confirmRemoval() {
+    if (!removalTarget || removalBlocked || writing.current) return;
+    writing.current = true;
+    setRemoving(true); setBusy(true); setRemovalError(''); setAutoSaveRequested(false);
+    try {
+      await removeInventoryItem(removalTarget);
+      setRecords(await listMigrations());
+      await discovery.reload();
+      setSelected(undefined); setPlan({ ...initialPlan, tables: [] }); setEvents([]); setDirty(false);
+      setSaveState('idle'); setEditing(false); setPage('inventory'); setError(''); setRemovalTarget(undefined);
+      setNotice(`${removalTarget.name} was removed from MD SyncLens. Fabric resources were not changed. Discovery can add the item back.`);
+    } catch (cause) {
+      if (cause instanceof InventoryRemovalError) setRemovalTarget(cause.target);
+      const failure = `Removal did not finish or its outcome is uncertain. Some app data may already have been removed. ${message(cause)} Refresh the inventory before retrying.`;
+      setRemovalError(failure);
+      setSelected(undefined); setPlan({ ...initialPlan, tables: [] }); setEvents([]); setDirty(false);
+      setSaveState('idle'); setEditing(false); setPage('inventory');
+      try { setRecords(await listMigrations()); await discovery.reload(); }
+      catch (reloadError) { setRemovalError(`${failure} Could not refresh inventory: ${message(reloadError)}`); }
+    } finally { writing.current = false; setBusy(false); setRemoving(false); }
+  }
 
   useEffect(() => {
-    if (!autoSaveRequested || !dirty || busy || saveState === 'failed' || !canRegister(plan)) return;
+    if (!autoSaveRequested || !dirty || busy || removalTarget || saveState === 'failed' || !canRegister(plan)) return;
     const timer = setTimeout(() => { void save(); }, 50);
     return () => clearTimeout(timer);
-  }, [autoSaveRequested, dirty, busy, saveState, plan, save]);
+  }, [autoSaveRequested, dirty, busy, removalTarget, saveState, plan, save]);
 
   async function executeAssessment(kind: AssessmentKind, operationId = '', target?: { document: MigrationDocument; record?: MigrationRecord }): Promise<VersionCheckOutcome> {
     if ((!target && busy) || writing.current || saveState === 'failed') return { ok: false, stop: true, message: 'Another operation is active or a failed save requires review.' };
@@ -489,7 +542,6 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
             {page === 'detail' && <nav aria-label="Item breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-muted-foreground"><button aria-label="Back to overview" className="min-h-control shrink-0 rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span className="truncate">{workspaceOnly ? 'Workspace' : itemContext?.workspace.displayName || 'SQL endpoint'}</span></nav>}
             {page === 'discovery' && <nav aria-label="Discovery breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-metadata-foreground"><button aria-label="Back to Migration overview" className="min-h-control rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span>Discovery</span></nav>}
             {page === 'register' && <button className="mb-300 inline-flex min-h-control items-center gap-200 rounded-lg text-primary hover:bg-accent" disabled={busy} onClick={() => void navigate('inventory')}><ArrowLeft className="icon-size-200" />Back to overview</button>}
-            {page === 'register' && <p className="mb-200 text-200 font-semibold uppercase tracking-widest text-primary">METADATA SYNC, IN FOCUS.</p>}
             <h1 ref={heading} tabIndex={-1} className={`break-words font-semibold tracking-tight ${page === 'inventory' || page === 'discovery' || page === 'guide' ? 'text-600 leading-tight' : 'text-hero-800 leading-hero-800'}`}>{page === 'guide' ? 'Migration guide' : page === 'discovery' ? 'Discovery' : page === 'inventory' ? 'Migration overview' : page === 'register' ? workspaceOnly ? 'Add existing workspace' : 'Add existing SQL endpoint' : displayName}</h1>
             {page === 'detail' && <p className="mt-100 text-200 text-muted-foreground">{workspaceOnly ? 'Workspace' : 'SQL analytics endpoint'}</p>}
             {page === 'guide' && <p className="mt-200 text-muted-foreground">Prepare, assess, upgrade, and validate SQL endpoints.</p>}</div>
@@ -501,6 +553,12 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 }} />
             </>}
           </div>}
+          {page === 'detail' && <button className={`${button} text-destructive disabled:opacity-50`} disabled={removalBlocked}
+            title="Remove saved app inventory and migration evidence. Fabric resources are not deleted."
+            onClick={() => requestRemoval({ kind: workspaceOnly ? 'workspace' : 'endpoint', name: displayName,
+              workspaceId: plan.workspaceId, endpointId: plan.endpointId, recordId: selected?.id })}>
+            <Trash2 aria-hidden="true" className="icon-size-200" />Remove from MD SyncLens
+          </button>}
           {page === 'inventory' && <OverviewActions review={review} busy={busy || versionActive}
             onDiscovery={() => void navigate('discovery')} onAdd={startNew} />}
           {page === 'discovery' && <div className="flex flex-wrap gap-200">
@@ -515,7 +573,8 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
 
         {page === 'guide' ? <MigrationGuide target={guideTarget} endpointName={!workspaceOnly && isGuid(plan.workspaceId) && isGuid(plan.endpointId) ? displayName : undefined}
           onAssessment={() => void openEndpointAssessment()} onChooseEndpoint={() => void navigate('inventory')} /> : <>
-          <div hidden={page !== 'inventory'} className="min-w-0 space-y-300"><VersionCheckBatch active={versionActive} items={versionItems} onCancel={() => versionController.current?.abort()} /><EndpointInventory discovery={discovery} evidenceLoading={loading} active={page === 'inventory'} onDiscovery={() => void navigate('discovery')} records={records} busy={busy || versionActive} checking={inventoryChecking} onCheckVersion={(row, operationId) => void checkInventoryVersion(row, operationId)} onCheckVersions={rows => void startVersionChecks(rows)} onSelect={selectDiscovered} onWorkspace={selectWorkspace} onOpen={record => void openRecord(record)} /></div>
+          <div hidden={page !== 'inventory'} className="min-w-0 space-y-300"><VersionCheckBatch active={versionActive} items={versionItems} onCancel={() => versionController.current?.abort()} /><EndpointInventory discovery={discovery} evidenceLoading={loading} active={page === 'inventory'} onDiscovery={() => void navigate('discovery')} records={records} busy={busy || versionActive} checking={inventoryChecking} onCheckVersion={(row, operationId) => void checkInventoryVersion(row, operationId)} onCheckVersions={rows => void startVersionChecks(rows)} onSelect={selectDiscovered} onWorkspace={selectWorkspace} onOpen={record => void openRecord(record)}
+            onRemove={requestRemoval} removalBlocked={removalBlocked || loading} /></div>
           {page === 'discovery' && <DiscoveryPage discovery={discovery} review={review} records={records} focus={discoveryFocus} onWorkspace={selectWorkspace} onRecord={record => void openRecord(record)} onRun={id => void showDiscoveryRun(id)} />}
           {page === 'inventory' && loading && <p role="status" className="text-muted-foreground">Loading saved inventory...</p>}
           {page === 'detail' && <>
@@ -537,6 +596,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)}
                 onReview={() => { setDetailTab('migration'); setStep(0); }} />}
               <ItemOverview key={plan.workspaceId || selected?.id} plan={plan} record={selected} records={records} discovery={discovery} checking={inventoryChecking} onCheckVersion={(row, operationId) => void checkInventoryVersion(row, operationId)} item={itemContext} busy={busy} onDiscoveryRun={id => void showDiscoveryRun(id)} onRecord={record => void openRecord(record)}
+                onRemove={requestRemoval} removalBlocked={removalBlocked}
                 onWorkspace={() => { if (itemContext) selectWorkspace(itemContext); }}
                 onEndpoint={endpoint => { if (itemContext) selectDiscovered(endpoint, itemContext.workspace, itemContext.observation?.lastSeenAt || discovery.snapshot?.startedAt || ''); }} />
             </div>}
@@ -566,12 +626,13 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                     setEvents([]); markDirty();
                   }}><option value="endpoint">SQL endpoint</option><option value="workspace">Workspace</option></select></Field>}
                   <div className="grid gap-400 md:grid-cols-2">{textField(workspaceOnly ? 'Workspace name' : 'Endpoint name', 'name', 'Enter a name, or leave blank if using an ID')}{textField(workspaceOnly ? 'Workspace ID' : 'SQL analytics endpoint ID', workspaceOnly ? 'workspaceId' : 'endpointId', 'Enter an ID, or leave blank if using a name')}</div>
-                  <p className="text-200 text-muted-foreground">A name or ID is enough; saving collects metadata in the background without changing Fabric items.</p>
-                <details className="rounded-xl border border-border p-400"><summary className="cursor-pointer font-medium">Optional details</summary><div className="mt-500 space-y-400">
+                  {page === 'register' && !workspaceOnly && textField('Workspace ID', 'workspaceId', 'Parent workspace; can be resolved by discovery')}
+                  <p className="text-200 text-muted-foreground">{page === 'register' ? 'Enter a name or ID. Changes save automatically when you leave a field, or use the button below.' : 'Changes save automatically. Metadata collection does not change Fabric items.'}</p>
+                {page !== 'register' && <details className="rounded-xl border border-border p-400"><summary className="cursor-pointer font-medium">Optional details</summary><div className="mt-500 space-y-400">
                 <div className="grid gap-400 md:grid-cols-2">{textField('Migration owner', 'owner', 'Responsible owner')}{!workspaceOnly && <>{textField('Workspace ID', 'workspaceId', 'Parent workspace; can be added later')}{textField('Workspace name', 'workspaceName', 'Optional display name')}{textField('Maintenance window (include timezone)', 'maintenanceWindow', 'Start, end, and timezone')}{textField('Freshness target', 'freshnessTarget', 'Agreed visibility target')}{textField('Concurrent writers / ingestion jobs', 'writers', 'List jobs or explicitly record none')}{textField('Reports, queries, and applications', 'consumers', 'Required consumers and acceptance owners')}{textField('Observation period ends (ISO UTC)', 'observationEnd', '2026-11-20T16:00:00Z')}{textField('Recovery procedure / reference', 'recovery', 'Reviewed recovery procedure; downgrade requires Support')}</>}</div>
                 {!workspaceOnly && <p className="text-200 text-muted-foreground">Migration targets the entire SQL endpoint. Table inventory and upgrade outcomes will come from the API; no customer-entered table list is required.</p>}
                 <Field label="Change note for the next saved revision"><input className={control} value={activityNote} maxLength={1000} onChange={event => { setActivityNote(event.target.value); markDirty(); }} placeholder="Optional context for this registration" /></Field>
-                </div></details>
+                </div></details>}
               </>}
               {!details && (step === 0 || step === 1) && <MigrationAssessment key={`${plan.workspaceId}/${plan.endpointId}/${step}`} plan={plan} kind={step === 0 ? 'version' : 'preflight'} busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'}
                 onRemediation={id => void showRemediation(id)}
@@ -583,7 +644,30 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                   onRun={(kind, operationId) => void executeAssessment(kind, operationId)} /> : undefined} />}
               </div>
             </fieldset>
-            {(details || dirty || saveState !== 'idle') && <div role="status" aria-label="Automatic saving" className="flex items-center gap-200 px-400 pb-400 text-200 text-muted-foreground">
+            {page === 'register' && <div className="flex flex-wrap items-center justify-between gap-400 rounded-b-2xl border-t border-border bg-background p-500">
+              <div className="min-w-0 flex-1 basis-64">
+                <div role="status" aria-label="Registration status" className={`flex items-center gap-200 text-300 font-semibold ${saveState === 'failed' ? 'text-destructive' : registrationSaved ? 'text-success' : 'text-foreground'}`}>
+                  {busy ? <LoaderCircle aria-hidden="true" className="icon-size-200 animate-spin motion-reduce:animate-none" /> : registrationSaved ? <Check aria-hidden="true" className="icon-size-200" /> : null}
+                  {saveState === 'failed' ? 'Not saved - review the error above' : saveState === 'saving' ? 'Saving registration...' : registrationSaved ? `${workspaceOnly ? 'Workspace' : 'SQL endpoint'} added` : dirty ? selected ? 'Changes not saved yet' : 'Ready to add' : `Enter a ${workspaceOnly ? 'workspace' : 'SQL endpoint'} name or ID`}
+                </div>
+                {registrationSaved && <p className="mt-100 text-200 text-metadata-foreground">
+                  {registrationDiscovery === 'failed' ? 'Metadata collection could not start. Your registration is saved.'
+                    : registrationRun ? `Metadata discovery: ${registrationRun.status}.`
+                    : registrationDiscovery === 'queueing' ? 'Queuing metadata discovery...'
+                    : registrationDiscovery === 'queued' ? 'Metadata discovery queued.'
+                    : 'Registration saved. Metadata discovery has not been confirmed.'}
+                </p>}
+                <p id="registration-next-step" className="mt-100 text-200 text-metadata-foreground">{registrationDestination === 'workspace' ? "Next: review this workspace's SQL endpoints."
+                  : registrationDestination === 'migration' ? "Next: check the SQL endpoint's sync version. No check runs until you start it."
+                  : 'Next: review metadata discovery to find SQL endpoints and resolve item details.'}</p>
+              </div>
+              <button className="inline-flex min-h-control items-center justify-center gap-200 rounded-xl bg-primary px-400 py-200 text-300 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+                aria-describedby="registration-next-step" disabled={busy || !canRegister(plan) || saveState === 'failed'} onClick={() => void continueRegistration()}>
+                {busy ? 'Saving...' : !registrationSaved ? selected ? 'Save and continue' : `Add ${workspaceOnly ? 'workspace' : 'SQL endpoint'}` : registrationDestination === 'workspace' ? 'View SQL endpoints' : registrationDestination === 'migration' ? 'Continue to version check' : 'View discovery progress'}
+                <ArrowRight aria-hidden="true" className="icon-size-200 shrink-0" />
+              </button>
+            </div>}
+            {page !== 'register' && (details || dirty || saveState !== 'idle') && <div role="status" aria-label="Automatic saving" className="flex items-center gap-200 px-400 pb-400 text-200 text-muted-foreground">
               {saveState === 'saving' ? <LoaderCircle className="icon-size-100 animate-spin" /> : !dirty && (selected || saveState === 'saved') ? <Check className="icon-size-100" /> : null}
               {saveState === 'saving' ? 'Saving...' : saveState === 'failed' ? 'Not saved - review the error above' : dirty ? 'Unsaved changes' : selected || saveState === 'saved' ? 'Saved' : 'Changes save automatically on blur'}
             </div>}
@@ -595,6 +679,8 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           </section>}
         </>}
       </main>
+      {removalTarget && <RemoveInventoryItem target={removalTarget} pending={removing} blocked={removalBlocked} error={removalError} fallbackFocus={heading}
+        onCancel={() => { if (!removing) { setRemovalTarget(undefined); setRemovalError(''); } }} onConfirm={() => void confirmRemoval()} />}
         <footer aria-label="Application information" className={`mx-auto ${page === 'guide' ? 'max-w-6xl' : page === 'detail' ? 'max-w-[1280px]' : 'max-w-content'} flex flex-wrap items-center justify-between gap-300 px-400 pb-400 text-200 text-muted-foreground md:px-800 xl:px-hero-gutter`}>
           <p className="flex items-center gap-200"><ShieldCheck aria-hidden="true" className="icon-size-200 shrink-0" />Private, authenticated migration records.</p>
           <button className="min-h-control rounded-lg px-200 text-primary hover:bg-accent" onClick={() => {

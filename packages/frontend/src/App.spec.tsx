@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { listMigrations, loadMigration, saveMigration } from '@/services/migration-store';
 import { initialPlan, newTable } from '@/lib/migration';
-import { resolvedRegistration } from '@/services/discovery-store';
+import { removeInventoryItem, resolvedRegistration } from '@/services/discovery-store';
 import type { DiscoveryIssue, DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
 import type { DiscoverySnapshot, WorkspaceInventory } from '@/services/fabric-discovery';
 import { ItemOverview } from '@/components/ItemOverview';
@@ -22,6 +22,7 @@ vi.mock('@/hooks/use-persistent-discovery', () => ({ usePersistentDiscovery: () 
 vi.mock('@/services/discovery-store', async importOriginal => ({
   ...await importOriginal<typeof import('@/services/discovery-store')>(),
   resolvedRegistration: vi.fn(),
+  removeInventoryItem: vi.fn(),
   getDiscoveryRun: vi.fn(async (id: string) => discovery.runs.find(run => run.id === id)),
   listDiscoveryPage: vi.fn(async () => ({ items: discovery.runs.slice(0, 10), hasNextPage: discovery.runs.length > 10, endCursor: 'next' })),
   countDiscoveryRuns: vi.fn(async () => discovery.runs.length),
@@ -38,7 +39,11 @@ vi.mock('@/services/migration-store', () => ({
 
 async function blurAndSave(label: string) {
   fireEvent.blur(screen.getByLabelText(label));
-  await waitFor(() => expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent(/^Saved$/));
+  await waitFor(() => {
+    const registration = screen.queryByRole('status', { name: 'Registration status' });
+    if (registration) expect(registration).toHaveTextContent(/^(Workspace|SQL endpoint) added$/);
+    else expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent(/^Saved$/);
+  });
 }
 
 function addExisting(label: string) {
@@ -55,11 +60,16 @@ describe('migration cockpit', () => {
     vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })));
     Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: vi.fn(() => ({ cancel: vi.fn() })) });
     vi.mocked(runMigrationAssessment).mockReset();
+    vi.mocked(removeInventoryItem).mockReset();
+    vi.mocked(removeInventoryItem).mockResolvedValue();
+    Object.defineProperty(HTMLDialogElement.prototype, 'showModal', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+    Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value: function(this: HTMLDialogElement) { this.open = false; } });
     vi.mocked(loadMigration).mockReset();
     vi.mocked(loadMigration).mockImplementation(async record => ({ plan: { ...initialPlan, name: record.name,
       kind: record.kind === 'workspace' ? 'workspace' : 'endpoint', workspaceId: record.workspaceId || '', endpointId: record.endpointId || '' }, events: [] }));
     discovery.snapshot = undefined;
     discovery.runs = [];
+    discovery.running = false; discovery.loading = false;
     vi.mocked(loadIssueSummary).mockResolvedValue({ unreviewed: 0, unresolved: 0 });
     vi.mocked(listIssuePage).mockResolvedValue({ items: [], hasNextPage: false });
     vi.mocked(listMigrations).mockResolvedValue([]);
@@ -505,13 +515,73 @@ describe('migration cockpit', () => {
     expect(discovery.enqueue).not.toHaveBeenCalled();
   });
 
+  it.each(['workspace', 'endpoint'] as const)('confirms app-only removal of a %s and refreshes the inventory only after success', async kind => {
+    const record: MigrationRecord = { id: 'removal-record', kind, name: 'Remove fixture', workspaceId: null, endpointId: null,
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    render(<App />);
+    if (kind === 'workspace') fireEvent.click(await screen.findByRole('tab', { name: /Workspaces \(/ }));
+    const trigger = await screen.findByRole('button', { name: 'Remove Remove fixture from MD SyncLens' });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).toHaveTextContent('Remove fixture');
+    expect(dialog).toHaveTextContent(/actual Fabric .*not deleted or changed/);
+    expect(dialog).toHaveTextContent('Discovery history is retained');
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(removeInventoryItem).not.toHaveBeenCalled();
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(trigger).toHaveFocus();
+    fireEvent.click(trigger);
+    let finish: (() => void) | undefined;
+    vi.mocked(removeInventoryItem).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove from MD SyncLens' }));
+    expect(screen.getByRole('button', { name: 'Removing...' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
+    fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(removeInventoryItem).toHaveBeenCalledWith(expect.objectContaining({ kind, recordId: record.id, name: record.name }));
+    expect(screen.getByRole('dialog')).toBeVisible();
+    vi.mocked(listMigrations).mockResolvedValue([]);
+    await act(async () => finish?.());
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Remove Remove fixture from MD SyncLens' })).not.toBeInTheDocument();
+    expect(screen.getByText(/was removed from MD SyncLens/)).toBeVisible();
+    expect(discovery.reload).toHaveBeenCalled();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    expect(saveMigration).not.toHaveBeenCalled();
+  });
+
+  it('retains the removal confirmation and an explicit error on failure, and blocks removal during discovery', async () => {
+    const record: MigrationRecord = { id: 'removal-record', kind: 'endpoint', name: 'Keep fixture', workspaceId: null, endpointId: null,
+      snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(removeInventoryItem).mockRejectedValueOnce(new Error('Delete rejected'));
+    const app = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Remove Keep fixture from MD SyncLens' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove from MD SyncLens' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Delete rejected');
+    expect(screen.getByRole('dialog')).toBeVisible();
+    expect(screen.getByRole('alert')).toHaveTextContent('outcome is uncertain');
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    discovery.running = true;
+    app.rerender(<App />);
+    expect(screen.getByRole('button', { name: 'Remove Keep fixture from MD SyncLens' })).toBeDisabled();
+    expect(removeInventoryItem).toHaveBeenCalledTimes(1);
+  });
+
   it('quickly registers a name-only endpoint without requiring planning fields or a workspace ID', async () => {
     render(<App />);
     expect(await screen.findByRole('heading', { name: 'Migration overview' })).toBeVisible();
     addExisting('Add existing SQL endpoint');
     expect(screen.queryByRole('button', { name: /Save registration|Save details|Save evidence/ })).not.toBeInTheDocument();
-    expect(screen.getByLabelText('Workspace ID')).not.toBeVisible();
-    expect(screen.getByLabelText('Migration owner')).not.toBeVisible();
+    expect(screen.getByLabelText('Workspace ID')).toBeVisible();
+    expect(screen.queryByLabelText('Migration owner')).not.toBeInTheDocument();
+    expect(screen.queryByText('Optional details', { selector: 'summary' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use table list' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Reviewed endpoint' } });
     expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
@@ -530,6 +600,10 @@ describe('migration cockpit', () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });
     addExisting('Add existing workspace');
+    expect(screen.queryByText('Optional details', { selector: 'summary' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Migration owner')).not.toBeInTheDocument();
+    expect(screen.queryByText('METADATA SYNC, IN FOCUS.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add workspace' })).toBeDisabled();
     expect(screen.queryByLabelText('Item type')).not.toBeInTheDocument();
     expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: 'not-an-id' } });
@@ -541,22 +615,71 @@ describe('migration cockpit', () => {
     expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
       kind: 'workspace', workspaceId: '00000000-0000-0000-0000-000000000001', name: '', endpointId: '',
     }) }), undefined);
+    expect(screen.getByRole('status', { name: 'Registration status' })).toHaveTextContent('Workspace added');
+    expect(screen.getByText('Metadata discovery queued.')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'View discovery progress' })).toBeEnabled();
   });
 
-  it('registers endpoint planning details without asking for a table selection', async () => {
+  it('saves a pasted workspace ID through its primary action and opens discovery without a second save', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing workspace');
+    fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: '00000000-0000-0000-0000-000000000001' } });
+    expect(screen.getByRole('status', { name: 'Registration status' })).toHaveTextContent('Ready to add');
+    fireEvent.click(screen.getByRole('button', { name: 'Add workspace' }));
+    await screen.findByRole('heading', { level: 1, name: 'Discovery' });
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    expect(discovery.enqueue).toHaveBeenCalledTimes(1);
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it('offers the workspace endpoint list after metadata is available and does not start a check', async () => {
+    discovery.snapshot = { startedAt: '', completedAt: '', scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [], workspaces: [{
+      workspace: { id: '00000000-0000-0000-0000-000000000001', displayName: 'Advisor', description: '', type: 'Workspace', tags: [], capacityId: null, capacityRegion: null },
+      endpoints: [], endpointState: 'complete', endpointError: null, capacity: null, capacityError: null,
+    }] };
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing workspace');
+    fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: '00000000-0000-0000-0000-000000000001' } });
+    await blurAndSave('Workspace ID');
+    fireEvent.click(screen.getByRole('button', { name: 'View SQL endpoints' }));
+    await screen.findByRole('heading', { name: 'Advisor', level: 1 });
+    expect(screen.getByRole('heading', { name: 'SQL endpoints in Advisor' })).toBeVisible();
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it('continues an identified endpoint to the version step without automatically calling its API', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    addExisting('Add existing SQL endpoint');
+    fireEvent.change(screen.getByLabelText('SQL analytics endpoint ID'), { target: { value: '00000000-0000-0000-0000-000000000002' } });
+    fireEvent.change(screen.getByLabelText('Workspace ID'), { target: { value: '00000000-0000-0000-0000-000000000001' } });
+    await blurAndSave('Workspace ID');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to version check' }));
+    await screen.findByRole('navigation', { name: 'Migration steps' });
+    expect(screen.getByRole('tab', { name: 'Migration workflow' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByText('STEP 1 OF 5')).toBeVisible();
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it('keeps endpoint registration limited to identity rather than planning details', async () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });
     addExisting('Add existing SQL endpoint');
     fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Endpoint' } });
-    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
     expect(screen.getByLabelText('Workspace ID')).toHaveValue('');
-    fireEvent.change(screen.getByLabelText('Migration owner'), { target: { value: 'Owner' } });
+    expect(screen.queryByText('Optional details', { selector: 'summary' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Migration owner')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Change note for the next saved revision')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Expected tables - one schema-qualified name per line')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Use table list' })).not.toBeInTheDocument();
-    expect(screen.getByText(/Migration targets the entire SQL endpoint/)).toBeVisible();
-    await blurAndSave('Migration owner');
+    expect(screen.queryByText(/Migration targets the entire SQL endpoint/)).not.toBeInTheDocument();
+    await blurAndSave('Endpoint name');
     expect(saveMigration).toHaveBeenCalledWith(expect.objectContaining({ plan: expect.objectContaining({
-      owner: 'Owner', tables: [],
+      name: 'Endpoint', owner: '', tables: [],
     }) }), undefined);
   });
 
@@ -610,7 +733,8 @@ describe('migration cockpit', () => {
     await blurAndSave('Endpoint name');
     expect(saveMigration).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('alert')).toHaveTextContent('Registration was saved, but background discovery could not be queued');
-    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Saved');
+    expect(screen.getByRole('status', { name: 'Registration status' })).toHaveTextContent('SQL endpoint added');
+    expect(screen.getByText('Metadata collection could not start. Your registration is saved.')).toBeVisible();
   });
 
   it('loads discovered IDs without silently accepting old assessment evidence or losing planning fields', async () => {
@@ -778,20 +902,18 @@ describe('migration cockpit', () => {
     expect(saveMigration).not.toHaveBeenCalled();
   });
 
-  it('automatically saves before navigating away and clears the revision note for the next item', async () => {
+  it('automatically saves before navigating away and starts the next registration blank', async () => {
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });
     addExisting('Add existing SQL endpoint');
     fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'First draft' } });
-    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
-    fireEvent.change(screen.getByLabelText('Change note for the next saved revision'), { target: { value: 'First item only' } });
     fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
     await screen.findByRole('heading', { name: 'Migration overview' });
     expect(confirm).not.toHaveBeenCalled();
     addExisting('Add existing SQL endpoint');
-    fireEvent.click(screen.getByText('Optional details', { selector: 'summary' }));
-    expect(screen.getByLabelText('Change note for the next saved revision')).toHaveValue('');
+    expect(screen.getByLabelText('Endpoint name')).toHaveValue('');
+    expect(screen.queryByLabelText('Change note for the next saved revision')).not.toBeInTheDocument();
     expect(saveMigration).toHaveBeenCalledTimes(1);
     confirm.mockRestore();
   });
@@ -1075,7 +1197,8 @@ describe('migration cockpit', () => {
     fireEvent.change(screen.getByLabelText('Endpoint name'), { target: { value: 'Unsaved endpoint' } });
     fireEvent.blur(screen.getByLabelText('Endpoint name'));
     expect(await screen.findByRole('alert')).toHaveTextContent('automatic retries are paused');
-    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Not saved');
+    expect(screen.getByRole('status', { name: 'Registration status' })).toHaveTextContent('Not saved');
+    expect(screen.getByRole('button', { name: 'Add SQL endpoint' })).toBeDisabled();
     expect(screen.getByLabelText('Endpoint name')).toHaveValue('Unsaved endpoint');
     fireEvent.blur(screen.getByLabelText('Endpoint name'));
     await act(async () => new Promise(resolve => setTimeout(resolve, 100)));
@@ -1096,7 +1219,7 @@ describe('migration cockpit', () => {
     await act(async () => finish?.({ id: 'record', name: 'Original name', workspaceId: null, endpointId: null,
       snapshotId: 'snapshot', chunkCount: 1, updatedAt: new Date().toISOString(), owner_id: 'owner' }));
     await waitFor(() => expect(saveMigration).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent(/^Saved$/));
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Registration status' })).toHaveTextContent('SQL endpoint added'));
     expect(vi.mocked(saveMigration).mock.calls[1][0].plan.name).toBe('Latest name');
     expect(vi.mocked(saveMigration).mock.calls[1][1]?.id).toBe('record');
     expect(screen.getByLabelText('Endpoint name')).toHaveValue('Latest name');

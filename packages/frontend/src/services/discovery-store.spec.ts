@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DiscoveryIssue, DiscoveryRun, EvidenceChunk, InventoryWorkspace, MigrationRecord } from '@rayfin-app/shared';
-import { archiveDiscoveryRun, countDiscoveryRuns, discoveryManifest, getDiscoveryRun, initialHistoryFilter, listDiscoveryContext, listDiscoveryPage, listDiscoveryRuns, loadDiscoveryInventory, persistDiscovery, queueDiscovery, resolvedRegistration, updateDiscovery } from './discovery-store';
+import { archiveDiscoveryRun, countDiscoveryRuns, discoveryManifest, getDiscoveryRun, initialHistoryFilter, InventoryRemovalError, listDiscoveryContext, listDiscoveryPage, listDiscoveryRuns, loadDiscoveryInventory, persistDiscovery, queueDiscovery, removeInventoryItem, resolvedRegistration, updateDiscovery } from './discovery-store';
 import { acknowledgeIssue, listIssuePage, loadIssueSummary, reopenIssue, resolveIssue, reconcileDiscoveryIssues } from './discovery-issues';
 import type { DiscoverySnapshot } from './fabric-discovery';
 
 const state = vi.hoisted(() => ({
   runs: [] as DiscoveryRun[], inventory: [] as InventoryWorkspace[], chunks: [] as EvidenceChunk[], rejectInventory: false, hydrateDates: false,
-  issues: [] as DiscoveryIssue[], records: [] as MigrationRecord[],
+  issues: [] as DiscoveryIssue[], records: [] as MigrationRecord[], rejectDelete: false, rejectDeleteId: '',
 }));
 vi.mock('@/lib/rayfin-client', () => {
   function collection<T extends { id: string }>(rows: T[], inventory = false) {
@@ -30,6 +30,11 @@ vi.mock('@/lib/rayfin-client', () => {
         const index = rows.findIndex(row => row.id === id);
         if (index < 0) throw new Error('Record not found');
         rows[index] = { ...rows[index], ...patch }; return response({ id, ...patch });
+      },
+      delete: async ({ id }: { id: string }) => {
+        if (state.rejectDelete || state.rejectDeleteId === id) throw new Error('Delete rejected');
+        const index = rows.findIndex(row => row.id === id);
+        if (index >= 0) rows.splice(index, 1);
       },
       select: () => {
         type Filter = { and?: Filter[]; or?: Filter[]; [key: string]: unknown };
@@ -99,7 +104,96 @@ describe('persisted discovery and registration lookup', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-15T10:00:00Z'));
     state.runs.length = 0; state.inventory.length = 0; state.chunks.length = 0; state.issues.length = 0; state.records.length = 0;
-    state.rejectInventory = false; state.hydrateDates = false;
+    state.rejectInventory = false; state.hydrateDates = false; state.rejectDelete = false; state.rejectDeleteId = '';
+  });
+
+  it('removes only the selected endpoint and every page of its evidence while preserving discovery history', async () => {
+    const otherEndpoint = { ...endpoint, id: '00000000-0000-0000-0000-000000000022', displayName: 'Keep endpoint' };
+    const run = await persistDiscovery(await queueDiscovery(), { ...snapshot, workspaces: [{
+      ...snapshot.workspaces[0], endpoints: [endpoint, otherEndpoint],
+    }] });
+    const selected = { ...registration, workspaceId: workspace.id, endpointId: endpoint.id };
+    const keep = { ...registration, id: 'keep-record', workspaceId: workspace.id, endpointId: otherEndpoint.id };
+    state.records.push(selected, keep);
+    state.chunks.push(...Array.from({ length: 205 }, (_, i) => ({ id: `evidence-${i}`, recordId: selected.id, snapshotId: `version-${i}`,
+      ordinal: 0, content: 'saved evidence', owner_id: 'owner' })), {
+      id: 'keep-evidence', recordId: keep.id, snapshotId: 'snapshot', ordinal: 0, content: 'keep', owner_id: 'owner',
+    });
+    const manifest = await discoveryManifest(run);
+    await removeInventoryItem({ kind: 'endpoint', name: endpoint.displayName, workspaceId: workspace.id, endpointId: endpoint.id });
+    expect(state.records.map(record => record.id)).toEqual([keep.id]);
+    expect(state.chunks.some(chunk => chunk.recordId === selected.id)).toBe(false);
+    expect(state.chunks.some(chunk => chunk.id === 'keep-evidence')).toBe(true);
+    const reloaded = await loadDiscoveryInventory(await listDiscoveryContext());
+    expect(reloaded?.workspaces[0].endpoints.map(endpoint => endpoint.id)).toEqual([otherEndpoint.id]);
+    expect(reloaded?.workspaces[0].endpointError?.code).toBe('AppInventoryRemoval');
+    expect(await discoveryManifest(run)).toBe(manifest);
+    expect(state.runs.map(run => run.id)).toEqual([run.id]);
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    expect((await loadDiscoveryInventory(await listDiscoveryContext()))?.workspaces[0].endpoints[0].id).toBe(endpoint.id);
+    expect(state.records.map(record => record.id)).toEqual([keep.id]);
+  });
+
+  it('removes a workspace and its resolved child registrations without deleting another workspace', async () => {
+    const otherWorkspace = { ...workspace, id: '00000000-0000-0000-0000-000000000011', displayName: 'Keep workspace' };
+    const run = await persistDiscovery(await queueDiscovery(), { ...snapshot, workspaces: [
+      snapshot.workspaces[0], { ...snapshot.workspaces[0], workspace: otherWorkspace, endpoints: [] },
+    ] });
+    const workspaceRecord = { ...registration, id: 'workspace-record', kind: 'workspace', workspaceId: workspace.id };
+    const keep = { ...registration, id: 'keep-record', kind: 'workspace', workspaceId: otherWorkspace.id };
+    const inferred = { ...registration, id: 'endpoint-id-only', endpointId: endpoint.id };
+    const unresolved = { ...registration, id: 'unresolved' };
+    state.records.push(registration, workspaceRecord, keep, inferred, unresolved);
+    state.runs.push({ ...run, id: 'resolved-run', registrationId: registration.id, scope: 'endpoint',
+      workspaceId: workspace.id, resolvedEndpointId: endpoint.id, queuedAt: '2026-11-16T10:00:00Z', snapshotId: null, chunkCount: 0 });
+    await removeInventoryItem({ kind: 'workspace', name: workspace.displayName, workspaceId: workspace.id });
+    expect(state.records.map(record => record.id)).toEqual([keep.id, unresolved.id]);
+    expect((await loadDiscoveryInventory(await listDiscoveryContext()))?.workspaces.map(item => item.workspace.id)).toEqual([otherWorkspace.id]);
+    expect(state.runs).toHaveLength(2);
+  });
+
+  it('removes a name-only registration without needing a discovery snapshot and rejects untargeted removal', async () => {
+    state.records.push(registration);
+    await expect(removeInventoryItem({ kind: 'endpoint', name: '', workspaceId: '' })).rejects.toThrow('exact Fabric identifiers');
+    expect(state.records).toHaveLength(1);
+    await removeInventoryItem({ kind: 'endpoint', name: registration.name, workspaceId: '', recordId: registration.id });
+    expect(state.records).toHaveLength(0);
+  });
+
+  it('blocks removal before mutations during discovery and surfaces backend deletion errors', async () => {
+    state.records.push(registration);
+    const run = await queueDiscovery();
+    await expect(removeInventoryItem({ kind: 'endpoint', name: registration.name, workspaceId: '', recordId: registration.id }))
+      .rejects.toThrow('queued or running discovery');
+    expect(state.records).toHaveLength(1);
+    await updateDiscovery(run, { status: 'Completed' });
+    state.rejectDelete = true;
+    await expect(removeInventoryItem({ kind: 'endpoint', name: registration.name, workspaceId: '', recordId: registration.id }))
+      .rejects.toThrow('Delete rejected');
+    expect(state.records).toHaveLength(1);
+  });
+
+  it.each(['child-record', 'child-evidence'])('keeps an exact cleanup target after a partial %s failure for explicit retry', async rejectId => {
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    state.records.push({ ...registration, id: 'child-record', endpointId: endpoint.id });
+    state.chunks.push({ id: 'child-evidence', recordId: 'child-record', snapshotId: 'snapshot', ordinal: 0, content: 'evidence', owner_id: 'owner' });
+    state.rejectDeleteId = rejectId;
+    let interrupted: InventoryRemovalError | undefined;
+    try { await removeInventoryItem({ kind: 'workspace', name: workspace.displayName, workspaceId: workspace.id }); }
+    catch (error) {
+      expect(error).toBeInstanceOf(InventoryRemovalError);
+      if (error instanceof InventoryRemovalError) interrupted = error;
+    }
+    expect(interrupted?.target.cleanupRecordIds).toEqual(['child-record']);
+    expect(state.inventory).toHaveLength(0);
+    expect(state.chunks.some(chunk => chunk.id === 'child-evidence')).toBe(true);
+    if (rejectId === 'child-record') expect(state.records).toHaveLength(1);
+    state.rejectDeleteId = '';
+    expect(interrupted).toBeDefined();
+    await removeInventoryItem(interrupted!.target);
+    expect(state.records).toHaveLength(0);
+    expect(state.chunks.some(chunk => chunk.id === 'child-evidence')).toBe(false);
+    expect(state.runs).toHaveLength(1);
   });
 
   it('fetches bounded history pages and archives without deleting source runs or active tasks', async () => {

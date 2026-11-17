@@ -40,6 +40,21 @@ Prefer a download without Git? Use the [release archive](docs/deployment.md#inst
 Both routes require dependency-feed access; [get help](docs/deployment.md#troubleshooting)
 if setup fails.
 
+## Update an existing installation
+
+With Node.js 24 LTS, open your current installation folder and run:
+
+```powershell
+npm run update
+```
+
+Copy the desired tag from the latest release when prompted. The updater keeps
+your original folder, preserves the existing app/database identity and private
+settings, and asks before deploying. It blocks schema/dependency changes and
+local customizations for manual review. Verify your existing records afterward.
+Older installations without this command need the
+[one-time manual update](docs/deployment.md#manual-update-or-older-installations).
+
 ## Get help
 
 - [Setup, troubleshooting, and updates](docs/deployment.md)

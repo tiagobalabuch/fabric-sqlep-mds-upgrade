@@ -19,6 +19,16 @@ export function matchesInventoryDomain(item: WorkspaceInventory | undefined, fil
   return item?.workspace.domainId === filter || Boolean(item?.domainPath?.some(domain => domain.id === filter));
 }
 
+export function inventoryEndpointWorkspaces(workspaces: WorkspaceInventory[]) {
+  const endpointWorkspaces = new Map<string, string | null>();
+  for (const item of workspaces) {
+    for (const endpoint of item.endpoints) {
+      endpointWorkspaces.set(endpoint.id, endpointWorkspaces.has(endpoint.id) ? null : item.workspace.id);
+    }
+  }
+  return endpointWorkspaces;
+}
+
 export function inventoryIndex(workspaces: WorkspaceInventory[], records: MigrationRecord[], runs: DiscoveryRun[]) {
   const latestRuns = new Map<string, DiscoveryRun>();
   for (const run of runs) {
@@ -27,12 +37,7 @@ export function inventoryIndex(workspaces: WorkspaceInventory[], records: Migrat
 
   const workspaceIndex = new Map(workspaces.map(item => [item.workspace.id, item]));
   const endpointIndex = new Set(workspaces.flatMap(item => item.endpoints.map(endpoint => `${item.workspace.id}:${endpoint.id}`)));
-  const endpointWorkspaces = new Map<string, string | null>();
-  for (const item of workspaces) {
-    for (const endpoint of item.endpoints) {
-      endpointWorkspaces.set(endpoint.id, endpointWorkspaces.has(endpoint.id) ? null : item.workspace.id);
-    }
-  }
+  const endpointWorkspaces = inventoryEndpointWorkspaces(workspaces);
   const workspaceRecords = new Map<string, MigrationRecord>();
   const endpointRecords = new Map<string, MigrationRecord>();
   const workspacePending = new Map<string, MigrationRecord[]>();

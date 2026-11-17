@@ -40,17 +40,19 @@ function validated(row: MigrationRecord): MigrationPlan {
     tables: [{ ...newTable('dbo.required'), readiness: 'pass', version: 'V2', synchronization: 'pass',
       freshness: 'pass', schema: 'pass', consumers: 'pass', evidence: 'Reviewed results' }] };
 }
-function setup(options: { snapshot?: DiscoverySnapshot | null; records?: MigrationRecord[]; runs?: DiscoveryRun[]; error?: string; workspaceView?: string; bulk?: boolean } = {}) {
+function setup(options: { snapshot?: DiscoverySnapshot | null; records?: MigrationRecord[]; runs?: DiscoveryRun[]; error?: string; workspaceView?: string; bulk?: boolean; removalBlocked?: boolean } = {}) {
   const onSelect = vi.fn(), onOpen = vi.fn(), onWorkspace = vi.fn(), onCheckVersion = vi.fn(), enqueue = vi.fn(async () => {});
   const onDiscovery = vi.fn();
   const onCheckVersions = vi.fn();
+  const onRemove = vi.fn();
   const component = (records = options.records || []) => <EndpointInventory records={records} busy={false}
     onSelect={onSelect} onOpen={onOpen} onWorkspace={onWorkspace} onCheckVersion={onCheckVersion} onCheckVersions={options.bulk ? onCheckVersions : undefined} onDiscovery={onDiscovery} workspaceView={options.workspaceView}
+    onRemove={onRemove} removalBlocked={options.removalBlocked}
     discovery={{ snapshot: options.snapshot === null ? undefined : options.snapshot || snapshot,
       runs: options.runs || [], error: options.error || '', loading: false, running: false,
       stop: vi.fn(), reload: vi.fn(async () => {}), enqueue }} />;
   const view = render(component());
-  return { ...view, onSelect, onOpen, onWorkspace, onCheckVersion, onCheckVersions, onDiscovery, enqueue,
+  return { ...view, onSelect, onOpen, onWorkspace, onCheckVersion, onCheckVersions, onDiscovery, enqueue, onRemove,
     refresh: (records: MigrationRecord[]) => view.rerender(component(records)) };
 }
 const endpointRows = () => screen.getAllByRole('row', { name: /^SQL endpoint / });
@@ -66,6 +68,26 @@ describe('compact endpoint-first inventory', () => {
   beforeEach(() => {
     vi.mocked(loadMigration).mockReset();
     vi.mocked(loadMigration).mockImplementation(async row => ({ plan: plan(row), events: [] }));
+  });
+
+  it('offers exact app-only removal targets for discovered endpoints and workspaces without creating registrations', () => {
+    const view = setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Remove AdventureWorks from MD SyncLens' }));
+    expect(view.onRemove).toHaveBeenLastCalledWith({ kind: 'endpoint', name: 'AdventureWorks', workspaceId: id(1), endpointId: id(100), recordId: undefined });
+    chooseTab('Workspaces');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Advisor from MD SyncLens' }));
+    expect(view.onRemove).toHaveBeenLastCalledWith({ kind: 'workspace', name: 'Advisor', workspaceId: id(1), recordId: undefined });
+    expect(view.onSelect).not.toHaveBeenCalled();
+    expect(view.enqueue).not.toHaveBeenCalled();
+  });
+
+  it('disables removal while discovery or another operation is active', () => {
+    const view = setup({ removalBlocked: true });
+    const remove = screen.getByRole('button', { name: 'Remove AdventureWorks from MD SyncLens' });
+    expect(remove).toBeDisabled();
+    fireEvent.click(remove);
+    expect(view.onRemove).not.toHaveBeenCalled();
+    expect(remove).toHaveAttribute('title', 'Wait for discovery and active operations to finish.');
   });
 
   it('captures all scoped unchecked endpoints across pages for explicit bulk confirmation and excludes recorded attempts', async () => {
@@ -102,7 +124,9 @@ describe('compact endpoint-first inventory', () => {
     expect(screen.queryByRole('button', { name: /Export|Import/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('group', { name: 'Unconfirmed version breakdown' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'V1 preflight assessment' })).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Less searching. More clarity.' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'No SQL endpoints yet' })).toBeVisible();
+    expect(screen.queryByText('Less searching. More clarity.')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Discover existing workspaces, SQL endpoints, domains/)).not.toBeInTheDocument();
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Go to Discovery' })));
     expect(view.onDiscovery).toHaveBeenCalledOnce();
     expect(view.enqueue).not.toHaveBeenCalled();

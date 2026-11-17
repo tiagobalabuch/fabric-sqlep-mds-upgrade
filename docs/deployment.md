@@ -172,6 +172,56 @@ and visible error without including credentials or customer inventory.
 
 ## Update your installation
 
+With Node.js 24 LTS, open the folder used for your current installation and run:
+
+```powershell
+npm run update
+```
+
+Select a newer release tag from
+[the latest release](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest)
+and paste it when prompted. Git and approved repository read access are required.
+If your computer defaults to a different Node version, use:
+
+```powershell
+npm.cmd exec --yes --package=node@24 -- node scripts\update.mjs
+```
+
+The updater compares your installation with its original release tag, downloads
+the chosen tag, and prepares a separate, private sibling folder. It preserves
+your project name/ID, redirect URLs, deployment registry, and supported local
+settings (`rayfin/.env`, `rayfin/.env.secrets`, frontend/root `.env.local`,
+functions `local.settings.json`, and root `.npmrc`). It leaves the original
+folder untouched and does not copy dependencies or build caches.
+
+**Customer data stays in the existing database; it is not copied or reset.**
+The updater requires an existing deployment record and checks the live app and
+database IDs before and after deployment. It never uses `--force`.
+
+This first version deliberately supports **unchanged data models and schema
+toolchains only**. Changes to data/shared packages, the lockfile, dependencies,
+service configuration, or local source customizations stop automatic updating.
+Schema changes need a reviewed manual migration and an approved database
+backup/recovery plan, even when they appear additive.
+
+Review the printed release notes and target, type `UPDATE`, then follow the
+normal installer prompts and workspace-ID confirmation. After deployment,
+check a pre-existing record and its history, reload, and confirm owner-only
+access. Type `VERIFIED` only when these checks pass. This is operator-confirmed
+verification, not an automated comparison of all customer records.
+
+Keep the new folder printed by the updater for future updates. If deployment
+fails or verification is incomplete, retain both folders and investigate.
+Do not assume deploying the old source reverses remote changes. **No database
+backup is created by the updater**, and retaining the old folder is not a data
+backup. Use your organization's backup/recovery procedures.
+
+### Manual update or older installations
+
+Older releases without `npm run update`, and updates blocked for schema or
+customization review, require the following procedure. Do not copy just a new
+updater script into an older release or bypass its checks.
+
 1. Review the new release notes, especially schema changes, migration instructions,
    and data-loss warnings. Back up your current installation folder to a private
    location. **A folder backup does not back up the deployed database.** Arrange

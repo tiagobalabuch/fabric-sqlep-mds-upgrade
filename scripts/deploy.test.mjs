@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -114,6 +115,69 @@ test('updates default to the recorded tenant, workspace, and app name', async ()
   const login = h.calls.find(({ args }) => args.includes('--tenant'));
   assert.equal(login.args[login.args.indexOf('--tenant') + 1], tenant);
   assert.match(h.messages.join('\n'), /Deployment commands passed/);
+});
+
+test('guarded updates verify the existing app and database before and after deployment', async (t) => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-target-test-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const target = { fabricTenantId: tenant, fabricWorkspaceId: workspace, itemName: 'MD SyncLens', rayfinItemId: item };
+  await mkdir(path.join(cwd, 'rayfin'));
+  await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
+    JSON.stringify({ active: 'host', deployments: { host: target } }));
+  const status = {
+    authenticated: true, deployed: true, item: { id: item }, workspace: { id: workspace },
+    deployment: { rayfinItemId: item, fabricWorkspaceId: workspace }, database: { id: tenant },
+  };
+  const h = harness({ cwd, target, requireExisting: true });
+  const execute = h.options.execute;
+  let probes = 0;
+  h.options.execute = async (command, args, settings) => {
+    if (args.includes('status') && args.includes('--json')) {
+      probes++;
+      return JSON.stringify(status);
+    }
+    return execute(command, args, settings);
+  };
+  assert.equal((await deploy(h.options)).rayfinItemId, item);
+  assert.equal(probes, 2);
+
+  h.answers.push(tenant, workspace, '', workspace);
+  h.options.execute = async (command, args, settings) => {
+    if (args.includes('status') && args.includes('--json')) {
+      probes++;
+      return JSON.stringify({ ...status, database: { id: probes === 3 ? tenant : item } });
+    }
+    return execute(command, args, settings);
+  };
+  await assert.rejects(deploy(h.options), /Database identity changed/);
+
+  h.calls.length = 0;
+  h.answers.push(tenant, workspace, '', workspace);
+  status.item.id = tenant;
+  await assert.rejects(deploy(h.options), /existing app and database/);
+  assert.ok(!h.calls.some(({ args }) => args.includes('up')));
+});
+
+test('guarded updates reject an unexpected app ID in deployment output', async (t) => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-target-test-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const target = { fabricTenantId: tenant, fabricWorkspaceId: workspace, itemName: 'MD SyncLens', rayfinItemId: item };
+  await mkdir(path.join(cwd, 'rayfin'));
+  await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
+    JSON.stringify({ active: 'host', deployments: { host: target } }));
+  const h = harness({ cwd, target, requireExisting: true });
+  const execute = h.options.execute;
+  h.options.execute = (command, args, settings) => {
+    if (args.includes('status') && args.includes('--json')) return JSON.stringify({
+      authenticated: true, deployed: true, item: { id: item }, workspace: { id: workspace },
+      deployment: { rayfinItemId: item, fabricWorkspaceId: workspace }, database: { id: tenant },
+    });
+    if (args.includes('--json') && !args.includes('--dry-run')) {
+      return JSON.stringify({ ...result, deployment: { ...result.deployment, rayfinItemId: tenant } });
+    }
+    return execute(command, args, settings);
+  };
+  await assert.rejects(deploy(h.options), /different app ID/);
 });
 
 test('dependency failures stop before login and explain registry access', async () => {

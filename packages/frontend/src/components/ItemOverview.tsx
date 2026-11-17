@@ -6,14 +6,16 @@ import { CapacityDetails, DomainBadge, EndpointInventory, ModeBadge, TagList } f
 import type { InventoryEndpoint } from '@/lib/inventory';
 import type { DiscoveryController } from '@/hooks/use-persistent-discovery';
 import { Identifier, MetadataProperty, RelativeTime } from './MetadataPresentation';
+import type { InventoryRemovalTarget } from '@/services/discovery-store';
 
-export function ItemOverview({ plan, record, records, discovery, checking, onCheckVersion, item, onRecord, onEndpoint, onWorkspace, onDiscoveryRun, busy = false }: {
+export function ItemOverview({ plan, record, records, discovery, checking, onCheckVersion, item, onRecord, onEndpoint, onWorkspace, onDiscoveryRun, busy = false, onRemove, removalBlocked }: {
   plan: MigrationPlan; record?: MigrationRecord; item?: WorkspaceInventory;
   records: MigrationRecord[]; onRecord(record: MigrationRecord): void;
   discovery?: DiscoveryController; checking?: string;
   onCheckVersion?(row: InventoryEndpoint, operationId?: string): void;
   onEndpoint(endpoint: FabricEndpoint): void; onWorkspace(): void;
   onDiscoveryRun?(runId: string): void; busy?: boolean;
+  onRemove?(target: InventoryRemovalTarget): void; removalBlocked?: boolean;
 }) {
   const workspaceOnly = plan.kind === 'workspace';
   const endpoint = item?.endpoints.find(value => value.id === plan.endpointId);
@@ -67,6 +69,7 @@ export function ItemOverview({ plan, record, records, discovery, checking, onChe
       <h2 className="text-400 font-semibold">SQL endpoints in {item.workspace.displayName}</h2>
       {item.endpointError && <p role="alert" className="mt-300 break-words text-warning">{discoveryError(item.endpointError)} The endpoint list is incomplete.</p>}
       <EndpointInventory workspaceView={item.workspace.id} discovery={discovery} records={records} busy={busy} checking={checking}
+        onRemove={onRemove} removalBlocked={removalBlocked}
         onCheckVersion={onCheckVersion} onSelect={endpoint => onEndpoint(endpoint)} onOpen={onRecord}
         onWorkspace={onWorkspace} />
     </section>}
