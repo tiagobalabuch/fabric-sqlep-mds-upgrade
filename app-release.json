@@ -1,10 +1,9 @@
 {
-  "version": "2026.11.16-r11",
-  "releasedAt": "2026-11-16",
+  "version": "2026.11.16-r12",
+  "releasedAt": "2026-11-17",
   "notes": [
-    "Renamed the total scorecard to SQL endpoints and replaced unconfirmed-version text with compact filterable scorecards.",
-    "Simplified V1 preflight cards and moved count explanations into an on-demand About these counts popover.",
-    "Added a scope-preserving Show all endpoints action when the V1 filter has no confirmed matches.",
+    "Fixed GitHub authentication for tagged-template checks during release publishing.",
+    "Improved template failure diagnostics so Git clone errors and CLI warnings are visible.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }
