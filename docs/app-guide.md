@@ -12,13 +12,26 @@ successful request alone is not a verified assessment.
 ## 1. Discover your endpoints
 
 1. From **Migration overview**, select **Open Discovery**.
-2. Select **Rediscover** and keep the app open while it scans.
+2. Select **Rediscover environment** and keep the app open while it scans.
 3. Review **Issues** and **Run history**, then return to **Migration overview**.
 
 Discovery saves automatically. You can move between app pages while it runs.
 Closing the browser pauses work; reopen the app to resume it.
 A partial, failed, or stopped scan is **not a complete inventory**. Older saved
 items may remain visible, so check their last observation time.
+
+**Rediscover environment** scans the accessible environment, even when the last
+finished task was a single-workspace lookup. The scan summary shows a returned
+workspace name when its exact ID exists in saved inventory; IDs remain copyable.
+Green **Discovery succeeded** describes discovery only, not migration readiness.
+
+In **Issues**, leading checkboxes select findings for bulk acknowledgement.
+**Acknowledge** marks a review; **Record resolution** requires a reason and saves
+user-reported closure, not proof of recovery. Use **Group by** to switch between
+individual workspace/resource rows and finding-type groups on the current page.
+The Issues badge counts findings needing review across saved scans, not all
+findings in the displayed scan. Empty states distinguish confirmed empty scopes,
+no review needed, and filter exclusions. Reset filters appears only after changes.
 
 ## 2. Review the inventory
 

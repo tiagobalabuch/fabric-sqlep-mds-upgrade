@@ -60,7 +60,7 @@ export function Identifier({ value, label, full = false }: { value: string; labe
   </span>;
 }
 
-export function RelativeTime({ value, empty = 'Not recorded' }: { value?: string; empty?: string }) {
+export function RelativeTime({ value, empty = 'Not recorded', metric = false }: { value?: string; empty?: string; metric?: boolean }) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     const timer = setInterval(() => setNow(Date.now()), 60_000);
@@ -72,7 +72,7 @@ export function RelativeTime({ value, empty = 'Not recorded' }: { value?: string
   const delta = (timestamp - now) / 1000;
   const units: [Intl.RelativeTimeFormatUnit, number][] = [['year', 31_536_000], ['month', 2_592_000], ['day', 86_400], ['hour', 3_600], ['minute', 60]];
   const unit = units.find(([, seconds]) => Math.abs(delta) >= seconds);
-  const relative = unit ? new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' }).format(Math.round(delta / unit[1]), unit[0]) : 'Just now';
+  const relative = unit ? new Intl.RelativeTimeFormat(undefined, { numeric: 'auto', style: metric ? 'short' : 'long' }).format(Math.round(delta / unit[1]), unit[0]) : 'Just now';
   const exact = new Date(timestamp).toISOString();
-  return <time dateTime={value} title={exact} tabIndex={0} aria-label={`${relative}; ${exact} UTC`} className="rounded text-200 text-metadata-foreground">{relative}</time>;
+  return <time dateTime={value} title={exact} tabIndex={0} aria-label={`${relative}; ${exact} UTC`} className={metric ? 'block rounded font-numeric text-400 font-semibold text-foreground' : 'rounded text-200 text-metadata-foreground'}>{relative}</time>;
 }

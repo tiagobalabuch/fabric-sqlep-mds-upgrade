@@ -392,6 +392,28 @@ main [role="tab"][aria-selected="true"] {
   gap: 4px 12px;
   align-items: center;
 }
+.finding-selection {
+  display: flex;
+  width: 40px;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.finding-row {
+  grid-template-columns: 40px minmax(0, 1fr);
+}
+.finding-actions {
+  grid-column: 2;
+}
+@media (min-width: 1280px) {
+  .finding-row, .finding-headings {
+    grid-template-columns: 40px minmax(0, 1fr) 280px;
+  }
+  .finding-actions {
+    grid-column: auto;
+  }
+}
 .workspace-info {
   display: contents;
 }

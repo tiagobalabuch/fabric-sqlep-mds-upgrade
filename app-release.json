@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.16-r19",
+  "version": "2026.11.16-r20",
   "releasedAt": "2026-11-17",
   "notes": [
-    "Compacted overview workspace headers and moved workspace removal and Fabric navigation into an overflow menu.",
-    "Grouped unconfirmed-version scorecards as a subordinate breakdown while keeping entity tabs and synchronized status filters.",
-    "Consolidated page-size selection into one conditional footer and added page-scoped Collapse all.",
+    "Simplified Discovery navigation and made Rediscover environment the primary action.",
+    "Aligned scan summary metrics, added copyable workspace identities, and clarified successful discovery without implying migration readiness.",
+    "Separated finding selection from acknowledgement and reported resolution, clarified grouping, and distinguished confirmed empty scopes from filtered or acknowledged findings.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }

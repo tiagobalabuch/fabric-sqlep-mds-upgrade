@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DiscoveryIssue, DiscoveryRun } from '@rayfin-app/shared';
 import { archiveDiscoveryRun, countDiscoveryRuns, getDiscoveryRun, listDiscoveryPage } from '@/services/discovery-store';
 import { acknowledgeIssue, listIssuePage, reopenIssue, resolveIssue } from '@/services/discovery-issues';
@@ -92,18 +92,21 @@ describe('paged discovery destinations', () => {
     const onRun = vi.fn();
     render(<DiscoveryIssues workspaces={[]} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={onRun} />);
     const review = await screen.findByText('Advisor');
-    expect(screen.getByRole('button', { name: 'Acknowledge issue' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'View source run' })).not.toBeVisible();
     fireEvent.click(review);
     fireEvent.click(screen.getByRole('button', { name: 'View source run' }));
     expect(onRun).toHaveBeenCalledWith(run.id);
-    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge issue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Review write denied');
-    expect(screen.getByRole('button', { name: 'Acknowledge issue' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Acknowledge' })).toBeVisible();
     expect(screen.queryByText(/^Finding acknowledged/)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge issue' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Acknowledge' }));
     await waitFor(() => expect(screen.queryByRole('listitem')).not.toBeInTheDocument());
     expect(screen.getByText(/^Finding acknowledged/)).toHaveTextContent('remains unresolved');
+    expect(await screen.findByText('No findings need review.')).toBeVisible();
+    expect(screen.getByText('Acknowledged findings may remain unresolved.')).toBeVisible();
+    expect(screen.queryByText('No saved discovery findings.')).not.toBeInTheDocument();
     fireEvent.change(screen.getByRole('combobox', { name: 'Issue review state' }), { target: { value: 'unresolved' } });
     expect(await screen.findByText('Acknowledged · unresolved')).toBeVisible();
     expect(saved.resolvedAt).toBe('');
@@ -120,7 +123,7 @@ describe('paged discovery destinations', () => {
     expect(await screen.findByText('Advisor')).toBeVisible();
     expect(screen.getByText('· Metadata only')).toBeVisible();
     expect(screen.getByText('Last reported:')).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Reset filters' })).toBeDisabled();
+    expect(screen.queryByRole('button', { name: 'Reset filters' })).not.toBeInTheDocument();
     expect(listIssuePage).toHaveBeenLastCalledWith(expect.objectContaining({ runId: run.id }), undefined);
     fireEvent.click(screen.getByRole('button', { name: 'Next' }));
     await waitFor(() => expect(listIssuePage).toHaveBeenLastCalledWith(expect.objectContaining({ runId: run.id }), 'next-findings'));
@@ -131,12 +134,48 @@ describe('paged discovery destinations', () => {
     expect(screen.getByRole('button', { name: 'Reset filters' })).toBeEnabled();
   });
 
-  it('hides single-page controls and does not treat filtered empty results as resolved findings', async () => {
+  it('confirms an empty scan scope before showing an empty state without table chrome', async () => {
     render(<DiscoveryIssues latestRunId={run.id} workspaces={[]} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
-    expect(await screen.findByText(/No findings match/)).toHaveTextContent('Select All unresolved');
-    expect(screen.getByText('0 findings shown')).toBeVisible();
+    expect(await screen.findByText('No findings recorded for this scan.')).toBeVisible();
+    expect(listIssuePage).toHaveBeenLastCalledWith({ state: 'all', query: '', runId: run.id });
+    expect(screen.queryByText('0 findings shown')).not.toBeInTheDocument();
+    expect(screen.queryByText('Workspace / Finding')).not.toBeInTheDocument();
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View all unresolved' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Next' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Previous' })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovery issues' }), { target: { value: 'Missing item' } });
+    expect(await screen.findByText('No findings match your filters.')).toBeVisible();
+    expect(screen.queryByText('No findings recorded for this scan.')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
+    await screen.findByText('No findings recorded for this scan.');
+    expect(screen.queryByRole('button', { name: 'Reset filters' })).not.toBeInTheDocument();
+  });
+
+  it('does not present a failed empty-scope confirmation as a clean scan', async () => {
+    vi.mocked(listIssuePage).mockImplementation(async filter => {
+      if (filter.state === 'all') throw new Error('Scope confirmation denied');
+      return { items: [], hasNextPage: false };
+    });
+    render(<DiscoveryIssues latestRunId={run.id} workspaces={[]} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
+    expect(screen.getByText('Loading discovery issues...')).toBeVisible();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Scope confirmation denied');
+    expect(screen.queryByText('No findings recorded for this scan.')).not.toBeInTheDocument();
+    expect(screen.queryByText('No findings need review.')).not.toBeInTheDocument();
+  });
+
+  it('does not let a stale empty-scope confirmation replace a newly filtered result', async () => {
+    let finish!: (value: Awaited<ReturnType<typeof listIssuePage>>) => void;
+    vi.mocked(listIssuePage).mockImplementation(filter => filter.state === 'all'
+      ? new Promise(resolve => { finish = resolve; })
+      : Promise.resolve({ items: filter.query ? [issue] : [], hasNextPage: false }));
+    render(<DiscoveryIssues latestRunId={run.id} workspaces={[]} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovery issues' }), { target: { value: 'Advisor' } });
+    expect(await screen.findByText('Advisor')).toBeVisible();
+    await act(async () => finish({ items: [], hasNextPage: false }));
+    expect(screen.getByText('Advisor')).toBeVisible();
+    expect(screen.queryByText('No findings recorded for this scan.')).not.toBeInTheDocument();
   });
 
   it('offers explicit resolution for acknowledged findings, retains failed edits, and labels manual closures truthfully', async () => {
@@ -149,7 +188,7 @@ describe('paged discovery destinations', () => {
     const onChanged = vi.fn();
     render(<DiscoveryIssues workspaces={[]} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} onChanged={onChanged} />);
     fireEvent.change(screen.getByRole('combobox', { name: 'Issue review state' }), { target: { value: 'unresolved' } });
-    fireEvent.click(await screen.findByRole('button', { name: 'Resolve finding' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Record resolution' }));
     const reason = screen.getByRole('textbox', { name: 'Resolution reason for Advisor' });
     expect(screen.getByRole('button', { name: 'Confirm resolution' })).toBeDisabled();
     fireEvent.change(reason, { target: { value: 'Capacity access remediated.' } });
@@ -173,7 +212,11 @@ describe('paged discovery destinations', () => {
     vi.mocked(acknowledgeIssue).mockResolvedValueOnce(issue).mockRejectedValueOnce(new Error('Second resource denied'));
     render(<DiscoveryIssues workspaces={[]} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
     await screen.findByText('Advisor');
-    fireEvent.click(screen.getByRole('switch', { name: 'Group by finding type' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select finding Advisor' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select finding Second workspace' }));
+    expect(screen.getByRole('button', { name: 'Acknowledge selected (2)' })).toBeVisible();
+    expect(acknowledgeIssue).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Group findings by' }), { target: { value: 'type' } });
     expect(screen.getByRole('region', { name: 'Forbidden findings on this page' })).toHaveTextContent('2 on this page');
     fireEvent.click(screen.getByRole('button', { name: 'Acknowledge unreviewed in this group' }));
     const confirmation = screen.getByRole('region', { name: 'Confirm batch acknowledgement' });
@@ -191,6 +234,30 @@ describe('persistent discovery outcome', () => {
   const controller = (runs: DiscoveryRun[]): DiscoveryController => ({
     runs, loading: false, running: false, error: '', enqueue: vi.fn(), stop: vi.fn(), reload: vi.fn(),
   });
+
+  it('shows only exact returned workspace identities, copyable IDs and consistent singular summary metrics', async () => {
+    const workspaceId = '00000000-0000-0000-0000-000000000010';
+    const scoped = { ...run, scope: 'workspace', workspaceId, target: workspaceId, endpointCount: 1 };
+    const discovery: DiscoveryController = { ...controller([scoped]), snapshot: {
+      startedAt: run.startedAt, completedAt: run.finishedAt, scannedWorkspaces: 1, totalWorkspaces: 1, workspaceErrors: [],
+      workspaces: [{ workspace: { id: workspaceId, displayName: 'Advisor', type: 'Workspace', description: '', capacityId: null, capacityRegion: null, tags: [] },
+        endpoints: [], endpointState: 'complete', endpointError: null, capacity: null, capacityError: null }],
+    } };
+    const props = { records: [], onWorkspace: vi.fn(), onRecord: vi.fn(), onRun: vi.fn() };
+    const view = render(<DiscoveryPage {...props} discovery={discovery} />);
+    const summary = screen.getByRole('region', { name: 'Last finished scan' });
+    expect(within(summary).getByText('Workspace: Advisor')).toBeVisible();
+    expect(within(summary).getByRole('button', { name: `Copy workspace ID ${workspaceId}` })).toBeVisible();
+    expect(summary).toHaveTextContent('1 endpoint found in this scan');
+    expect(summary).toHaveTextContent('Workspace checked');
+    expect(within(summary).getByText('Discovery succeeded')).toHaveClass('text-success');
+    expect(summary.querySelector('time')).toHaveAttribute('title', new Date(run.finishedAt).toISOString());
+    expect(summary.querySelector('time')).toHaveClass('text-400');
+    view.rerender(<DiscoveryPage {...props} discovery={{ ...discovery, runs: [{ ...scoped, workspaceId: run.id, target: run.id }] }} />);
+    expect(within(summary).queryByText('Workspace: Advisor')).not.toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: `Copy workspace ID ${run.id}` })).toBeVisible();
+    await screen.findByText('No findings recorded for this scan.');
+  });
   it.each([
     { status: 'Completed', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Discovery succeeded', text: 'require separate checks' },
     { status: 'Partial', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Finished with metadata findings', text: 'capacity or domain details were unavailable' },
@@ -205,7 +272,7 @@ describe('persistent discovery outcome', () => {
     expect(within(summary).getByText(label)).toBeVisible();
     expect(summary).toHaveTextContent(text);
     expect(summary).toHaveTextContent('2 endpoints found in this scan');
-    await screen.findByText(/No findings match/);
+    await screen.findByText('No findings recorded for this scan.');
   });
 
   it('keeps scoped counts and the last finished outcome while another scan runs and after reload', async () => {
@@ -223,6 +290,6 @@ describe('persistent discovery outcome', () => {
     view.rerender(<DiscoveryPage {...props} discovery={controller([finished])} />);
     expect(screen.getByRole('region', { name: 'Last finished scan' })).toHaveTextContent('101 endpoints');
     expect(screen.queryByRole('region', { name: 'Active discovery tasks' })).not.toBeInTheDocument();
-    await screen.findByText(/No findings match/);
+    await screen.findByText('No findings recorded for this scan.');
   });
 });

@@ -47,7 +47,6 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const { isDark, toggleTheme } = useAppTheme();
   const discovery = usePersistentDiscovery();
   const review = useDiscoveryReview(discovery.revision);
-  const finishedDiscovery = discovery.runs.some(run => run.finishedAt && !['Queued', 'Running'].includes(run.status));
   const [records, setRecords] = useState<MigrationRecord[]>([]);
   const [selected, setSelected] = useState<MigrationRecord>();
   const [plan, setPlan] = useState<MigrationPlan>({ ...initialPlan, tables: [] });
@@ -541,7 +540,6 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
         <header aria-label={page === 'detail' ? 'Selected item header' : 'Page header'} className="flex flex-wrap items-center justify-between gap-400">
           <div className={`min-w-0 flex-1 ${page === 'inventory' || page === 'detail' || page === 'discovery' ? 'basis-[360px]' : ''}`}>
             {page === 'detail' && <nav aria-label="Item breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-muted-foreground"><button aria-label="Back to overview" className="min-h-control shrink-0 rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span className="truncate">{workspaceOnly ? 'Workspace' : itemContext?.workspace.displayName || 'SQL endpoint'}</span></nav>}
-            {page === 'discovery' && <nav aria-label="Discovery breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-metadata-foreground"><button aria-label="Back to Migration overview" className="min-h-control rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span>Discovery</span></nav>}
             {page === 'register' && <button className="mb-300 inline-flex min-h-control items-center gap-200 rounded-lg text-primary hover:bg-accent" disabled={busy} onClick={() => void navigate('inventory')}><ArrowLeft className="icon-size-200" />Back to overview</button>}
             <h1 ref={heading} tabIndex={-1} className={`break-words font-semibold tracking-tight ${page === 'inventory' || page === 'discovery' || page === 'guide' ? 'text-600 leading-tight' : 'text-hero-800 leading-hero-800'}`}>{page === 'guide' ? 'Migration guide' : page === 'discovery' ? 'Discovery' : page === 'inventory' ? 'Migration overview' : page === 'register' ? workspaceOnly ? 'Add existing workspace' : 'Add existing SQL endpoint' : displayName}</h1>
             {page === 'detail' && <div className="mt-200 flex flex-wrap items-center gap-200 text-200 text-muted-foreground">
@@ -566,9 +564,8 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           {page === 'inventory' && <OverviewActions review={review} busy={busy || versionActive}
             onDiscovery={() => void navigate('discovery')} onAdd={startNew} />}
           {page === 'discovery' && <div className="flex flex-wrap gap-200">
-            {finishedDiscovery && <button className={discovery.running ? button : 'inline-flex min-h-control items-center justify-center gap-200 rounded-xl bg-primary px-400 py-200 text-300 font-semibold text-primary-foreground transition-colors hover:bg-primary-hover disabled:opacity-50'} disabled={busy} onClick={() => void navigate('inventory')}><ArrowLeft aria-hidden="true" className="icon-size-200" />View Migration overview</button>}
             {discovery.running ? <button className={`${button} col-span-2`} onClick={discovery.stop} disabled={Boolean(discovery.progress?.completedAt)}><Square className="icon-size-200" />{discovery.progress?.completedAt ? 'Saving discovery...' : 'Stop scan'}</button>
-              : <button className={finishedDiscovery ? `${button} disabled:opacity-50` : 'inline-flex min-h-control items-center gap-200 rounded-xl bg-primary px-400 py-200 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50'} disabled={busy || discovery.loading} onClick={() => void discovery.enqueue().catch(cause => setError(`Could not queue discovery. ${message(cause)}`))}><Radar aria-hidden="true" className="icon-size-200" />Rediscover</button>}
+              : <button className="inline-flex min-h-control items-center gap-200 rounded-xl bg-primary px-400 py-200 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" disabled={busy || discovery.loading} onClick={() => void discovery.enqueue().catch(cause => setError(`Could not queue discovery. ${message(cause)}`))}><Radar aria-hidden="true" className="icon-size-200" />Rediscover environment</button>}
           </div>}
         </header>
         {error && <div role="alert" className="flex items-start justify-between gap-400 rounded-xl border border-destructive/30 bg-destructive/5 p-400 text-destructive"><p>{error}</p>{saveState !== 'failed' && <button className="shrink-0 underline" onClick={() => void refresh()}>Retry inventory</button>}</div>}

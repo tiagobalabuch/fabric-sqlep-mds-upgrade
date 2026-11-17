@@ -116,13 +116,18 @@ describe('migration cockpit', () => {
     fireEvent.keyDown(screen.getByText('Add existing', { selector: 'summary' }), { key: 'Escape' });
     expect(screen.getByRole('button', { name: 'Add existing workspace' })).not.toBeVisible();
     expect(within(navigation).getByRole('button', { name: 'Discovery' })).toBeVisible();
-    expect(screen.queryByRole('button', { name: 'Rediscover' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Rediscover environment' })).not.toBeInTheDocument();
     fireEvent.click(within(navigation).getByRole('button', { name: 'Discovery' }));
     expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Rediscover' })).toBeVisible();
+    const rediscover = screen.getByRole('button', { name: 'Rediscover environment' });
+    expect(rediscover).toHaveClass('bg-primary');
+    expect(screen.queryByRole('navigation', { name: 'Discovery breadcrumb' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'View Migration overview' })).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(rediscover));
+    expect(discovery.enqueue).toHaveBeenCalledWith();
     expect(screen.getByRole('tab', { name: 'Issues' })).toBeVisible();
     expect(screen.queryByText('METADATA SYNC, IN FOCUS.')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+    fireEvent.click(within(navigation).getByRole('button', { name: 'Migration overview' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Migration overview' })).toBeVisible();
     expect(screen.getByText('MD SyncLens Help')).not.toBeVisible();
     expect(screen.queryByText('Every table counts.')).not.toBeInTheDocument();
@@ -157,7 +162,7 @@ describe('migration cockpit', () => {
     fireEvent.click(within(navigation).getByRole('button', { name: 'Migration overview' }));
     expect(screen.getByRole('heading', { level: 1, name: 'Migration overview' })).toBeVisible();
     expect(saveMigration).not.toHaveBeenCalled();
-    expect(discovery.enqueue).not.toHaveBeenCalled();
+    expect(discovery.enqueue).toHaveBeenCalledExactlyOnceWith();
     expect(runMigrationAssessment).not.toHaveBeenCalled();
   });
 
@@ -277,16 +282,16 @@ describe('migration cockpit', () => {
     render(<App />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', '1 finding needs review.'));
     fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
-    fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge issue' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge' }));
     await screen.findByText(/Finding acknowledged/);
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' }).querySelector('.text-warning')).toBeNull());
     expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', expect.stringContaining('acknowledged findings remain unresolved'));
     fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Issue review state' }), { target: { value: 'unresolved' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Mark unreviewed' }));
     await screen.findByText('Finding returned to Needs review.');
-    fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', '1 finding needs review.'));
   });
 
@@ -359,7 +364,7 @@ describe('migration cockpit', () => {
     try {
       fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
       expect(await screen.findByRole('button', { name: 'Stop scan' })).toBeVisible();
-      fireEvent.click(screen.getByRole('button', { name: 'Back to Migration overview' }));
+      fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
       expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('TPCH');
       expect(discovery.stop).not.toHaveBeenCalled();
       expect(discovery.enqueue).not.toHaveBeenCalled();

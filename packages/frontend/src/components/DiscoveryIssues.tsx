@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, Copy, Layers3 } from 'lucide-react';
+import { ChevronDown, Copy } from 'lucide-react';
 import type { DiscoveryIssue, MigrationRecord } from '@rayfin-app/shared';
 import { acknowledgeIssue, listIssuePage, reopenIssue, resolveIssue, type IssueFilter } from '@/services/discovery-issues';
 import { issueAffectedItems } from '@/lib/discovery-issues';
@@ -9,6 +9,8 @@ import { Identifier, RelativeTime, StatePill } from './MetadataPresentation';
 
 const control = 'min-h-control min-w-0 rounded-lg border border-border bg-card px-300 py-200 text-200';
 const action = 'inline-flex min-h-control items-center rounded-lg px-200 text-200 font-medium text-primary hover:bg-accent disabled:opacity-50';
+const reviewAction = 'inline-flex min-h-control items-center rounded-lg px-200 text-200 font-medium text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
+const resolutionAction = `${action} border border-border focus-visible:outline-2 focus-visible:outline-ring`;
 type Target = { id: string; name: string };
 type Props = {
   revision?: number; latestRunId?: string; workspaces: WorkspaceInventory[]; records: MigrationRecord[];
@@ -31,16 +33,21 @@ export function DiscoveryIssues({ revision = 0, latestRunId, workspaces, records
   const [notice, setNotice] = useState('');
   const [actionError, setActionError] = useState('');
   const key = JSON.stringify([filter, runId, navigation.cursor, revision, localRevision]);
-  const [response, setResponse] = useState<{ key: string; items: DiscoveryIssue[]; next?: string; error: string }>({ key: '', items: [], error: '' });
+  const [response, setResponse] = useState<{ key: string; items: DiscoveryIssue[]; next?: string; scopeEmpty: boolean; error: string }>({ key: '', items: [], scopeEmpty: false, error: '' });
   const pending = response.key !== key;
   const issues = pending ? [] : response.items;
   useEffect(() => {
     let active = true;
-    listIssuePage({ ...filter, runId }, navigation.cursor).then(result => {
+    listIssuePage({ ...filter, runId }, navigation.cursor).then(async result => {
       for (const issue of result.items) issueAffectedItems(issue);
-      if (active) setResponse({ key, items: result.items, next: result.hasNextPage ? result.endCursor ?? undefined : undefined, error: '' });
+      let scopeEmpty = !result.items.length && !result.hasNextPage && !navigation.cursor && !filter.query.trim() && filter.state === 'all';
+      if (active && !result.items.length && !result.hasNextPage && !navigation.cursor && !filter.query.trim() && filter.state === 'unreviewed') {
+        const unfiltered = await listIssuePage({ state: 'all', query: '', runId });
+        scopeEmpty = !unfiltered.items.length && !unfiltered.hasNextPage;
+      }
+      if (active) setResponse({ key, items: result.items, next: result.hasNextPage ? result.endCursor ?? undefined : undefined, scopeEmpty, error: '' });
     }).catch(cause => {
-      if (active) setResponse({ key, items: [], error: `Could not load discovery issues. ${cause instanceof Error ? cause.message : 'Check the data service and retry.'}` });
+      if (active) setResponse({ key, items: [], scopeEmpty: false, error: `Could not load discovery issues. ${cause instanceof Error ? cause.message : 'Check the data service and retry.'}` });
     });
     return () => { active = false; };
   }, [key, filter, runId, navigation.cursor]);
@@ -78,6 +85,8 @@ export function DiscoveryIssues({ revision = 0, latestRunId, workspaces, records
     } finally { setSaving(''); setBatch(undefined); }
   }
   const reviewable = issues.filter(issue => !issue.resolvedAt && !issue.acknowledgedAt).map(target);
+  const filtersActive = Boolean(filter.query) || filter.state !== 'unreviewed' || Boolean(latestRunId && scope !== 'latest');
+  const noReviewNeeded = !response.scopeEmpty && !filter.query.trim() && filter.state === 'unreviewed' && !navigation.previous.length;
   const groups = new Map<string, DiscoveryIssue[]>();
   for (const issue of issues) {
     const groupKey = grouped ? `${issue.kind}:${issue.code}` : 'all';
@@ -94,16 +103,16 @@ export function DiscoveryIssues({ revision = 0, latestRunId, workspaces, records
         const state = event.target.value;
         if (state === 'unreviewed' || state === 'unresolved' || state === 'acknowledged' || state === 'resolved' || state === 'all') change({ state });
       }}><option value="unreviewed">Needs review</option><option value="unresolved">All unresolved</option><option value="acknowledged">Acknowledged (still open)</option><option value="resolved">Resolved</option><option value="all">All issues</option></select>
-      <button className={action} disabled={!filter.query && filter.state === 'unreviewed' && (!latestRunId || scope === 'latest')} onClick={() => { setScope('latest'); change({ state: 'unreviewed', query: '' }); }}>Reset filters</button>
+      {filtersActive && <button className={action} onClick={() => { setScope('latest'); change({ state: 'unreviewed', query: '' }); }}>Reset filters</button>}
     </div>
-    <div className="mt-200 flex flex-wrap items-center justify-between gap-200">
-      <label className="inline-flex min-h-control items-center gap-200 text-200 text-metadata-foreground"><input type="checkbox" className="accent-primary" disabled={pending || !!saving || !reviewable.length}
-        checked={reviewable.length > 0 && reviewable.every(item => selected.has(item.id))} onChange={event => select(reviewable, event.target.checked)} />Select this page's unreviewed findings</label>
+    {issues.length > 0 && <div className="mt-200 flex flex-wrap items-center justify-between gap-200">
+      <label className="inline-flex min-h-control items-center gap-200 text-200 text-metadata-foreground"><span className="finding-selection"><input type="checkbox" className="accent-primary" disabled={pending || !!saving || !reviewable.length}
+        checked={reviewable.length > 0 && reviewable.every(item => selected.has(item.id))} onChange={event => select(reviewable, event.target.checked)} /></span>Select this page's unreviewed findings</label>
       <div className="flex flex-wrap gap-200">
         {selected.size > 0 && <button className={action} disabled={!!saving} onClick={() => setBatch([...selected.values()])}>Acknowledge selected ({selected.size})</button>}
-        <button role="switch" aria-label="Group by finding type" aria-checked={grouped} className={action} onClick={() => setGrouped(value => !value)}><Layers3 aria-hidden="true" className="mr-100 icon-size-200" />{grouped ? 'Finding types' : 'Workspace findings'}</button>
+        <label className="flex flex-wrap items-center gap-200 text-200 text-metadata-foreground">Group by<select aria-label="Group findings by" className={control} value={grouped ? 'type' : 'resource'} onChange={event => setGrouped(event.target.value === 'type')}><option value="resource">Workspace / resource</option><option value="type">Finding type</option></select></label>
       </div>
-    </div>
+    </div>}
     {batch && <section aria-label="Confirm batch acknowledgement" className="mt-200 rounded-xl border border-border bg-muted/40 p-300 text-200">
       <p className="font-medium">Acknowledge {batch.length} selected findings?</p><p className="mt-100 text-metadata-foreground">Only the resources listed below will be acknowledged. No findings will be resolved.</p>
       <ul className="mt-200 max-h-48 overflow-auto">{batch.map(item => <li key={item.id} className="break-words">{item.name}</li>)}</ul>
@@ -112,10 +121,13 @@ export function DiscoveryIssues({ revision = 0, latestRunId, workspaces, records
     {notice && <p role="status" className="mt-200 text-200 text-metadata-foreground">{notice}</p>}
     {(actionError || !pending && response.error) && <p role="alert" className="mt-200 break-words text-warning">{actionError || response.error}<button className={action} onClick={() => { setActionError(''); setLocalRevision(value => value + 1); }}>Reload issues</button></p>}
     {pending && <p role="status" className="mt-200 text-metadata-foreground">Loading discovery issues...</p>}
-    {!pending && !response.error && !issues.length && <p className="mt-200 text-metadata-foreground">No findings match these filters.{filter.state === 'unreviewed' && ' Select All unresolved to include acknowledged findings.'}</p>}
-    <div aria-hidden="true" className="mt-200 hidden items-center gap-200 border-b border-border text-200 font-medium text-metadata-foreground xl:grid xl:grid-cols-[minmax(0,1fr)_280px]">
-      <div className="grid grid-cols-[minmax(0,1fr)_200px_110px] items-center gap-200 px-200 py-200"><span>Workspace / Finding</span><span>Review state</span><span>Last reported</span></div><span className="px-200">Actions</span>
-    </div>
+    {!pending && !response.error && !issues.length && <div role="status" className="rounded-xl bg-muted/30 px-400 py-600 text-center text-metadata-foreground">
+      <p className="font-medium">{navigation.previous.length ? 'No findings on this page.' : response.scopeEmpty ? runId ? 'No findings recorded for this scan.' : 'No saved discovery findings.' : noReviewNeeded ? 'No findings need review.' : 'No findings match your filters.'}</p>
+      {noReviewNeeded && <><p className="mt-100 text-200">Acknowledged findings may remain unresolved.</p><button className={`${action} mt-200`} onClick={() => change({ state: 'unresolved' })}>View all unresolved</button></>}
+    </div>}
+    {issues.length > 0 && <div aria-hidden="true" className="finding-headings mt-200 hidden items-center gap-200 border-b border-border text-200 font-medium text-metadata-foreground xl:grid">
+      <span /><div className="grid grid-cols-[minmax(0,1fr)_200px_110px] items-center gap-200 px-200 py-200"><span>Workspace / Finding</span><span>Review state</span><span>Last reported</span></div><span className="px-200">Actions</span>
+    </div>}
     {[...groups].map(([groupKey, rows]) => <section key={groupKey} aria-label={grouped ? `${rows[0].code} findings on this page` : undefined}>
       {grouped && <div className="mt-200 flex flex-wrap items-center justify-between gap-200 rounded-lg bg-muted/50 px-200 py-100 text-200">
         <h3 className="font-medium">{rows[0].area} · {rows[0].code} · {rows.length} on this page</h3>
@@ -129,10 +141,10 @@ export function DiscoveryIssues({ revision = 0, latestRunId, workspaces, records
           onReopen={() => perform(issue.id, () => reopenIssue(issue.id), 'Finding reopened and returned to Needs review.')} />)}
       </ul>
     </section>)}
-    <CursorPagination label="Discovery issues" noun="findings" page={navigation.previous.length} count={issues.length} pending={pending} hasNext={!pending && Boolean(response.next)}
+    {(issues.length > 0 || navigation.previous.length > 0) && <CursorPagination label="Discovery issues" noun="findings" page={navigation.previous.length} count={issues.length} pending={pending} hasNext={!pending && Boolean(response.next)}
       onFirst={() => setNavigation({ runId, previous: [] })}
       onPrevious={() => setNavigation({ runId, cursor: navigation.previous.at(-1), previous: navigation.previous.slice(0, -1) })}
-      onNext={() => { if (response.next) setNavigation({ runId, cursor: response.next, previous: [...navigation.previous, navigation.cursor] }); }} />
+      onNext={() => { if (response.next) setNavigation({ runId, cursor: response.next, previous: [...navigation.previous, navigation.cursor] }); }} />}
   </section>;
 }
 
@@ -150,7 +162,8 @@ function FindingRow({ issue, selected, saving, onSelect, workspaces, records, on
   const userReported = !!issue.resolvedAt && !!issue.userResolvedAt && Date.parse(issue.resolvedAt) === Date.parse(issue.userResolvedAt);
   const metadataOnly = ['capacity', 'domain', 'catalog'].includes(issue.kind);
   const detailsId = `finding-${issue.id}`;
-  return <li className="grid min-w-0 items-start gap-200 py-200 xl:grid-cols-[minmax(0,1fr)_280px]">
+  return <li className="finding-row grid min-w-0 items-start gap-200 py-200">
+    <label className="finding-selection"><input type="checkbox" className="accent-primary" aria-label={`Select finding ${name}`} disabled={!!saving || !!issue.acknowledgedAt || !!issue.resolvedAt} checked={selected} onChange={event => onSelect(event.target.checked)} /></label>
     <details ref={disclosure} className="group min-w-0">
       <summary className="grid min-h-control cursor-pointer list-none items-center gap-200 rounded-lg px-200 py-200 hover:bg-muted md:grid-cols-[minmax(0,1fr)_200px_110px] [&::-webkit-details-marker]:hidden">
         <span className="flex min-w-0 items-start gap-200"><ChevronDown aria-hidden="true" className="icon-size-200 mt-100 shrink-0 transition-transform group-open:rotate-180" /><span className="min-w-0 break-words font-medium">{name}<span className="mt-100 block text-200 font-normal text-metadata-foreground">{issue.area}{metadataOnly && <span title="This finding concerns metadata enrichment, not proof of missing endpoints or a failed migration."> · Metadata only</span>}</span></span></span>
@@ -190,16 +203,15 @@ function FindingRow({ issue, selected, saving, onSelect, workspaces, records, on
           {affected.map(resource => {
             const workspace = workspaces.find(item => item.workspace.id === resource.id);
             const record = records.find(item => item.id === resource.id);
-            return workspace || record ? <button key={resource.id} className={action} onClick={() => workspace ? onWorkspace(workspace) : record && onRecord(record)}>View {resource.name}</button> : null;
+            return workspace || record ? <button key={resource.id} className={`${action} max-w-full text-left`} onClick={() => workspace ? onWorkspace(workspace) : record && onRecord(record)}><span className="min-w-0 [overflow-wrap:anywhere]">View {resource.name}</span></button> : null;
           })}
         </div>
       </div>
     </details>
-    <div className="flex flex-wrap items-center gap-100 px-200 xl:py-200">
-      {!issue.resolvedAt && <label className="inline-flex min-h-control items-center px-100"><input type="checkbox" className="accent-primary" aria-label={`Select finding ${name}`} disabled={!!saving || !!issue.acknowledgedAt} checked={selected} onChange={event => onSelect(event.target.checked)} /></label>}
+    <div className="finding-actions flex flex-wrap items-center gap-100 px-200 xl:py-200">
       {issue.resolvedAt ? <button className={action} disabled={!!saving} onClick={() => void onReopen()}>Reopen finding</button> : <>
-        <button className={action} disabled={!!saving} onClick={() => void onAcknowledge()}>{saving === issue.id ? 'Saving...' : issue.acknowledgedAt ? 'Mark unreviewed' : 'Acknowledge issue'}</button>
-        <button className={action} aria-controls={detailsId} disabled={!!saving} onClick={() => { setResolving(true); if (disclosure.current) disclosure.current.open = true; }}>Resolve finding</button>
+        <button className={reviewAction} disabled={!!saving} onClick={() => void onAcknowledge()}>{saving === issue.id ? 'Saving...' : issue.acknowledgedAt ? 'Mark unreviewed' : 'Acknowledge'}</button>
+        <button className={resolutionAction} aria-controls={detailsId} disabled={!!saving} onClick={() => { setResolving(true); if (disclosure.current) disclosure.current.open = true; }}>Record resolution</button>
       </>}
     </div>
   </li>;
