@@ -44,7 +44,9 @@ export function MigrationSummary({ counts, pending, unavailable, status, assessm
       {incomplete && <button className="min-h-control rounded-lg text-warning hover:underline" onClick={onDiscovery} disabled={!onDiscovery}
         title="Known endpoint counts are not proof of a complete inventory. Review the affected workspaces in Discovery.">Endpoint list incomplete</button>}
     </div>}
-    {!pending && !unavailable && counts.unconfirmed > 0 && <div role="group" aria-label="Unconfirmed version breakdown" className="mt-200 grid grid-cols-1 gap-200 sm:grid-cols-3">
+    {!pending && !unavailable && counts.unconfirmed > 0 && <div role="group" aria-label="Unconfirmed version breakdown" className="mt-300 border-l-2 border-border pl-300 sm:ml-300">
+      <h3 className="mb-200 text-200 font-medium text-metadata-foreground">Version not confirmed · breakdown</h3>
+      <div className="grid grid-cols-1 gap-200 sm:grid-cols-3">
       {[{ id: 'unassessed', label: 'Not checked', count: counts.unchecked },
         { id: 'inconclusive', label: 'Unavailable / unverified', count: counts.inconclusive },
         { id: 'checking', label: 'Check in progress', count: counts.checking }].map(item => <button key={item.id}
@@ -54,6 +56,7 @@ export function MigrationSummary({ counts, pending, unavailable, status, assessm
           <span className="block text-200 font-medium text-metadata-foreground">{item.label}</span>
           <span className={`mt-100 block font-numeric text-500 font-semibold ${!item.count ? 'text-metadata-foreground' : item.id === 'inconclusive' ? 'text-warning' : item.id === 'checking' ? 'text-info' : 'text-foreground'}`}>{item.count.toLocaleString()}</span>
         </button>)}
+      </div>
     </div>}
     {!pending && !unavailable && counts.v1 > 0 && <section aria-label="V1 preflight assessment" className="mt-300 px-100 text-200">
       <h3 className="px-200 font-medium text-metadata-foreground" title="Preflight assessments for confirmed V1 SQL endpoints only.">V1 preflight</h3>

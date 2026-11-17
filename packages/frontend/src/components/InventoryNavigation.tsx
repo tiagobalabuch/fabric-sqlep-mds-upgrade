@@ -15,17 +15,19 @@ export function CursorPagination({ label, page, count, pending, hasNext, onFirst
   </nav>;
 }
 
-export function InventoryPagination({ label, total, page, pageSize, onChange }: {
+export function InventoryPagination({ label, total, page, pageSize, onChange, onPageSize }: {
   label: string;
   total: number;
   page: number;
   pageSize: number;
   onChange(page: number): void;
+  onPageSize?(size: number): void;
 }) {
   const pages = Math.ceil(total / pageSize);
   if (!total) return null;
   return <nav aria-label={`${label} pagination`} className="flex flex-wrap items-center justify-between gap-200 py-300 text-200 text-muted-foreground">
     <p role="status">{page * pageSize + 1}-{Math.min((page + 1) * pageSize, total)} of {total.toLocaleString()} {label.toLowerCase()}</p>
+    {onPageSize && <label className="flex items-center gap-200">Rows <select aria-label="Rows per page" className="min-h-control rounded-lg border border-border bg-card px-200 text-200" value={pageSize} onChange={event => onPageSize(event.target.value === '50' ? 50 : 25)}><option value="25">25</option><option value="50">50</option></select></label>}
     {pages > 1 && <div className="flex flex-wrap items-center gap-100">
       <button className={button} disabled={page === 0} onClick={() => onChange(0)} aria-label={`First ${label.toLowerCase()} page`}>First</button>
       <button className={button} disabled={page === 0} onClick={() => onChange(page - 1)} aria-label={`Previous ${label.toLowerCase()} page`}>Previous</button>

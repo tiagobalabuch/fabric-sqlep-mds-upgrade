@@ -24,6 +24,15 @@ items may remain visible, so check their last observation time.
 
 - Use **SQL endpoints**, **Workspaces**, **Domains**, and **Capacities** to explore.
 - Search or filter to narrow the list. Select an endpoint to see its details.
+- Version scorecards and the Status filter share the same selection; entity
+  tabs still switch between SQL endpoints, workspaces, domains, and capacities.
+  The three unconfirmed-version cards are a breakdown of the parent total,
+  not additional endpoints.
+- Workspace groups keep **Workspace details** visible. Use **Workspace actions**
+  (the three-dot control) for **Open in Fabric** or app-only workspace removal.
+  **Collapse all** applies to groups on the current page; **Expand all** restores
+  collapsed groups. Page-size selection appears only in the footer for lists
+  larger than 25 items, even if a selected 50-row page fits the current results.
 - Workspace details show returned region/SKU metadata and how the item was
   added: **Added manually** or **Discovered**. This origin does not establish
   metadata freshness or migration readiness.

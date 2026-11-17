@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.16-r18",
+  "version": "2026.11.16-r19",
   "releasedAt": "2026-11-17",
   "notes": [
-    "Simplified workspace details, origin badges, observation alignment, and removal action styling.",
-    "Compacted workspace endpoint lists with one count, a combined toolbar, and conditional pagination.",
-    "Clarified Last check attempt timestamps, retained incomplete-inventory warnings, and removed redundant navigation and footer copy.",
+    "Compacted overview workspace headers and moved workspace removal and Fabric navigation into an overflow menu.",
+    "Grouped unconfirmed-version scorecards as a subordinate breakdown while keeping entity tabs and synchronized status filters.",
+    "Consolidated page-size selection into one conditional footer and added page-scoped Collapse all.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }

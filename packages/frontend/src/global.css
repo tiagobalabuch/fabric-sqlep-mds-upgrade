@@ -407,6 +407,7 @@ main [role="tab"][aria-selected="true"] {
   margin-left: 64px;
 }
 .workspace-actions {
+  position: relative;
   grid-column: 2;
   grid-row: 1;
   flex-wrap: wrap;
@@ -491,6 +492,9 @@ main [role="tab"][aria-selected="true"] {
     grid-row: 3;
     justify-content: flex-start;
   }
+  .workspace-actions > details {
+    position: static;
+  }
 }
 @media (min-width: 1000px) {
   .resource-details-grid {
@@ -505,6 +509,17 @@ main [role="tab"][aria-selected="true"] {
   }
 }
 @container endpoints (min-width: 880px) {
+  .workspace-info {
+    display: flex;
+    min-width: 0;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+  }
+  .workspace-metadata {
+    flex: 1 1 260px;
+    margin-left: 0;
+  }
   .endpoint-grid {
     grid-template-columns: var(--endpoint-columns);
   }

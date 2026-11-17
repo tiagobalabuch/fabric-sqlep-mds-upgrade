@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, ArrowUpRight, ChevronDown, Cpu, Database, FolderClosed, Globe2, Layers3, LoaderCircle, Network, Radar, Search, Tag, Trash2, X } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, ChevronDown, Cpu, Database, Ellipsis, FolderClosed, Globe2, Layers3, LoaderCircle, Network, Radar, Search, Tag, Trash2, X } from 'lucide-react';
 import type { FabricEndpoint, FabricTag, FabricWorkspace, MigrationRecord } from '@rayfin-app/shared';
 import { discoveryError, type WorkspaceInventory } from '@/services/fabric-discovery';
 import type { DiscoveryController } from '@/hooks/use-persistent-discovery';
@@ -303,10 +303,10 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   }
   const openWorkspace = (item: WorkspaceInventory, record?: MigrationRecord) => record ? onOpen(record) : onWorkspace?.(item);
   const slice = <T,>(rows: T[]) => rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
-  function removeButton(target: InventoryRemovalTarget) {
-    return onRemove && <button className="inline-flex min-h-control items-center rounded-lg px-200 text-muted-foreground enabled:hover:bg-muted enabled:hover:text-destructive focus-visible:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" aria-label={`Remove ${target.name} from MD SyncLens`}
+  function removeButton(target: InventoryRemovalTarget, text?: string) {
+    return onRemove && <button className="inline-flex min-h-control items-center gap-100 rounded-lg px-200 text-200 text-muted-foreground enabled:hover:bg-muted enabled:hover:text-destructive focus-visible:text-destructive focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" aria-label={`Remove ${target.name} from MD SyncLens`}
       title={removalBlocked ? 'Wait for discovery and active operations to finish.' : target.kind === 'workspace' ? 'Remove workspace' : 'Remove SQL endpoint'}
-      disabled={busy || removalBlocked} onClick={() => onRemove(target)}><Trash2 aria-hidden="true" className="icon-size-200" /></button>;
+      disabled={busy || removalBlocked} onClick={() => onRemove(target)}><Trash2 aria-hidden="true" className="icon-size-200" />{text}</button>;
   }
   const pageGroups = new Map<string, InventoryEndpoint[]>();
   if (grouped && tab === 'endpoints') for (const row of slice(visibleEndpoints)) {
@@ -376,7 +376,6 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
           {!workspaceView && tab !== 'domains' && tab !== 'capacities' && <InventoryFilter compact label="Workspace" allLabel="All" options={workspaceOptions} value={scope} onChange={value => { setScope(value); setPage(0); }} />}
           {tab === 'endpoints' && <InventoryFilter compact showIdentifiers={false} label="Status" allLabel="All" options={statusOptions} value={statusFilter} onChange={selectStatus} />}
           {workspaceView && <label className="flex items-center gap-200 text-200 text-metadata-foreground">Sort <select aria-label="Sort workspace endpoints" className={input} value={sort} onChange={event => { setSort(event.target.value); setPage(0); }}><option value="asc">Name A-Z</option><option value="desc">Name Z-A</option></select></label>}
-          {workspaceView && total > 25 && <label className="flex items-center gap-200 text-200 text-metadata-foreground">Rows <select aria-label="Workspace endpoint page size" className={input} value={pageSize} onChange={event => { setPageSize(event.target.value === '50' ? 50 : 25); setPage(0); }}><option value="25">25</option><option value="50">50</option></select></label>}
           {!workspaceView && (tab === 'endpoints' || tab === 'workspaces' || tab === 'capacities') && <>
             <InventoryFilter compact label="Capacity" allLabel="All" options={capacities} value={capacityFilter} onChange={value => { setCapacityFilter(value); setPage(0); }} />
             {tab !== 'capacities' && <InventoryFilter compact label="Tag" allLabel="All" options={tags} value={tagFilter} onChange={value => { setTagFilter(value); setPage(0); }} />}
@@ -400,6 +399,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               title="Read-only version checks for matching unchecked endpoints across all pages. Unavailable and active checks are not retried."
               onClick={() => setBatchTargets({ scope: batchScope, rows: uncheckedEndpoints })}>Check unchecked versions ({summaryPending ? '—' : uncheckedEndpoints.length})</button>}
             {grouped && collapsed.size > 0 && <button className={link} onClick={() => setCollapsed(new Set())}>Expand all</button>}
+            {grouped && [...pageGroups.keys()].some(id => !collapsed.has(id)) && <button className={link} onClick={() => setCollapsed(current => new Set([...current, ...pageGroups.keys()]))}>Collapse all</button>}
             <button role="switch" aria-label="Group by Workspace" aria-checked={grouped} title={grouped ? 'Workspace groups - switch to flat list' : 'Flat list - group by workspace'} className="inline-flex min-h-control items-center gap-200 rounded-lg border border-border bg-card px-300 text-muted-foreground hover:bg-accent hover:text-primary" onClick={() => { setGrouped(value => !value); setPage(0); }}><Layers3 aria-hidden="true" className="icon-size-200" /><span className="hidden sm:inline">{grouped ? 'Workspace groups' : 'Flat list'}</span></button>
           </div>}
           {batchTargets?.scope === batchScope && !workspaceView && tab === 'endpoints' && <section aria-label="Confirm scoped version checks" className="rounded-xl border border-border bg-card p-300 text-200">
@@ -425,7 +425,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               const summary = groupProgress.get(workspaceId)!;
               const mixedOrigin = (groupOrigins.get(workspaceId)?.size ?? 0) > 1;
               return <article key={workspaceId} aria-label={`Workspace group ${row.workspaceName}`} className="min-w-0 border-b border-border/70 bg-card last:border-b-0">
-                <header className="workspace-header border-b border-border/40 bg-muted/25 px-400 py-300">
+                <header className="workspace-header border-b border-border/40 bg-muted/25 px-400 py-200">
                   <div className="workspace-info">
                   <button className="inline-flex min-h-control min-w-0 flex-wrap items-center gap-200 text-300 font-semibold" aria-label={`Toggle workspace ${row.workspaceName}`} aria-expanded={!collapsed.has(workspaceId)}
                     onClick={() => setCollapsed(current => { const next = new Set(current); if (next.has(workspaceId)) next.delete(workspaceId); else next.add(workspaceId); return next; })}>
@@ -445,8 +445,24 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                   </div>
                   <div className="workspace-actions flex items-center gap-200">
                     <button className={link} aria-label={`View workspace ${row.workspaceName}`} title={`View workspace ${row.workspaceName}`} disabled={busy || !row.item} onClick={() => { if (row.item) openWorkspace(row.item, index.workspaceRecords.get(workspaceId)); }}>Workspace details<ArrowRight aria-hidden="true" className="icon-size-200" /></button>
-                    {isGuid(workspaceId) && <a className="inline-flex min-h-control items-center justify-center gap-100 rounded-lg px-200 text-200 text-primary hover:bg-accent" aria-label={`Open ${row.workspaceName} workspace in Fabric`} title={`Open ${row.workspaceName} workspace in Fabric`} href={`https://app.fabric.microsoft.com/groups/${workspaceId}/list`} target="_blank" rel="noreferrer">Open in Fabric<ArrowUpRight aria-hidden="true" className="icon-size-200" /></a>}
-                    {removeButton({ kind: 'workspace', name: row.workspaceName, workspaceId, recordId: index.workspaceRecords.get(workspaceId)?.id })}
+                    <details className="relative" onBlur={event => {
+                      if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                    }} onKeyDown={event => {
+                      if (event.key === 'Escape' && event.currentTarget.open) {
+                        event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus();
+                      }
+                    }}>
+                      <summary aria-label={`Actions for workspace ${row.workspaceName}`} title="Workspace actions" className="inline-flex min-h-control cursor-pointer list-none items-center rounded-lg px-200 text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><Ellipsis aria-hidden="true" className="icon-size-200" /></summary>
+                      <div className="absolute right-0 top-full z-20 flex w-56 max-w-[calc(100vw-2rem)] flex-col items-start gap-100 rounded-xl border border-border bg-popover p-200 shadow-lg" onClick={event => {
+                        if (event.target instanceof Element && event.target.closest('button, a')) {
+                          const disclosure = event.currentTarget.closest('details');
+                          if (disclosure) { disclosure.open = false; disclosure.querySelector('summary')?.focus(); }
+                        }
+                      }}>
+                        {isGuid(workspaceId) && <a className={link} aria-label={`Open ${row.workspaceName} workspace in Fabric`} href={`https://app.fabric.microsoft.com/groups/${workspaceId}/list`} target="_blank" rel="noreferrer">Open in Fabric<ArrowUpRight aria-hidden="true" className="icon-size-200" /></a>}
+                        {removeButton({ kind: 'workspace', name: row.workspaceName, workspaceId, recordId: index.workspaceRecords.get(workspaceId)?.id }, 'Remove workspace')}
+                      </div>
+                    </details>
                   </div>
                 </header>
                 {!collapsed.has(workspaceId) && <div className="max-w-full" role="region" aria-label={`${row.workspaceName} endpoints`}>
@@ -469,7 +485,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               {slice(visibleDomains).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><p className="font-semibold">{row.name}</p>{row.item.domainError && <p className="text-warning">Lookup unavailable</p>}</td><td className={cell}>{row.workspaces}</td><td className={cell}>{row.endpoints}</td><td className={cell}><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('workspaces'); setPage(0); }}>View workspaces</button><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('endpoints'); setPage(0); }}>View endpoints</button></td></tr>)}
             </Table>}
           </div>
-          {(!workspaceView || total > pageSize) && <InventoryPagination label={workspaceView ? 'Workspace endpoints' : tabs.find(item => item.id === tab)?.label || 'Items'} total={total} page={currentPage} pageSize={pageSize} onChange={setPage} />}
+          {total > 25 && <InventoryPagination label={workspaceView ? 'Workspace endpoints' : tabs.find(item => item.id === tab)?.label || 'Items'} total={total} page={currentPage} pageSize={pageSize} onChange={setPage}
+            onPageSize={size => { setPageSize(size); setPage(0); }} />}
       </>}
     </div>
     {!workspaceView && <p className="text-200 text-muted-foreground">Discovery uses the Fabric app owner's access. Migration evidence is private to the signed-in user.</p>}

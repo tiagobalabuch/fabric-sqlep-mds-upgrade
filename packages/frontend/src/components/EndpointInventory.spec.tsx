@@ -90,6 +90,52 @@ describe('compact endpoint-first inventory', () => {
     expect(remove).toHaveAttribute('title', 'Wait for discovery and active operations to finish.');
   });
 
+  it('keeps workspace removal behind a dismissible overflow without changing endpoint removal targets', () => {
+    const view = setup();
+    const actions = screen.getByLabelText('Actions for workspace Advisor');
+    const disclosure = actions.closest('details')!;
+    expect(screen.getByRole('button', { name: 'Remove Advisor from MD SyncLens' })).not.toBeVisible();
+    fireEvent.click(actions);
+    expect(screen.getByRole('button', { name: 'Remove Advisor from MD SyncLens' })).toHaveTextContent('Remove workspace');
+    fireEvent.keyDown(disclosure, { key: 'Escape' });
+    expect(disclosure.open).toBe(false);
+    expect(actions).toHaveFocus();
+    fireEvent.click(actions);
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Advisor from MD SyncLens' }));
+    expect(view.onRemove).toHaveBeenCalledExactlyOnceWith({ kind: 'workspace', name: 'Advisor', workspaceId: id(1), recordId: undefined });
+    expect(disclosure.open).toBe(false);
+    expect(screen.getByRole('button', { name: 'Remove TPCH from MD SyncLens' })).toBeVisible();
+    expect(view.onSelect).not.toHaveBeenCalled();
+  });
+
+  it('keeps one footer page-size control recoverable when a larger page fits and hides it for small filtered lists', () => {
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: Array.from({ length: 30 }, (_, i) => ({
+      ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(3, '0')}`,
+    })) }] };
+    setup({ snapshot: data });
+    expect(endpointRows()).toHaveLength(25);
+    const pager = screen.getByRole('navigation', { name: 'SQL endpoints pagination' });
+    expect(screen.getAllByRole('combobox', { name: 'Rows per page' })).toHaveLength(1);
+    fireEvent.change(within(pager).getByRole('combobox', { name: 'Rows per page' }), { target: { value: '50' } });
+    expect(endpointRows()).toHaveLength(30);
+    expect(within(pager).queryByRole('button', { name: 'Next sql endpoints page' })).not.toBeInTheDocument();
+    fireEvent.change(within(pager).getByRole('combobox', { name: 'Rows per page' }), { target: { value: '25' } });
+    expect(endpointRows()).toHaveLength(25);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 029' } });
+    expect(endpointRows()).toHaveLength(1);
+    expect(screen.queryByRole('navigation', { name: 'SQL endpoints pagination' })).not.toBeInTheDocument();
+  });
+
+  it('collapses the visible workspace groups and restores them without changing filters', () => {
+    setup();
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
+    expect(screen.queryAllByRole('row', { name: /^SQL endpoint / })).toHaveLength(0);
+    expect(screen.getAllByRole('button', { name: /^Toggle workspace / })).toHaveLength(3);
+    fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
+    expect(endpointRows()).toHaveLength(4);
+    expect(screen.queryByRole('button', { name: 'Reset filters' })).not.toBeInTheDocument();
+  });
+
   it('captures all scoped unchecked endpoints across pages for explicit bulk confirmation and excludes recorded attempts', async () => {
     const many: DiscoverySnapshot = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: Array.from({ length: 101 }, (_, index) => ({
       id: id(100 + index), workspaceId: id(1), displayName: `Endpoint ${index}`, description: '', tags: [],
@@ -347,13 +393,14 @@ describe('compact endpoint-first inventory', () => {
     fireEvent.click(within(firstPager).getByRole('button', { name: 'Last workspace endpoints page' }));
     expect(endpointRows()).toHaveLength(1);
     expect(endpointRows()[0]).toHaveTextContent('Endpoint 100');
-    fireEvent.change(screen.getByRole('combobox', { name: 'Workspace endpoint page size' }), { target: { value: '50' } });
+    expect(within(firstPager).getByRole('combobox', { name: 'Rows per page' })).toBeVisible();
+    fireEvent.change(screen.getByRole('combobox', { name: 'Rows per page' }), { target: { value: '50' } });
     expect(endpointRows()).toHaveLength(50);
     fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 100' } });
     expect(endpointRows()).toHaveLength(1);
     expect(screen.getByRole('status', { name: 'Workspace endpoint count' })).toHaveTextContent(/^1 of 101$/);
     expect(screen.queryByRole('navigation', { name: 'Workspace endpoints pagination' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Workspace endpoint page size' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Rows per page' })).not.toBeInTheDocument();
     fireEvent.click(within(endpointRows()[0]).getByRole('button', { name: 'Check Version' }));
     expect(view.onCheckVersion).toHaveBeenCalledWith(expect.objectContaining({ endpointId: id(200), workspaceId: id(1) }), undefined);
     fireEvent.click(screen.getByRole('button', { name: 'Reset filters' }));
@@ -371,7 +418,7 @@ describe('compact endpoint-first inventory', () => {
     expect(screen.getByRole('status', { name: 'Workspace endpoint count' })).toHaveTextContent(/^1$/);
     expect(screen.getByText('Incomplete inventory')).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Workspace endpoints pagination' })).not.toBeInTheDocument();
-    expect(screen.queryByRole('combobox', { name: 'Workspace endpoint page size' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Rows per page' })).not.toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: 'Sort workspace endpoints' })).toBeVisible();
     expect(screen.getByPlaceholderText('Search endpoints or IDs...')).toBeVisible();
     const row = endpointRows()[0];
@@ -604,6 +651,9 @@ describe('compact endpoint-first inventory', () => {
     expect(within(group).queryByLabelText('Migration summary for Advisor')).not.toBeInTheDocument();
     expect(within(group).queryByText(/0 verified/)).not.toBeInTheDocument();
     expect(within(table).queryByText('Discovered')).not.toBeInTheDocument();
+    const actions = within(group).getByLabelText('Actions for workspace Advisor');
+    expect(within(group).getByRole('button', { name: 'Remove Advisor from MD SyncLens' })).not.toBeVisible();
+    fireEvent.click(actions);
     const fabric = within(group).getByRole('link', { name: 'Open Advisor workspace in Fabric' });
     expect(fabric).toHaveAttribute('href', `https://app.fabric.microsoft.com/groups/${id(1)}/list`);
     expect(fabric).toHaveAttribute('target', '_blank');
@@ -727,7 +777,7 @@ describe('compact endpoint-first inventory', () => {
     await screen.findByText('V2 - Verified');
     chooseStatus('Migration follow-up');
     await waitFor(() => expect(loadMigration).toHaveBeenCalledWith(rows[2]));
-    await waitFor(() => expect(screen.getByText('1-2 of 2 sql endpoints')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('2 of 31 endpoints match')).toBeVisible());
     expect(screen.queryByRole('row', { name: 'SQL endpoint Endpoint 00' })).not.toBeInTheDocument();
     expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 01' })).toHaveTextContent('Validation pending');
     const failed = screen.getByRole('row', { name: 'SQL endpoint Endpoint 30' });
@@ -736,7 +786,7 @@ describe('compact endpoint-first inventory', () => {
     expect(failed).toHaveTextContent('Validation checks failed');
     expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
     chooseStatus('Check unavailable');
-    await waitFor(() => expect(screen.getByText('1-1 of 1 sql endpoints')).toBeVisible());
+    await waitFor(() => expect(screen.getByText('1 of 31 endpoints match')).toBeVisible());
     expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 29' })).toHaveTextContent('Version API unavailable');
     chooseStatus('Not checked');
     await waitFor(() => expect(screen.getByText('27 of 31 endpoints match')).toBeVisible());
