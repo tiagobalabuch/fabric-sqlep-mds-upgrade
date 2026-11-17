@@ -9,6 +9,7 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rootFiles = new Set([
   'README.md', 'LICENSE', 'SECURITY.md', 'CODE_OF_CONDUCT.md', '.gitignore',
   'app-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.base.json',
+  'rayfin-template.yml',
 ]);
 
 export function releaseFile(filename) {
@@ -34,17 +35,22 @@ export function cleanRedirects(source) {
   });
 }
 
-export async function packageRelease({ cwd = root, output = path.join(cwd, 'release'), tag } = {}) {
-  const git = (args) => run('git', args, { cwd, capture: true });
-  const version = JSON.parse(await git(['show', 'HEAD:app-release.json'])).version;
-  if (typeof version !== 'string' || !/^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-r[1-9][0-9]*$/.test(version)) {
+export async function readRelease(cwd = root) {
+  const release = JSON.parse(await run('git', ['show', 'HEAD:app-release.json'], { cwd, capture: true }));
+  if (typeof release.version !== 'string' || !/^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-r[1-9][0-9]*$/.test(release.version)) {
     throw new Error('Expected app-release.json version YYYY.MM.DD-rN.');
   }
+  return release;
+}
+
+export async function packageRelease({ cwd = root, output = path.join(cwd, 'release'), tag } = {}) {
+  const git = (args) => run('git', args, { cwd, capture: true });
+  const { version } = await readRelease(cwd);
   if (tag !== undefined && tag !== `v${version}`) {
     throw new Error('Release tag must match v<app-release.json version>.');
   }
   const files = (await git(['ls-tree', '-r', '--name-only', 'HEAD'])).trim().split('\n').filter(releaseFile);
-  for (const required of ['package.json', 'package-lock.json', 'scripts/deploy.mjs', 'rayfin/rayfin.yml']) {
+  for (const required of ['package.json', 'package-lock.json', 'scripts/deploy.mjs', 'rayfin/rayfin.yml', 'rayfin-template.yml']) {
     if (!files.includes(required)) {
       throw new Error(`Committed HEAD is missing ${required}. Commit the complete installer before packaging.`);
     }

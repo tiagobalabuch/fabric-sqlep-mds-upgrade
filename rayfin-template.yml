@@ -1,0 +1,10 @@
+apiVersion: v1
+metadata:
+  name: md-synclens
+  displayName: MD SyncLens
+  description: >-
+    Inventory Fabric SQL analytics endpoints and track metadata sync migration
+    evidence, with a guided installer for your own tenant and workspace.
+entries:
+  - name: md-synclens
+    path: .

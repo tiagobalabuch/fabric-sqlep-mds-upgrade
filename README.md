@@ -8,8 +8,9 @@ notebooks. Unverified API responses are not reported as verified success.
 
 ## Use the app
 
-Ask your administrator for your organization's MD SyncLens link, then sign in
-with your Microsoft account. **You do not need to install anything.**
+**Already deployed in your organization?** Open the app link shared by the person
+who deployed it and sign in with your work account. **You do not need to install
+anything.** Otherwise, follow [Install the app](#install-the-app) below.
 See the [app guide](docs/app-guide.md) for help using Discovery and migration evidence.
 
 **For administrators:** discovery uses the app owner's identity, not each viewer's.
@@ -20,32 +21,28 @@ are private to each signed-in user, not a team-shared inventory or immutable aud
 
 One authorized person installs the app, then shares its link with approved users.
 
-**You need:** Node.js 24 LTS (with npm), a Fabric workspace with assigned capacity
+**You need:** Node.js 24 LTS (with npm), Git, a Fabric workspace with assigned capacity
 and Contributor/Admin access, and **Fabric Apps (preview)** enabled for your account.
 Use a Microsoft Entra user account with access to the workspaces you want to scan.
 
-1. **Download and extract** a tested MD SyncLens release asset from
-   [Releases](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases).
-   Open a terminal in the extracted app folder.
-2. **Start the installer:**
-
-   ```powershell
-   npm run deploy
-   ```
-
-3. **Follow the prompts.** Enter your tenant and hosting workspace IDs, sign in,
+1. **Open the [latest release](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest)**
+   and copy its installation commands into your terminal. Each release includes
+   the exact version to install; no placeholders need replacing.
+2. **Follow the prompts.** Enter your tenant and hosting workspace IDs, sign in,
    review the destination, and confirm. The installer checks and deploys the app.
-4. **Open the app link.** Confirm sign-in is required, then select
+3. **Open the app link.** Confirm sign-in is required, then select
    **Discovery > Rediscover**. Complete the short
    [verification checklist](docs/deployment.md#verify-before-sharing) before sharing.
 
-Keep the installation folder for updates. Release downloads appear after a
-maintainer publishes them. Installation also requires access to the dependency
-feed; [get help](docs/deployment.md#troubleshooting) if the download or installation fails.
+Keep the generated folder for updates. If no release is available yet, a
+maintainer must [publish one](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/actions/workflows/release.yml) first.
+Prefer a download without Git? Use the [release archive](docs/deployment.md#install-from-a-release-archive).
+Both routes require dependency-feed access; [get help](docs/deployment.md#troubleshooting)
+if setup fails.
 
 ## Get help
 
 - [Setup, troubleshooting, and updates](docs/deployment.md)
 - [Using the app and understanding its limits](docs/app-guide.md)
-- [Development and release publishing](docs/maintainer-guide.md)
+- [Publish a release (maintainers)](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/actions/workflows/release.yml)
 - [Report an issue](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues)

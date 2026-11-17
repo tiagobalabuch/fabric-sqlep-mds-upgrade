@@ -13,6 +13,9 @@ dist
 coverage
 release/
 
+# Local maintainer documentation
+/docs/maintainer-guide.md
+
 # Optional local AI development tools (not needed to build or deploy)
 .agents/
 .agent/
