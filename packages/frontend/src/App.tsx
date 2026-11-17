@@ -557,7 +557,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
             title="Remove saved app inventory and migration evidence. Fabric resources are not deleted."
             onClick={() => requestRemoval({ kind: workspaceOnly ? 'workspace' : 'endpoint', name: displayName,
               workspaceId: plan.workspaceId, endpointId: plan.endpointId, recordId: selected?.id })}>
-            <Trash2 aria-hidden="true" className="icon-size-200" />Remove from MD SyncLens
+            <Trash2 aria-hidden="true" className="icon-size-200" />Remove
           </button>}
           {page === 'inventory' && <OverviewActions review={review} busy={busy || versionActive}
             onDiscovery={() => void navigate('discovery')} onAdd={startNew} />}

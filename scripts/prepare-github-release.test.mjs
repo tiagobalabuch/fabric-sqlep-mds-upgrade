@@ -15,6 +15,7 @@ async function fixture(t) {
   for (const directory of ['scripts', 'rayfin']) await mkdir(path.join(cwd, directory));
   const files = {
     'app-release.json': JSON.stringify({ version, releasedAt: '2026-11-17', notes: ['Simplified installation.'] }),
+    'CHANGELOG.md': `# Changelog\n\n## [Unreleased]\n\n- Future work.\n\n## [${version}](https://github.com/example/md-synclens/compare/v2026.11.16-r11...${tag}) - 2026-11-17\n\n### Added\n\n- Generated installation changes.\n\n### Deployment notes\n\nReview schema changes.\n\n## [2026.11.16-r11] - 2026-11-16\n\n### Fixed\n\n- Older changes.\n`,
     'package.json': '{}',
     'package-lock.json': JSON.stringify({ packages: { 'node_modules/@microsoft/rayfin-cli': { version: '1.36.2' } } }),
     'rayfin-template.yml': 'apiVersion: v1\nentries:\n  - path: .\n',
@@ -46,12 +47,16 @@ async function fixture(t) {
 test('prepares committed source and pinned installation notes, creating only a new tag and draft', async (t) => {
   const h = await fixture(t);
   await writeFile(path.join(h.cwd, 'app-release.json'), JSON.stringify({ version: '2099.01.01-r1' }));
+  await writeFile(path.join(h.cwd, 'CHANGELOG.md'), '# Uncommitted notes');
   const result = await prepareGitHubRelease(h.options);
   assert.deepEqual(result, { tag, templateUrl: `https://github.com/example/md-synclens.git#${tag}` });
   const notes = await readFile(path.join(h.cwd, 'release', 'RELEASE_NOTES.md'), 'utf8');
   assert.ok(notes.includes(`@microsoft/rayfin-cli@1.36.2 rayfin init md-synclens --template "${result.templateUrl}" --skip-install`));
   assert.match(notes, /cd md-synclens\nnpm run deploy/);
-  assert.match(notes, /Simplified installation/);
+  assert.match(notes, /Generated installation changes/);
+  assert.match(notes, /### Added/);
+  assert.match(notes, /### Deployment notes\n\nReview schema changes/);
+  assert.doesNotMatch(notes, /Uncommitted notes|Simplified installation|Future work|Older changes/);
   assert.ok(notes.includes(h.options.expectedCommit));
   assert.doesNotMatch(notes, /2099|<release-tag>/);
   assert.deepEqual(h.calls[1], ['api', 'repos/example/md-synclens/git/refs', '--method', 'POST',
@@ -63,6 +68,17 @@ test('prepares committed source and pinned installation notes, creating only a n
   assert.ok((await readFile(archive)).length > 0);
   assert.match(await readFile(`${archive}.sha256`, 'utf8'), /^[a-f0-9]{64}  MD-SyncLens-/);
   assert.equal(h.calls.length, 3);
+});
+
+test('missing release changelog entry blocks publication before remote writes', async (t) => {
+  const h = await fixture(t);
+  const execute = h.options.execute;
+  await assert.rejects(prepareGitHubRelease({
+    ...h.options,
+    execute: (command, args, settings) => command === 'git' && args[1] === 'HEAD:CHANGELOG.md'
+      ? '# Changelog\n' : execute(command, args, settings),
+  }), /no entry.*generation/);
+  assert.equal(h.calls.length, 0);
 });
 
 test('existing tags and mismatched workflow commits stop before any remote write', async (t) => {

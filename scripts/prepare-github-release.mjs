@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
 import { packageRelease, readRelease } from './package-release.mjs';
+import { changelogEntry } from './prepare-changelog.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -33,6 +34,7 @@ export async function prepareGitHubRelease({
     throw new Error('Cannot determine an exact Rayfin CLI version from the committed lockfile.');
   }
   const tag = `v${release.version}`;
+  const changelog = changelogEntry(await git(['show', 'HEAD:CHANGELOG.md']), release.version).text;
   const refs = JSON.parse(await gh(['api', `repos/${repository}/git/matching-refs/tags/${tag}`]));
   if (!Array.isArray(refs)) throw new Error('GitHub did not return a tag reference list.');
   if (refs.some((ref) => ref.ref === `refs/tags/${tag}`)) {
@@ -47,9 +49,7 @@ export async function prepareGitHubRelease({
 Released: ${release.releasedAt}
 Source commit: [${commit}](https://github.com/${repository}/commit/${commit})
 
-## Changes
-
-${release.notes.map((note) => `- ${note}`).join('\n')}
+${changelog}
 
 ## Install in your Fabric tenant
 
@@ -98,7 +98,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.ar
     }
     const result = await prepareGitHubRelease({
       repository: process.env.GITHUB_REPOSITORY,
-      expectedCommit: process.env.GITHUB_SHA,
+      expectedCommit: process.env.RELEASE_COMMIT,
     });
     await appendFile(process.env.GITHUB_OUTPUT, `tag=${result.tag}\ntemplate-url=${result.templateUrl}\n`);
     console.log(`Created draft ${result.tag}. Publication still requires the tagged-template check.`);

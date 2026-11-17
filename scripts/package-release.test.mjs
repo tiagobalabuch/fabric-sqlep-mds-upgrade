@@ -16,7 +16,7 @@ test('distribution excludes local state, credentials, builds, and agent tooling'
     '.github/workflows/release.yml',
   ]) assert.equal(releaseFile(filename), false, filename);
   for (const filename of [
-    'package-lock.json', 'rayfin/rayfin.yml', 'scripts/deploy.mjs', 'rayfin-template.yml',
+    'package-lock.json', 'CHANGELOG.md', 'rayfin/rayfin.yml', 'scripts/deploy.mjs', 'rayfin-template.yml',
     'packages/functions/src/function_app.ts', 'packages/data/src/index.ts',
   ]) assert.equal(releaseFile(filename), true, filename);
 });
@@ -40,6 +40,7 @@ test('source archive uses committed files only, sanitizes configuration, and has
     await mkdir(path.join(cwd, 'scripts'));
     await writeFile(path.join(cwd, 'app-release.json'), JSON.stringify({ version: '2026.11.16-r11' }));
     await writeFile(path.join(cwd, 'package.json'), '{}');
+    await writeFile(path.join(cwd, 'CHANGELOG.md'), '# Committed release history\n');
     await writeFile(path.join(cwd, 'package-lock.json'), '{}');
     const manifest = 'apiVersion: v1\nmetadata:\n  name: md-synclens\nentries:\n  - path: .\n';
     await writeFile(path.join(cwd, 'rayfin-template.yml'), manifest);
@@ -61,6 +62,7 @@ test('source archive uses committed files only, sanitizes configuration, and has
     await run('tar', ['-xzf', archive, '-C', extracted], { cwd });
     const source = path.join(extracted, 'MD-SyncLens-2026.11.16-r11');
     assert.equal(await readFile(path.join(source, 'scripts', 'deploy.mjs'), 'utf8'), 'committed installer');
+    assert.equal((await readFile(path.join(source, 'CHANGELOG.md'), 'utf8')).trim(), '# Committed release history');
     assert.doesNotMatch(await readFile(path.join(source, 'rayfin', 'rayfin.yml'), 'utf8'), /source.fabricapps.net/);
     assert.deepEqual(await readdir(path.join(source, 'rayfin')), ['rayfin.yml']);
     assert.equal((await readFile(path.join(source, 'rayfin-template.yml'), 'utf8')).replace(/\r\n/g, '\n'), manifest);

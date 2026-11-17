@@ -41,7 +41,7 @@ items may remain visible, so check their last observation time.
   **Continue to version check** when both endpoint and workspace IDs are present.
   Continuing does not run a version check or submit an upgrade.
 - To remove saved app data, use the trash action beside a SQL endpoint or
-  workspace, or **Remove from MD SyncLens** on its detail page. Confirm the named
+  workspace, or **Remove** on its detail page. Confirm the named
   item before removal. Removing a workspace also removes its associated saved
   SQL endpoint registrations. Saved migration records and their evidence are
   permanently deleted; export evidence first if needed.

@@ -172,6 +172,10 @@ and visible error without including credentials or customer inventory.
 
 ## Update your installation
 
+Review the version's changes and deployment notes in
+[CHANGELOG.md](../CHANGELOG.md) before updating. For a downloaded release, use
+the changelog included in that archive or its GitHub release notes.
+
 With Node.js 24 LTS, open the folder used for your current installation and run:
 
 ```powershell

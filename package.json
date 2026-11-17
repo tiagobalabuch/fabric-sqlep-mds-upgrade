@@ -16,7 +16,7 @@
     "build:fabric": "npm run -w @rayfin-app/shared build && node scripts/validate-functions.mjs && npm run -w @rayfin-app/functions build && npm run -w @rayfin-app/data build && npm run -w @rayfin-app/frontend build:fabric",
     "lint": "npm run -w @rayfin-app/frontend lint",
     "preview": "npm run -w @rayfin-app/frontend preview",
-    "test": "node --test scripts/validate-functions.test.mjs scripts/deploy.test.mjs scripts/update.test.mjs scripts/package-release.test.mjs scripts/prepare-github-release.test.mjs scripts/template.test.mjs && npm run -w @rayfin-app/functions test && npm run -w @rayfin-app/frontend test",
+    "test": "node --test scripts/validate-functions.test.mjs scripts/deploy.test.mjs scripts/update.test.mjs scripts/package-release.test.mjs scripts/prepare-changelog.test.mjs scripts/prepare-github-release.test.mjs scripts/template.test.mjs && npm run -w @rayfin-app/functions test && npm run -w @rayfin-app/frontend test",
     "test:watch": "npm run -w @rayfin-app/frontend test:watch",
     "typecheck": "npm run -w @rayfin-app/shared build && node scripts/validate-functions.mjs && npm run -w @rayfin-app/functions build && tsc -b",
     "rayfin:up": "rayfin up",
@@ -24,7 +24,8 @@
     "deploy:check": "node scripts/deploy.mjs --check",
     "update": "node scripts/update.mjs",
     "release:package": "node scripts/package-release.mjs",
-    "test:deployment": "node --test scripts/deploy.test.mjs scripts/update.test.mjs scripts/package-release.test.mjs scripts/prepare-github-release.test.mjs",
+    "release:prepare": "node scripts/prepare-changelog.mjs",
+    "test:deployment": "node --test scripts/deploy.test.mjs scripts/update.test.mjs scripts/package-release.test.mjs scripts/prepare-changelog.test.mjs scripts/prepare-github-release.test.mjs",
     "test:template": "node --test scripts/template.test.mjs",
     "functions:build": "npm run -w @rayfin-app/functions build",
     "validate:functions": "npm run -w @rayfin-app/shared build && node scripts/validate-functions.mjs"

@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.16-r14",
+  "version": "2026.11.16-r16",
   "releasedAt": "2026-11-17",
   "notes": [
-    "Added persistent registration confirmation, separate discovery progress, and clear next-step actions when adding an existing item.",
-    "Removed optional planning details and promotional copy from add-item pages, keeping only identity fields.",
-    "Replaced the large inventory empty-state banner with a compact No SQL endpoints yet message and Discovery action.",
+    "Simplified removal confirmations with short titles and Remove buttons.",
+    "Made the key reassurance prominent: Fabric workspaces and SQL endpoints will not be deleted or changed.",
+    "Kept removal behavior and safeguards unchanged.",
     "Upgrade execution and response-based verification remain disabled pending API integration."
   ]
 }

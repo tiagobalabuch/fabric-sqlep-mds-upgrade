@@ -526,8 +526,11 @@ describe('migration cockpit', () => {
     fireEvent.click(trigger);
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('Remove fixture');
-    expect(dialog).toHaveTextContent(/actual Fabric .*not deleted or changed/);
-    expect(dialog).toHaveTextContent('Discovery history is retained');
+    expect(within(dialog).getByRole('heading', { name: kind === 'workspace' ? 'Remove workspace' : 'Remove SQL endpoint' })).toBeVisible();
+    expect(dialog).toHaveTextContent(`Your Fabric ${kind === 'workspace' ? 'workspace and SQL endpoints' : 'SQL endpoint'} will not be deleted or changed.`);
+    expect(dialog).toHaveTextContent('This removes the item from this app.');
+    expect(dialog).not.toHaveTextContent('Discovery history');
+    expect(dialog).not.toHaveTextContent('permanently deletes');
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(removeInventoryItem).not.toHaveBeenCalled();
@@ -539,7 +542,7 @@ describe('migration cockpit', () => {
     fireEvent.click(trigger);
     let finish: (() => void) | undefined;
     vi.mocked(removeInventoryItem).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove from MD SyncLens' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     expect(screen.getByRole('button', { name: 'Removing...' })).toBeDisabled();
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
@@ -563,7 +566,7 @@ describe('migration cockpit', () => {
     vi.mocked(removeInventoryItem).mockRejectedValueOnce(new Error('Delete rejected'));
     const app = render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Remove Keep fixture from MD SyncLens' }));
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove from MD SyncLens' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Remove' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Delete rejected');
     expect(screen.getByRole('dialog')).toBeVisible();
     expect(screen.getByRole('alert')).toHaveTextContent('outcome is uncertain');

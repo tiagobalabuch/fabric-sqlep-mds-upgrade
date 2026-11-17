@@ -7,7 +7,7 @@ import { run } from './deploy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rootFiles = new Set([
-  'README.md', 'LICENSE', 'SECURITY.md', 'CODE_OF_CONDUCT.md', '.gitignore',
+  'README.md', 'CHANGELOG.md', 'LICENSE', 'SECURITY.md', 'CODE_OF_CONDUCT.md', '.gitignore',
   'app-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.base.json',
   'rayfin-template.yml',
 ]);

@@ -61,3 +61,48 @@ Older installations without this command need the
 - [Using the app and understanding its limits](docs/app-guide.md)
 - [Publish a release (maintainers)](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/actions/workflows/release.yml)
 - [Report an issue](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues)
+
+## Preparing release notes (maintainers)
+
+[CHANGELOG.md](CHANGELOG.md) is updated automatically by **Publish release**:
+
+1. Develop and commit normally. Set the new version, date, and short in-app
+   notes in [app-release.json](app-release.json), then commit and push.
+2. Verify that commit in Fabric and run **Publish release** from the default branch.
+3. After validation, the workflow collects changes since the
+   nearest reachable release tag (all history for the first release), generates
+   the version's changelog entry, and commits and pushes it to the default branch.
+4. The workflow packages and tags that changelog commit, then reuses its entry
+   in the GitHub release notes. The archive includes the changelog.
+
+No separate local command is required. `npm run release:prepare` remains an
+optional local preview; normal builds do not change release notes. Existing
+entries and manual notes outside the generated markers are preserved.
+
+The changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
+dated releases, an **Unreleased** section, comparison links, and nonempty
+**Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and **Security**
+sections. This project retains date-based versions, not Semantic Versioning.
+
+Use descriptive commit subjects for automatic grouping:
+
+- `feat:` -> Added; `fix:` -> Fixed.
+- `perf:` and `refactor:` -> Changed.
+- `deprecate:` -> Deprecated; `remove:` -> Removed; `security:` -> Security.
+- `!` before the colon highlights a breaking change, even for maintenance types.
+- Merge commits and nonbreaking `build:`, `chore:`, `ci:`, `docs:`, `style:`, and
+  `test:` commits are omitted. Other subjects fall under Changed.
+
+Prefixes, PR suffixes, duplicate messages, and commit hashes are omitted from
+the displayed entries. Automation cannot infer user impact or deployment guidance
+from code. For curated wording, add notes under **Unreleased**; the workflow moves
+them into the new release and resets Unreleased. Keep a section such as
+`### Deployment notes` outside generated markers if needed. If a release has
+only maintenance commits, curated notes are required rather than publishing an
+empty entry.
+
+The workflow needs permission to push to the default branch. Branch protection
+must permit that write through your approved repository policy; otherwise it
+fails without creating a release. It never force-pushes. If the branch advances
+during validation, pull the changes, verify the new commit, and rerun. A later
+publishing failure can leave a changelog commit without a published release.
