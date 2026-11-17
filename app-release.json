@@ -1,5 +1,5 @@
 {
-  "version": "2026.11.16-r16",
+  "version": "2026.11.16-r17",
   "releasedAt": "2026-11-17",
   "notes": [
     "Simplified removal confirmations with short titles and Remove buttons.",
