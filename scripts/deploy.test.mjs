@@ -1,0 +1,147 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import os from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { test } from 'node:test';
+import { deploy, validateDeployment, validatePlan } from './deploy.mjs';
+
+const tenant = '11111111-1111-1111-1111-111111111111';
+const workspace = '22222222-2222-2222-2222-222222222222';
+const item = '33333333-3333-3333-3333-333333333333';
+const preview = {
+  status: 'dry-run', blocked: false,
+  plan: {
+    workspaceId: workspace, workspaceName: 'Hosting', itemName: 'MD SyncLens',
+    services: { auth: true, data: true, functions: true, staticHosting: true },
+    connectors: [],
+  },
+};
+const result = {
+  status: 'success', excludedServices: [], generate: [],
+  deployment: {
+    fabricWorkspaceId: workspace, itemName: 'MD SyncLens',
+    rayfinItemId: item, hostingUrl: 'https://example.fabricapps.net',
+  },
+};
+
+function harness(overrides = {}) {
+  const calls = [];
+  const messages = [];
+  const answers = [tenant, workspace, '', workspace];
+  const options = {
+    cwd: path.join(os.tmpdir(), `installer-test-${randomUUID()}`),
+    nodeVersion: '24.0.0',
+    ask: async () => answers.shift(),
+    log: (message) => messages.push(message),
+    execute: async (command, args, settings) => {
+      calls.push({ command, args, settings });
+      if (args.includes('--dry-run')) return JSON.stringify(preview);
+      if (args.includes('--json')) return JSON.stringify(result);
+      return '';
+    },
+    ...overrides,
+  };
+  return { options, calls, messages, answers };
+}
+
+test('check mode installs and validates without authentication or deployment', async () => {
+  const h = harness({ checkOnly: true });
+  await deploy(h.options);
+  assert.equal(h.calls.length, 6);
+  assert.ok(h.calls.every(({ args }) => !args.some((arg) => arg.endsWith(`${path.sep}main`))));
+  assert.match(h.messages.at(-1), /No Fabric login or deployment/);
+});
+
+test('interactive deployment previews before approval and uses explicit targets without force or yes', async () => {
+  const h = harness();
+  h.options.ask = async (question) => {
+    if (question.startsWith('Type')) {
+      assert.equal(h.calls.filter(({ args }) => args.includes('--dry-run')).length, 1);
+      assert.equal(h.calls.filter(({ args }) => args.includes('--json') && !args.includes('--dry-run')).length, 0);
+    }
+    return h.answers.shift();
+  };
+  await deploy(h.options);
+  const remote = h.calls.filter(({ args }) => args[0].endsWith(`${path.sep}main`));
+  assert.deepEqual(remote.map(({ args }) => args[1]), ['login', 'login', 'up', 'up', 'up']);
+  const write = remote[3].args;
+  assert.equal(write[write.indexOf('--workspace-id') + 1], workspace);
+  assert.equal(write[write.indexOf('--item-name') + 1], 'MD SyncLens');
+  assert.ok(!write.includes('--force') && !write.includes('--yes'));
+  assert.match(h.messages.join('\n'), /Runtime verification is still required/);
+});
+
+test('declining confirmation does not deploy or run health checks', async () => {
+  const h = harness();
+  h.answers[3] = 'no';
+  await deploy(h.options);
+  assert.equal(h.calls.filter(({ args }) => args.includes('--json')).length, 1);
+  assert.match(h.messages.at(-1), /Cancelled/);
+});
+
+test('updates default to the recorded tenant, workspace, and app name', async () => {
+  const h = harness({
+    target: { fabricTenantId: tenant, fabricWorkspaceId: workspace, itemName: 'MD SyncLens' },
+  });
+  h.answers.splice(0, 3, '', '', '');
+  await deploy(h.options);
+  const login = h.calls.find(({ args }) => args.includes('--tenant'));
+  assert.equal(login.args[login.args.indexOf('--tenant') + 1], tenant);
+  assert.match(h.messages.join('\n'), /Deployment commands passed/);
+});
+
+test('dependency failures stop before login and explain registry access', async () => {
+  const h = harness({ execute: async () => { throw new Error('npm E403'); } });
+  await assert.rejects(deploy(h.options), /Dependency installation failed.*401\/403\/404/);
+});
+
+test('failed local validation stops before authentication', async () => {
+  const h = harness();
+  const execute = h.options.execute;
+  h.options.execute = async (...args) => {
+    if (args[1].some((arg) => arg.includes('typecheck'))) throw new Error('typecheck failed');
+    return execute(...args);
+  };
+  await assert.rejects(deploy(h.options), /typecheck failed/);
+  assert.ok(!h.calls.some(({ args }) => args.includes('login')));
+});
+
+test('invalid input and changing a recorded deployment cannot reach authentication', async () => {
+  const invalid = harness();
+  invalid.answers[0] = 'tenant-name';
+  await assert.rejects(deploy(invalid.options), /Tenant ID must be a GUID/);
+  const existing = harness({ target: { fabricTenantId: tenant, fabricWorkspaceId: item, itemName: 'MD SyncLens' } });
+  await assert.rejects(deploy(existing.options), /already targets another deployment/);
+  assert.ok(!existing.calls.some(({ args }) => args.includes('login')));
+});
+
+test('unsupported Node versions stop before installing anything', async () => {
+  const h = harness({ nodeVersion: '22.0.0' });
+  await assert.rejects(deploy(h.options), /Node.js 24 LTS/);
+  assert.equal(h.calls.length, 0);
+});
+
+test('preview rejects wrong targets, blocked plans, missing functions, and unexpected connectors', () => {
+  for (const change of [
+    { blocked: true },
+    { plan: { ...preview.plan, workspaceId: tenant } },
+    { plan: { ...preview.plan, itemName: 'Other app' } },
+    { plan: { ...preview.plan, services: { ...preview.plan.services, functions: false } } },
+    { plan: { ...preview.plan, connectors: [{ name: 'new-source' }] } },
+  ]) {
+    assert.throws(() => validatePlan({ ...preview, ...change }, workspace, 'MD SyncLens'));
+  }
+});
+
+test('deployment rejects incomplete output, wrong targets, skipped services, and invalid hosting URLs', () => {
+  for (const change of [
+    { status: 'cancelled' },
+    { excludedServices: ['functions'] },
+    { generate: [{ status: 'error' }] },
+    { deployment: { ...result.deployment, fabricWorkspaceId: tenant } },
+    { deployment: { ...result.deployment, hostingUrl: 'http://example.test' } },
+    { deployment: { ...result.deployment, hostingUrl: null } },
+  ]) {
+    assert.throws(() => validateDeployment({ ...result, ...change }, workspace, 'MD SyncLens'));
+  }
+});

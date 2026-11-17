@@ -1,0 +1,29 @@
+name: Prepare release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Validate dependency access and app
+        run: node scripts/deploy.mjs --check
+      - name: Package clean source release
+        run: node scripts/package-release.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MD-SyncLens-release
+          path: release/*
+          if-no-files-found: error

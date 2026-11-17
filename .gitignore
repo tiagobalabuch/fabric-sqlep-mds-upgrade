@@ -11,6 +11,7 @@ dist
 *.tsbuildinfo
 .vite
 coverage
+release/
 
 # Optional local AI development tools (not needed to build or deploy)
 .agents/

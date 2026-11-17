@@ -14,7 +14,6 @@ services:
       - http://localhost:5174
       - http://127.0.0.1:5174
       - http://127.0.0.1:5173
-      - https://savvy-mesa-7c6f7cbf1f-westus3.webapp.fabricapps.net
   data:
     enabled: true
     path: packages/data

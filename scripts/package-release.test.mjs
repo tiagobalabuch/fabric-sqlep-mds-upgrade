@@ -1,0 +1,72 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { run } from './deploy.mjs';
+import { cleanRedirects, packageRelease, releaseFile } from './package-release.mjs';
+
+test('distribution excludes local state, credentials, builds, and agent tooling', () => {
+  for (const filename of [
+    '.npmrc', '.env', '.agents/skills/rayfin/SKILL.md',
+    'rayfin/.deployments.json', 'rayfin/.env', 'packages/frontend/.env.local',
+    'packages/functions/local.settings.json', 'packages/functions/deploymentdata.json',
+    'packages/frontend/dist/index.html', 'node_modules/pkg/index.js',
+    '.github/workflows/release.yml',
+  ]) assert.equal(releaseFile(filename), false, filename);
+  for (const filename of [
+    'package-lock.json', 'rayfin/rayfin.yml', 'scripts/deploy.mjs',
+    'packages/functions/src/function_app.ts', 'packages/data/src/index.ts',
+  ]) assert.equal(releaseFile(filename), true, filename);
+});
+
+test('release config removes deployed origins and preserves local redirects and protected hosting', () => {
+  const cleaned = cleanRedirects('services:\n  auth:\n    allowedRedirectUris:\n' +
+    '      - http://localhost:5173\n      - https://owner.fabricapps.net\n' +
+    '  staticHosting:\n    assetAccess: protected\n');
+  assert.match(cleaned, /http:\/\/localhost:5173/);
+  assert.match(cleaned, /assetAccess: protected/);
+  assert.doesNotMatch(cleaned, /owner.fabricapps.net/);
+  assert.throws(() => cleanRedirects('services: {}'), /Cannot locate/);
+});
+
+test('source archive uses committed files only, sanitizes configuration, and has a matching checksum', async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-package-test-'));
+  const output = path.join(cwd, 'output');
+  const git = (args) => run('git', args, { cwd, capture: true });
+  try {
+    await mkdir(path.join(cwd, 'rayfin'));
+    await mkdir(path.join(cwd, 'scripts'));
+    await writeFile(path.join(cwd, 'app-release.json'), JSON.stringify({ version: '2026.11.16-r11' }));
+    await writeFile(path.join(cwd, 'package.json'), '{}');
+    await writeFile(path.join(cwd, 'package-lock.json'), '{}');
+    await writeFile(path.join(cwd, 'scripts', 'deploy.mjs'), 'committed installer');
+    await writeFile(path.join(cwd, 'rayfin', 'rayfin.yml'), 'services:\n  auth:\n    allowedRedirectUris:\n' +
+      '      - http://localhost:5173\n      - https://source.fabricapps.net\n');
+    await writeFile(path.join(cwd, 'rayfin', '.env'), 'PRIVATE=not-for-release');
+    await git(['init']);
+    await git(['add', '.']);
+    await git(['-c', 'user.name=Release Test', '-c', 'user.email=test@example.test',
+      '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture']);
+    await writeFile(path.join(cwd, 'scripts', 'deploy.mjs'), 'uncommitted change');
+    await assert.rejects(packageRelease({ cwd, output, tag: 'v2026.11.16-r12' }), /Release tag must match/);
+    const archive = await packageRelease({ cwd, output });
+    const checksum = await readFile(`${archive}.sha256`, 'utf8');
+    assert.equal(checksum.split(' ')[0], createHash('sha256').update(await readFile(archive)).digest('hex'));
+    const extracted = path.join(cwd, 'extracted');
+    await mkdir(extracted);
+    await run('tar', ['-xzf', archive, '-C', extracted], { cwd });
+    const source = path.join(extracted, 'MD-SyncLens-2026.11.16-r11');
+    assert.equal(await readFile(path.join(source, 'scripts', 'deploy.mjs'), 'utf8'), 'committed installer');
+    assert.doesNotMatch(await readFile(path.join(source, 'rayfin', 'rayfin.yml'), 'utf8'), /source.fabricapps.net/);
+    assert.deepEqual(await readdir(path.join(source, 'rayfin')), ['rayfin.yml']);
+    assert.match(JSON.parse(await readFile(path.join(source, 'release-manifest.json'), 'utf8')).commit, /^[0-9a-f]{40}$/);
+    await git(['rm', '--cached', 'scripts/deploy.mjs']);
+    await git(['-c', 'user.name=Release Test', '-c', 'user.email=test@example.test',
+      '-c', 'commit.gpgsign=false', 'commit', '-m', 'incomplete installer']);
+    await assert.rejects(packageRelease({ cwd, output }), /Committed HEAD is missing scripts\/deploy.mjs/);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});

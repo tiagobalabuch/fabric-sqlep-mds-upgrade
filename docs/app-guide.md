@@ -726,8 +726,9 @@ evidence. Prefer reviewed evidence references.
 
 ## Deployment and development
 
-See the [repository README](../README.md) for prerequisites, deployment to your
-own Fabric workspace, and development commands.
+See the [installation quick start](../README.md#install-the-app) to deploy in your
+Fabric workspace, [setup help](deployment.md) for troubleshooting and updates,
+and the [maintainer guide](maintainer-guide.md) for development and release publishing.
 
 ## Authoritative guidance
 
