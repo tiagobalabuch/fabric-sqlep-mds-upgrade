@@ -13,5 +13,6 @@ This project uses date-based versions (`YYYY.MM.DD-rN`), not Semantic Versioning
 ### Added
 
 - Implement inventory removal functionality and UI component.
+- Implement inventory removal functionality and UI updates.
 <!-- generated-commits:end -->
 
