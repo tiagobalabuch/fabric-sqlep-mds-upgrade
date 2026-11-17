@@ -208,11 +208,22 @@ service configuration, or local source customizations stop automatic updating.
 Schema changes need a reviewed manual migration and an approved database
 backup/recovery plan, even when they appear additive.
 
-Review the printed release notes and target, type `UPDATE`, then follow the
-normal installer prompts and workspace-ID confirmation. After deployment,
-check a pre-existing record and its history, reload, and confirm owner-only
-access. Type `VERIFIED` only when these checks pass. This is operator-confirmed
-verification, not an automated comparison of all customer records.
+Review the printed release notes. The updater reuses your recorded tenant,
+workspace, and app name without asking you to enter them again. Sign in as the
+intended app owner, review the checked destination and deployment preview, then
+answer `y` to **Update this existing app?** This is the only deployment approval;
+pressing Enter cancels. First-time installation still requires target details
+and workspace-ID confirmation.
+
+Dependency installation and all validation checks still run, with short progress
+messages instead of full test output. Warnings remain visible; detailed output
+and failures are saved to the private local log whose path is printed. Keep that
+log private and review it when troubleshooting.
+
+After deployment, check a pre-existing record and its history, reload, and confirm
+owner-only access. Answer `y` to **Existing data and access checks passed?** only
+when these checks pass. This is operator-confirmed verification, not an automated
+comparison of all customer records.
 
 Keep the new folder printed by the updater for future updates. If deployment
 fails or verification is incomplete, retain both folders and investigate.

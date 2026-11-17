@@ -199,19 +199,16 @@ export async function update({
   log(`Prepared private update folder: ${prepared.destination}\nOriginal installation is unchanged.`);
   log(`Existing workspace: ${prepared.target.fabricWorkspaceId}\nExisting app: ${prepared.target.rayfinItemId}`);
   log('No database backup has been created. Schema-changing releases are blocked by this updater.');
-  if ((await ask('Record an existing item you will verify after updating. Type UPDATE to continue: ')).trim() !== 'UPDATE') {
-    log('Cancelled before deployment. The prepared folder is retained; no Fabric writes were made.');
-    return prepared;
-  }
+  log('Choose an existing record and history to verify afterward. Deployment approval follows validation and preview.');
   const deployment = await deployApp({
     cwd: prepared.destination, target: prepared.target, requireExisting: true, ask, execute, log,
   });
   if (!deployment) {
-    log('Deployment cancelled. Keep using the original installation.');
+    log('Deployment cancelled. The prepared folder is retained; no deployment was performed.');
     return prepared;
   }
   log('Verify the pre-existing item and its evidence/history in the app, reload, and confirm owner-only access.');
-  if ((await ask('Type VERIFIED only after the existing data and access checks pass: ')).trim() !== 'VERIFIED') {
+  if (!['y', 'yes'].includes((await ask('Existing data and access checks passed? [y/N]: ')).trim().toLowerCase())) {
     throw new Error(`Update runtime verification is incomplete. Retain both folders and investigate ${prepared.destination}; do not assume rollback is safe.`);
   }
   await writeFile(path.join(prepared.destination, 'update-verification.json'), `${JSON.stringify({

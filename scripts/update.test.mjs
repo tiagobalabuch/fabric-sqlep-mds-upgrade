@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { run } from './deploy.mjs';
+import { deploy, run } from './deploy.mjs';
 import { prepareUpdate, update, updateOptions } from './update.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -121,17 +121,46 @@ test('prepares clean release separately and preserves identity, settings, and or
     assert.deepEqual(await readFile(path.join(result.destination, file)), await readFile(path.join(h.cwd, file)));
   }
   assert.ok(!(await readdir(result.destination)).includes('node_modules'));
-  const answers = ['v2026.11.16-r14', 'UPDATE', 'VERIFIED'];
+  const answers = ['v2026.11.16-r14', 'y', 'YES'];
+  const questions = [];
+  let writes = 0;
   await update({
     cwd: h.cwd, nodeVersion: '24.0.0', prepare: async () => result, log: () => {},
-    ask: async () => answers.shift(),
-    deployApp: async options => {
+    execute: async (_command, args) => {
+      if (args.includes('status') && args.includes('--json')) return JSON.stringify({
+        authenticated: true, deployed: true, item: { id: target.rayfinItemId },
+        workspace: { id: target.fabricWorkspaceId }, database: { id: target.fabricTenantId },
+        deployment: target,
+      });
+      if (args.includes('--dry-run')) return JSON.stringify({
+        status: 'dry-run', blocked: false,
+        plan: {
+          workspaceId: target.fabricWorkspaceId, workspaceName: 'Customer workspace', itemName: target.itemName,
+          services: { auth: true, data: true, functions: true, staticHosting: true }, connectors: [],
+        },
+      });
+      if (args.includes('up')) {
+        writes++;
+        return JSON.stringify({ status: 'success', excludedServices: [], generate: [], deployment: target });
+      }
+      return '';
+    },
+    ask: async question => {
+      questions.push(question);
+      return answers.shift();
+    },
+    deployApp: options => {
       assert.equal(options.cwd, result.destination);
       assert.equal(options.requireExisting, true);
       assert.deepEqual(options.target, target);
-      return { rayfinItemId: target.rayfinItemId };
+      return deploy({ ...options, nodeVersion: '24.0.0' });
     },
   });
+  assert.deepEqual(questions, [
+    'Release tag to install (vYYYY.MM.DD-rN): ', 'Update this existing app? [y/N]: ',
+    'Existing data and access checks passed? [y/N]: ',
+  ]);
+  assert.equal(writes, 1);
   const verification = JSON.parse(await readFile(path.join(result.destination, 'update-verification.json'), 'utf8'));
   assert.equal(verification.verification, 'operator-confirmed');
   assert.equal(verification.version, '2026.11.16-r14');
@@ -171,13 +200,18 @@ test('operator cancellation never starts deployment; verification cannot silentl
       calls++;
       assert.equal(settings.requireExisting, true);
       assert.deepEqual(settings.target, target);
-      return { rayfinItemId: target.rayfinItemId };
+      return undefined;
     },
   };
   let answers = ['v2026.11.16-r14', 'no'];
   await update({ ...options, ask: async () => answers.shift() });
-  assert.equal(calls, 0);
-  answers = ['v2026.11.16-r14', 'UPDATE', 'no'];
-  await assert.rejects(update({ ...options, ask: async () => answers.shift() }), /runtime verification is incomplete/);
   assert.equal(calls, 1);
+  assert.deepEqual(answers, ['no']);
+  for (const answer of ['', 'no']) {
+    answers = ['v2026.11.16-r14', answer];
+    await assert.rejects(update({
+      ...options, ask: async () => answers.shift(),
+      deployApp: async () => ({ rayfinItemId: target.rayfinItemId }),
+    }), /runtime verification is incomplete/);
+  }
 });

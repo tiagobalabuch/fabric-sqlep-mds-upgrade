@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { realpathSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -44,6 +44,27 @@ function harness(overrides = {}) {
     ...overrides,
   };
   return { options, calls, messages, answers };
+}
+
+async function guardedHarness(t) {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-target-test-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const target = { fabricTenantId: tenant, fabricWorkspaceId: workspace, itemName: 'MD SyncLens', rayfinItemId: item };
+  await mkdir(path.join(cwd, 'rayfin'));
+  await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
+    JSON.stringify({ active: 'host', deployments: { host: target } }));
+  const status = {
+    authenticated: true, deployed: true, item: { id: item }, workspace: { id: workspace },
+    deployment: { rayfinItemId: item, fabricWorkspaceId: workspace }, database: { id: tenant },
+  };
+  const h = harness({ cwd, target, requireExisting: true });
+  h.answers.splice(0, h.answers.length, 'y');
+  const execute = h.options.execute;
+  h.options.execute = async (command, args, settings) => {
+    const output = await execute(command, args, settings);
+    return args.includes('status') && args.includes('--json') ? JSON.stringify(status) : output;
+  };
+  return { ...h, status };
 }
 
 test('captured CLI failures include stderr diagnostics', async () => {
@@ -118,54 +139,54 @@ test('updates default to the recorded tenant, workspace, and app name', async ()
 });
 
 test('guarded updates verify the existing app and database before and after deployment', async (t) => {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-target-test-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const target = { fabricTenantId: tenant, fabricWorkspaceId: workspace, itemName: 'MD SyncLens', rayfinItemId: item };
-  await mkdir(path.join(cwd, 'rayfin'));
-  await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
-    JSON.stringify({ active: 'host', deployments: { host: target } }));
-  const status = {
-    authenticated: true, deployed: true, item: { id: item }, workspace: { id: workspace },
-    deployment: { rayfinItemId: item, fabricWorkspaceId: workspace }, database: { id: tenant },
-  };
-  const h = harness({ cwd, target, requireExisting: true });
+  const h = await guardedHarness(t);
   const execute = h.options.execute;
   let probes = 0;
+  const questions = [];
+  h.options.ask = async question => {
+    questions.push(question);
+    assert.equal(probes, 1);
+    assert.ok(h.calls.some(({ args }) => args.includes('--dry-run')));
+    assert.ok(!h.calls.some(({ args }) =>
+      args.includes('up') && !args.includes('--dry-run') && !args.includes('status')));
+    return h.answers.shift();
+  };
   h.options.execute = async (command, args, settings) => {
     if (args.includes('status') && args.includes('--json')) {
       probes++;
-      return JSON.stringify(status);
+      return JSON.stringify(h.status);
     }
     return execute(command, args, settings);
   };
   assert.equal((await deploy(h.options)).rayfinItemId, item);
   assert.equal(probes, 2);
+  assert.deepEqual(questions, ['Update this existing app? [y/N]: ']);
+  const login = h.calls.find(({ args }) => args.includes('--tenant'));
+  assert.equal(login.args[login.args.indexOf('--tenant') + 1], tenant);
+  const write = h.calls.find(({ args }) =>
+    args.includes('up') && !args.includes('--dry-run') && !args.includes('status')).args;
+  assert.equal(write[write.indexOf('--workspace-id') + 1], workspace);
+  assert.equal(write[write.indexOf('--item-name') + 1], 'MD SyncLens');
+  assert.ok(!write.includes('--force') && !write.includes('--yes'));
 
-  h.answers.push(tenant, workspace, '', workspace);
+  h.options.ask = async () => 'yes';
   h.options.execute = async (command, args, settings) => {
     if (args.includes('status') && args.includes('--json')) {
       probes++;
-      return JSON.stringify({ ...status, database: { id: probes === 3 ? tenant : item } });
+      return JSON.stringify({ ...h.status, database: { id: probes === 3 ? tenant : item } });
     }
     return execute(command, args, settings);
   };
   await assert.rejects(deploy(h.options), /Database identity changed/);
 
   h.calls.length = 0;
-  h.answers.push(tenant, workspace, '', workspace);
-  status.item.id = tenant;
+  h.status.item.id = tenant;
   await assert.rejects(deploy(h.options), /existing app and database/);
   assert.ok(!h.calls.some(({ args }) => args.includes('up')));
 });
 
 test('guarded updates reject an unexpected app ID in deployment output', async (t) => {
-  const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-target-test-'));
-  t.after(() => rm(cwd, { recursive: true, force: true }));
-  const target = { fabricTenantId: tenant, fabricWorkspaceId: workspace, itemName: 'MD SyncLens', rayfinItemId: item };
-  await mkdir(path.join(cwd, 'rayfin'));
-  await writeFile(path.join(cwd, 'rayfin', '.deployments.json'),
-    JSON.stringify({ active: 'host', deployments: { host: target } }));
-  const h = harness({ cwd, target, requireExisting: true });
+  const h = await guardedHarness(t);
   const execute = h.options.execute;
   h.options.execute = (command, args, settings) => {
     if (args.includes('status') && args.includes('--json')) return JSON.stringify({
@@ -178,6 +199,70 @@ test('guarded updates reject an unexpected app ID in deployment output', async (
     return execute(command, args, settings);
   };
   await assert.rejects(deploy(h.options), /different app ID/);
+});
+
+test('guarded update approval defaults to no and cannot change the recorded target', async (t) => {
+  for (const answer of ['', 'no', workspace]) {
+    const h = await guardedHarness(t);
+    h.options.ask = async question => {
+      assert.equal(question, 'Update this existing app? [y/N]: ');
+      return answer;
+    };
+    assert.equal(await deploy(h.options), undefined);
+    assert.ok(h.calls.some(({ args }) => args.includes('--dry-run')));
+    assert.ok(!h.calls.some(({ args }) =>
+      args.includes('up') && !args.includes('--dry-run') && !args.includes('status')));
+  }
+  const h = await guardedHarness(t);
+  h.options.target = { ...h.options.target, fabricWorkspaceId: item };
+  h.options.ask = async () => assert.fail('Conflicting state must not prompt');
+  await assert.rejects(deploy(h.options), /no longer matches/);
+  assert.equal(h.calls.length, 0);
+
+  const changed = await guardedHarness(t);
+  const execute = changed.options.execute;
+  changed.options.execute = async (command, args, settings) => {
+    if (args.includes('typecheck') || args.some(arg => arg.endsWith(' typecheck'))) {
+      await writeFile(path.join(changed.options.cwd, 'rayfin', '.deployments.json'),
+        JSON.stringify({ active: 'host', deployments: { host: { ...changed.options.target, rayfinItemId: tenant } } }));
+    }
+    return execute(command, args, settings);
+  };
+  await assert.rejects(deploy(changed.options), /state changed during local validation/);
+  assert.ok(!changed.calls.some(({ args }) => args.includes('login')));
+});
+
+test('guarded updates summarize local checks but retain details, warnings, and failures', async (t) => {
+  const h = await guardedHarness(t);
+  const execute = h.options.execute;
+  h.options.execute = async (command, args, settings) => {
+    const output = await execute(command, args, settings);
+    if (args[0].endsWith(`${path.sep}main`)) return output;
+    assert.equal(settings.capture, true);
+    assert.equal(settings.captureStderr, true);
+    return 'Verbose test details\nnpm warn deprecated example\n22 vulnerabilities (13 moderate, 9 high)\n';
+  };
+  await deploy(h.options);
+  const prefix = 'Detailed local log (keep private): ';
+  const filename = h.messages.find(message => message.startsWith(prefix)).slice(prefix.length);
+  assert.match(await readFile(filename, 'utf8'), /Verbose test details/);
+  assert.doesNotMatch(h.messages.join('\n'), /Verbose test details/);
+  assert.match(h.messages.join('\n'), /npm warn deprecated example/);
+  assert.match(h.messages.join('\n'), /22 vulnerabilities/);
+  assert.match(h.messages.join('\n'), /Validating: test passed/);
+
+  h.calls.length = 0;
+  h.messages.length = 0;
+  h.options.execute = async (command, args, settings) => {
+    if (args.includes('typecheck') || args.some(arg => arg.endsWith(' typecheck'))) {
+      throw new Error('Typecheck diagnostic: invalid property');
+    }
+    return execute(command, args, settings);
+  };
+  await assert.rejects(deploy(h.options), /Validating: typecheck failed\. See/);
+  const failureLog = h.messages.find(message => message.startsWith(prefix)).slice(prefix.length);
+  assert.match(await readFile(failureLog, 'utf8'), /Typecheck diagnostic: invalid property/);
+  assert.ok(!h.calls.some(({ args }) => args.includes('login')));
 });
 
 test('dependency failures stop before login and explain registry access', async () => {

@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { realpathSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -103,45 +104,74 @@ export async function deploy({
   if (Number(nodeVersion.split('.')[0]) !== 24) {
     throw new Error('Install Node.js 24 LTS (with npm), then retry. The deployment CLI supports this runtime.');
   }
-  const npm = (args) => {
-    if (process.env.npm_execpath) {
-      return execute(process.execPath, [process.env.npm_execpath, ...args], { cwd });
-    }
-    // Only fixed npm commands reach cmd.exe; user input is passed directly to Node below.
-    return process.platform === 'win32'
-      ? execute(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `npm ${args.join(' ')}`], { cwd })
-      : execute('npm', args, { cwd });
-  };
-  log('Installing locked dependencies. Registry access must be configured by your administrator.');
-  try {
-    await npm(['ci']);
-  } catch (error) {
-    throw new Error('Dependency installation failed. For 401/403/404, confirm access to the locked package feed. ' +
-      'Do not paste tokens into this installer or change package versions to bypass access controls.', { cause: error });
-  }
-  for (const gate of gates) {
-    log(`Validating: ${gate}`);
-    await npm(['run', gate]);
-  }
-  if (checkOnly) {
-    log('Local preparation passed. No Fabric login or deployment was performed.');
-    return;
-  }
-  const saved = target ?? await recordedTarget(cwd);
+  const saved = checkOnly ? undefined : target ?? await recordedTarget(cwd);
   if (requireExisting) {
     validateGuid(saved?.rayfinItemId, 'Recorded app ID');
+    validateGuid(saved?.fabricTenantId, 'Recorded tenant ID');
+    validateGuid(saved?.fabricWorkspaceId, 'Recorded workspace ID');
     const recorded = await recordedTarget(cwd);
     if (JSON.stringify(recorded) !== JSON.stringify(saved)) {
       throw new Error('Update deployment state no longer matches the recorded app.');
     }
   }
+  const localLog = requireExisting ? path.join(cwd, 'rayfin', `update-${randomUUID()}.log`) : undefined;
+  if (localLog) {
+    await writeFile(localLog, 'MD SyncLens update: dependency and validation output\n', { mode: 0o600, flag: 'wx' });
+    log(`Detailed local log (keep private): ${localLog}`);
+  }
+  const npm = (args) => {
+    const settings = { cwd, capture: requireExisting, captureStderr: requireExisting };
+    if (process.env.npm_execpath) {
+      return execute(process.execPath, [process.env.npm_execpath, ...args], settings);
+    }
+    // Only fixed npm commands reach cmd.exe; user input is passed directly to Node below.
+    return process.platform === 'win32'
+      ? execute(process.env.ComSpec ?? 'cmd.exe', ['/d', '/s', '/c', `npm ${args.join(' ')}`], settings)
+      : execute('npm', args, settings);
+  };
+  const localStep = async (label, args) => {
+    log(`${label}...`);
+    if (!localLog) return npm(args);
+    await appendFile(localLog, `\n--- ${label} ---\n`);
+    let output;
+    try {
+      output = await npm(args);
+    } catch (error) {
+      await appendFile(localLog, `${error.stack ?? error}\n`);
+      throw new Error(`${label} failed. See ${localLog}`, { cause: error });
+    }
+    await appendFile(localLog, `${output}\n`);
+    for (const warning of new Set(output.split(/\r?\n/).filter(line =>
+      /\b(?:warn(?:ing)?s?|deprecated|vulnerabilit\w*)\b/i.test(line)))) {
+      log(warning);
+    }
+    log(`${label} passed.`);
+  };
+  try {
+    await localStep('Installing locked dependencies', ['ci']);
+  } catch (error) {
+    throw new Error('Dependency installation failed. For 401/403/404, confirm access to the locked package feed. ' +
+      'Do not paste tokens into this installer or change package versions to bypass access controls.', { cause: error });
+  }
+  for (const gate of gates) {
+    await localStep(`Validating: ${gate}`, ['run', gate]);
+  }
+  if (checkOnly) {
+    log('Local preparation passed. No Fabric login or deployment was performed.');
+    return;
+  }
+  if (requireExisting && JSON.stringify(await recordedTarget(cwd)) !== JSON.stringify(saved)) {
+    throw new Error('Update deployment state changed during local validation. Stop and review the recorded app.');
+  }
   const prompt = async (label, fallback = '') => {
     const answer = (await ask(`${label}${fallback ? ` [${fallback}]` : ''}: `)).trim();
     return answer || fallback;
   };
-  const tenantId = validateGuid(await prompt('Fabric tenant ID', saved?.fabricTenantId), 'Tenant ID');
-  const workspaceId = validateGuid(await prompt('Hosting workspace ID', saved?.fabricWorkspaceId), 'Workspace ID');
-  const itemName = await prompt('App name', saved?.itemName ?? 'MD SyncLens');
+  const tenantId = validateGuid(requireExisting ? saved.fabricTenantId :
+    await prompt('Fabric tenant ID', saved?.fabricTenantId), 'Tenant ID');
+  const workspaceId = validateGuid(requireExisting ? saved.fabricWorkspaceId :
+    await prompt('Hosting workspace ID', saved?.fabricWorkspaceId), 'Workspace ID');
+  const itemName = requireExisting ? saved.itemName : await prompt('App name', saved?.itemName ?? 'MD SyncLens');
   if (!itemName || itemName.length > 128 || /[\u0000-\u001f\u007f]/.test(itemName)) {
     throw new Error('App name must contain 1-128 printable characters.');
   }
@@ -168,16 +198,22 @@ export async function deploy({
   };
   const databaseId = requireExisting
     ? checkExisting(JSON.parse(await rayfin(['up', 'status', '--json'], true))) : undefined;
+  if (requireExisting) log('Existing app and database found.');
   const args = ['up', '--workspace-id', workspaceId, '--item-name', itemName];
   const preview = JSON.parse(await rayfin([...args, '--dry-run', '--json'], true));
   const plan = validatePlan(preview, workspaceId, itemName);
   log(`Tenant: ${tenantId}\nWorkspace: ${plan.workspaceName} (${workspaceId})\nApp: ${itemName}`);
-  log('Will create/update the app, database schema, backend functions, and protected frontend.');
+  log(requireExisting
+    ? `Existing app ID: ${saved.rayfinItemId}\nDatabase ID: ${databaseId}\nWill update this existing app's backend functions and protected frontend with the unchanged data model.`
+    : 'Will create/update the app, database schema, backend functions, and protected frontend.');
   for (const warning of preview.warnings ?? []) log(`Warning: ${warning}`);
-  if ((await ask(`Type the hosting workspace ID (${workspaceId}) to approve deployment: `)).trim().toLowerCase() !== workspaceId) {
+  const approval = (await ask(requireExisting ? 'Update this existing app? [y/N]: ' :
+    `Type the hosting workspace ID (${workspaceId}) to approve deployment: `)).trim().toLowerCase();
+  if (requireExisting ? !['y', 'yes'].includes(approval) : approval !== workspaceId) {
     log('Cancelled. No deployment was performed.');
     return;
   }
+  log(requireExisting ? 'Updating existing app...' : 'Deploying app...');
   const result = JSON.parse(await rayfin([...args, '--json'], true));
   const deployment = validateDeployment(result, workspaceId, itemName);
   if (requireExisting && deployment.rayfinItemId.toLowerCase() !== saved.rayfinItemId.toLowerCase()) {
@@ -187,12 +223,15 @@ export async function deploy({
   if (requireExisting) {
     const after = checkExisting(JSON.parse(await rayfin(['up', 'status', '--json'], true)));
     if (after !== databaseId) throw new Error('Database identity changed. Stop and investigate; update is not verified.');
+    log('Same app and database IDs confirmed.');
   } else {
     await rayfin(['up', 'status', '--json']);
   }
   log(`Deployment commands passed. Runtime verification is still required.\nHosting URL: ${deployment.hostingUrl}`);
-  log('Open the hosting URL: verify sign-in protection, run Discovery > Rediscover, then create, reload, edit, ' +
-    'reload, and delete a registration. Review permission findings. CLI health is not an end-to-end app test.');
+  if (!requireExisting) {
+    log('Open the hosting URL: verify sign-in protection, run Discovery > Rediscover, then create, reload, edit, ' +
+      'reload, and delete a registration. Review permission findings. CLI health is not an end-to-end app test.');
+  }
   log('Keep this folder, including rayfin/.deployments.json, for updates. Never share its generated state.');
   return deployment;
 }

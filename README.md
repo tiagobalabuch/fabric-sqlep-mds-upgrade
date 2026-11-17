@@ -50,8 +50,10 @@ npm run update
 
 Copy the desired tag from the latest release when prompted. The updater keeps
 your original folder, preserves the existing app/database identity and private
-settings, and asks before deploying. It blocks schema/dependency changes and
-local customizations for manual review. Verify your existing records afterward.
+settings, and reuses the saved tenant, workspace, and app name. Review the
+preview and approve once; local checks show short progress with detailed logs
+available. It blocks schema/dependency changes and local customizations for
+manual review. Verify your existing records afterward.
 Older installations without this command can use the
 [legacy bootstrap](docs/deployment.md#updating-a-release-without-the-updater).
 
