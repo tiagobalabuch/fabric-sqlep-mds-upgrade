@@ -110,6 +110,7 @@ complete [Verify before sharing](#verify-before-sharing).
 | `node` or `npm` is not recognized, or the Node version is unsupported | Install Node.js 24 LTS with npm, then open a new terminal. |
 | npm cannot find the app | Open the terminal in the generated or extracted app folder containing `package.json`, then run `npm run deploy`. |
 | The installer says an interactive terminal is required | Run `npm run deploy` directly in an interactive terminal. For local checks without prompts or Fabric access, use `npm run deploy:check`. |
+| All frontend suites fail with `reading 'config'` or `Vitest failed to find the runner` on Windows | Older installers can trigger a Vitest path-casing issue. Use the latest release. For an existing copy, run from a terminal whose working directory starts with uppercase `C:` rather than lowercase `c:`. Do not skip tests. |
 | Dependency installation fails with 401, 403, or 404 | Ask your package/platform administrator to confirm access to the dependency feed. See [package-feed access](#package-feed-access). |
 | Fabric sign-in or deployment is denied | Confirm the selected tenant/account, workspace Contributor/Admin access, assigned Fabric capacity, and Fabric Apps enablement with your administrator. |
 | Deployment reports an existing app or a destructive schema change | Stop and review the destination and warning. Do not reuse an unrelated app or bypass data-loss warnings with `--force`. |

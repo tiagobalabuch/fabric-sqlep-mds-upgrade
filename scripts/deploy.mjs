@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { createInterface } from 'node:readline/promises';
@@ -11,7 +12,8 @@ const gates = ['typecheck', 'build', 'lint', 'test', 'validate:functions'];
 export function run(command, args, { cwd = root, capture = false, captureStderr = false } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      cwd,
+      // Vitest can load duplicate runner state when Windows drive-letter casing differs.
+      cwd: process.platform === 'win32' ? realpathSync.native(cwd) : cwd,
       stdio: capture ? ['inherit', 'pipe', captureStderr ? 'pipe' : 'inherit'] : 'inherit',
       shell: false,
     });

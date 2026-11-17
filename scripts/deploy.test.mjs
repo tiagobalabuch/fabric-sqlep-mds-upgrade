@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { realpathSync } from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
@@ -48,6 +49,17 @@ test('captured CLI failures include stderr diagnostics', async () => {
   await assert.rejects(run(process.execPath, ['-e',
     "process.stderr.write('Repository access denied'); process.exitCode = 7;",
   ], { capture: true, captureStderr: true }), /failed \(7\)[\s\S]*Repository access denied/);
+});
+
+test('Windows subprocesses use canonical directory casing', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const canonical = realpathSync.native(process.cwd());
+  const lowercaseDrive = canonical[0].toLowerCase() + canonical.slice(1);
+  const output = await run(process.execPath, ['-e', 'process.stdout.write(process.cwd());'], {
+    cwd: lowercaseDrive, capture: true,
+  });
+  assert.equal(output, canonical);
 });
 
 test('combined capture retains soft CLI warnings on a successful exit', async () => {
