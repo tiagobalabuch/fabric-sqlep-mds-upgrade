@@ -1,0 +1,47 @@
+name: Suggest a feature or improvement
+description: Propose something new or make an existing experience better.
+type: Feature
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search existing issues](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues) before submitting.
+        Suggestions are reviewed before being accepted; submitting one is not a delivery commitment.
+
+        **Keep sensitive information private.** Do not include credentials, tokens,
+        private inventory, or unredacted logs, API responses, or screenshots.
+        For security vulnerabilities, follow our [security policy](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/security/policy) instead of opening an issue.
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What kind of suggestion is this?
+      options:
+        - New feature
+        - Improve existing behavior
+        - Documentation
+        - Other suggestion
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem are you trying to solve?
+      description: Describe the task or difficulty, not just a proposed implementation.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a better experience look like?
+      description: Explain what you would like to be able to do.
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Optional. Include your current workaround, who would benefit, how often this occurs, or sanitized examples and screenshots.
+    validations:
+      required: false

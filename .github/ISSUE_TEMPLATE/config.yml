@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Installation, updates, and troubleshooting
+    url: https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/blob/main/README.md#if-something-goes-wrong
+    about: Start here for setup help. Use Report a bug if something is not working.
+  - name: Using MD SyncLens
+    url: https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/blob/main/docs/app-guide.md
+    about: Follow the end-to-end app guide and understand current limitations.
+  - name: Report a security vulnerability
+    url: https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/security/policy
+    about: Follow the security policy. Do not report vulnerabilities in ordinary issues.

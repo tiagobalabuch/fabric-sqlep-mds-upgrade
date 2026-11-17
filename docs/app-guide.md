@@ -1,139 +1,174 @@
 # Using MD SyncLens
 
-Open your organization's app link and sign in with your Microsoft account.
-Need to install it first? Follow the [installation quick start](../README.md#install-the-app).
+Use MD SyncLens to answer three questions: **What SQL endpoints do I have?
+What needs attention? What evidence do I have for the migration?**
 
-**Available today:** discover SQL analytics endpoints, send version/preflight
-checks, and keep their traces and history.
-**Not yet available:** running upgrades or verifying their results. Automatic
-version and readiness interpretation awaits the confirmed API contract; a
-successful request alone is not a verified assessment.
+Open your organization's app link and sign in with your work account. Nothing
+needs installing on your computer. If your organization has not deployed it,
+follow [Install the app](../README.md#install-the-app).
 
-## 1. Discover your endpoints
+**Today, the app discovers inventory, sends version/preflight requests, and saves
+history. It does not submit upgrades or automatically verify their results.**
+Unverified responses are not proof of readiness or successful migration.
 
-1. From **Migration overview**, select **Open Discovery**.
-2. Select **Rediscover environment** and keep the app open while it scans.
-3. Review **Issues** and **Run history**, then return to **Migration overview**.
+## 1. Build your inventory
 
-Discovery saves automatically. You can move between app pages while it runs.
-Closing the browser pauses work; reopen the app to resume it.
+### Discover existing items
+
+1. Open **Discovery** from the top navigation, or **Open Discovery** from the overview.
+2. Select **Rediscover environment**.
+3. Review the scan summary, **Issues**, and **Run history**.
+4. Return to **Migration overview** to explore the saved items.
+
+Discovery saves automatically. You can navigate within the app while it runs.
+Keep the app open: closing the browser pauses work; reopen it to resume.
+**Rediscover environment** scans the accessible environment, even if the previous
+task looked up only one workspace.
+
 A partial, failed, or stopped scan is **not a complete inventory**. Older saved
-items may remain visible, so check their last observation time.
+items can remain visible; check their observation times. Green **Discovery
+succeeded** describes the scan, not migration readiness.
 
-**Rediscover environment** scans the accessible environment, even when the last
-finished task was a single-workspace lookup. The scan summary shows a returned
-workspace name when its exact ID exists in saved inventory; IDs remain copyable.
-Green **Discovery succeeded** describes discovery only, not migration readiness.
+### Add a missing item
 
-In **Issues**, leading checkboxes select findings for bulk acknowledgement.
-**Acknowledge** marks a review; **Record resolution** requires a reason and saves
-user-reported closure, not proof of recovery. Use **Group by** to switch between
-individual workspace/resource rows and finding-type groups on the current page.
-The Issues badge counts findings needing review across saved scans, not all
-findings in the displayed scan. Empty states distinguish confirmed empty scopes,
-no review needed, and filter exclusions. Reset filters appears only after changes.
+Use **Add existing** to register a workspace or SQL endpoint by name or ID.
+For an endpoint, include its parent Workspace ID when available. This registers
+an existing item in the app; it does not create anything in Fabric.
 
-## 2. Review the inventory
+Changes save when you leave a field or select **Add workspace** / **Add SQL endpoint**.
+Wait for **Workspace added** / **SQL endpoint added**. Metadata discovery has
+separate progress and errors; a saved registration does not mean discovery finished.
 
-- Use **SQL endpoints**, **Workspaces**, **Domains**, and **Capacities** to explore.
-- Search or filter to narrow the list. Select an endpoint to see its details.
-- Version scorecards and the Status filter share the same selection; entity
-  tabs still switch between SQL endpoints, workspaces, domains, and capacities.
-  The three unconfirmed-version cards are a breakdown of the parent total,
-  not additional endpoints.
-- Workspace groups keep **Workspace details** visible. Use **Workspace actions**
-  (the three-dot control) for **Open in Fabric** or app-only workspace removal.
-  **Collapse all** applies to groups on the current page; **Expand all** restores
-  collapsed groups. Page-size selection appears only in the footer for lists
-  larger than 25 items, even if a selected 50-row page fits the current results.
-- Workspace details show returned region/SKU metadata and how the item was
-  added: **Added manually** or **Discovered**. This origin does not establish
-  metadata freshness or migration readiness.
-  The scoped **SQL endpoints** list has one count (matching/total when filtered),
-  a combined search/status/sort toolbar, and one pagination bar only when needed.
-  **Last check attempt** includes failed or unavailable version requests, not
-  just successful checks. Exact UTC times remain available on timestamps.
-  **Incomplete inventory** means the saved endpoint count is not authoritative.
-- If an expected item is missing, check filters and discovery findings.
-  Personal workspaces and `StagingLakehouseForDataflows` endpoints are excluded.
-- To register an existing item yourself, use **Add existing** and enter its name
-  or ID. This does not create a workspace or endpoint in Fabric.
-  The add-item page contains identity fields only; endpoint registrations also
-  accept the parent Workspace ID. Planning fields and revision notes are not
-  part of registration. The empty overview offers **Go to Discovery** or points
-  to **Add existing**, without a marketing banner.
-  Changes save when you leave a field, or when you select **Add workspace** /
-  **Add SQL endpoint**. A persistent **Workspace added** / **SQL endpoint added**
-  confirmation distinguishes saving from metadata discovery. Discovery progress
-  and queue failures are reported separately.
-- After adding, select **View discovery progress** while resolving metadata,
-  **View SQL endpoints** for a workspace already in saved inventory, or
-  **Continue to version check** when both endpoint and workspace IDs are present.
-  Continuing does not run a version check or submit an upgrade.
-- To remove saved app data, use the trash action beside a SQL endpoint or
-  workspace, or **Remove** on its detail page. Confirm the named
-  item before removal. Removing a workspace also removes its associated saved
-  SQL endpoint registrations. Saved migration records and their evidence are
-  permanently deleted; export evidence first if needed.
-  **No actual Fabric workspace or SQL endpoint is deleted or modified.**
-  Discovery history is retained, and rediscovery can add existing Fabric
-  resources back without restoring deleted migration evidence.
-  Removal is unavailable while discovery or another operation is active.
-  If removal fails or its outcome is uncertain, review the refreshed inventory
-  and the error before explicitly retrying; do not assume nothing was removed.
+Follow the next action offered:
 
-Discovery does not establish an endpoint's sync version or migration readiness.
-Acknowledging an issue marks it reviewed; it does not fix the underlying problem.
-Reporting a finding as resolved does not prove that discovery has observed recovery.
+- **View discovery progress** while metadata is being looked up.
+- **View SQL endpoints** for a workspace already in saved inventory.
+- **Continue to version check** when the endpoint and workspace IDs are present.
+  This opens the workflow; it does not run a check or upgrade.
 
-## 3. Check an endpoint
+## 2. Understand what was found
+
+In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
+**Domains**, and **Capacities**. Search and filter to find your targets.
+
+- Select an endpoint to open its migration workflow, or **Workspace details**
+  to review a workspace and its endpoints.
+- Version scorecards and the **Status** filter control the same endpoint list.
+  The unconfirmed-version breakdown is part of its parent total, not extra endpoints.
+- **Added manually** / **Discovered** describes how an item entered the app.
+  It does not establish freshness or readiness.
+- **Last check attempt** includes failed or unavailable version requests.
+  Use the timestamp tooltip for the exact UTC time.
+- **Incomplete inventory** means the saved endpoint count is not authoritative.
+
+If an expected item is missing, check filters and discovery findings.
+Personal workspaces and `StagingLakehouseForDataflows` endpoints are excluded.
+Discovery alone does not establish an endpoint's sync version.
+
+## 3. Review discovery findings
+
+Open **Discovery > Issues** and inspect the affected workspace or resource.
+Use **Group by** to organize the current page by resource or finding type.
+
+| Action | What it does |
+| --- | --- |
+| Select a leading checkbox | Selects a finding for bulk acknowledgement; nothing is changed yet. |
+| Acknowledge | Marks the finding reviewed. It does not fix or resolve the problem. |
+| Record resolution | Saves your explanation of a resolution. It is user-reported closure, not proof of recovery. |
+
+Investigate the cause, make any required changes outside the app, and rediscover.
+Only a newer successful observation confirms recovery; a newer failure can reopen
+the finding.
+
+The **Issues** badge counts findings needing review across saved scans, not all
+findings in the displayed scan. **No findings need review** can still leave
+acknowledged findings unresolved; use **View all unresolved** to see them.
+**No findings recorded for this scan** is different from **No findings match
+your filters**. Reset filters appears only after you change them.
+
+## 4. Prepare and check an endpoint
+
+Before changing anything, identify required tables, concurrent writers,
+downstream consumers, responsible owners, and a maintenance window. Agree on
+freshness, observation, acceptance, and recovery criteria.
 
 Open the endpoint's **Migration workflow**:
 
 1. In **Check version**, select **Check Version**.
 2. In **Run preflight**, select **Run preflight**.
-3. Read the outcome and open **API trace** for errors or request details.
+3. Review the outcome and open **API trace** for request details or errors.
 
-| Result | What it means |
+| Result | What to do |
 | --- | --- |
-| Not checked | No check has been recorded. |
-| API not available / 404 | The API is unavailable for that target; no version or readiness is established. |
-| Unverified | The response cannot be interpreted reliably. Do not treat it as success. |
+| Not checked | Run the appropriate check before making a decision. |
+| API not available / 404 | Confirm API availability for the target. No version or readiness is established. |
+| Unverified | Do not treat the response as success; automatic interpretation awaits a confirmed API contract. |
 | Failed or access denied | Review the trace and ask your administrator to check access or the reported error. |
 | Pending or uncertain | Check the recorded operation before retrying. Do not resubmit an uncertain preflight request. |
 
-The workflow also shows **Run upgrade**, **Review results**, and **Validate**.
-Upgrade execution is disabled pending API integration. Browsing these steps
-does not run an upgrade or mark work complete. A version recheck is not a SQL
-or consumer test, and a **V2** label alone does not prove migration completion.
-Use the in-app **Migration guide** for preparation, blocker guidance, and
-validation activities performed outside the app.
+Reconcile assessment results with your expected tables. A missing table is not
+a successful result. Resolve blockers using supported procedures and **rerun
+preflight after remediation**.
 
-## 4. Review and share evidence
+## 5. Carry out and validate the migration
+
+Use the in-app **Migration guide** for the six-step migration process and
+Microsoft's linked procedures. The workflow shows **Run upgrade**, **Review
+results**, and **Validate**, but upgrade execution and result verification remain
+disabled pending API integration. Opening a step does not run it or mark it complete.
+
+Until that integration is available, perform these activities through the
+supported tools outside the app:
+
+1. Confirm workspace **New metadata sync** is enabled. Creation defaults do not
+   migrate existing endpoints.
+2. After readiness checks pass, submit the upgrade and retain its operation reference.
+3. Wait for the operation to finish. Do not submit another request while it is running.
+4. Resolve partial upgrades and validate **every required table**.
+5. Confirm synchronization, agreed freshness, downstream reports, and pipelines
+   over the planned observation period. Investigate failures and repeat checks.
+
+**A V2 label alone is not migration completion.** A version recheck is not a SQL
+or consumer test. The app does not modify tables, run notebooks, or update pipelines.
+
+## 6. Keep and share evidence
 
 Open an item's **Item history** to review saved events and API attempts.
-Use **Copy evidence summary** or **Download JSON** to share all history or the
-filtered activities. Review the contents before sharing; exports can include
-target identifiers and saved messages.
+Use **Copy evidence summary** or **Download JSON** for all history or the filtered
+activities. Review exports before sharing: they can contain identifiers and messages.
 
-Changes save automatically. If you see a save error or an uncertain outcome,
-review the saved record before continuing. Avoid editing the same record from
-multiple tabs. History is supporting evidence, **not an immutable audit log**
-or proof that an operation is still running.
+Changes save automatically. If saving fails or the outcome is uncertain, review
+the saved record before continuing. Avoid editing one record in multiple tabs.
+History is supporting evidence, **not an immutable audit log** or proof that an
+operation is still running. Never store credentials, tokens, or confidential raw responses.
 
-## 5. Know who can see what
+## 7. Maintain the inventory
 
-- Discovery uses the **app owner's identity**, not each viewer's. Administrators
-  should share the app only with people allowed to see that owner's inventory.
-- Saved records are private to each signed-in user, not team-shared records.
-- Never put credentials, access tokens, or confidential raw responses in evidence.
-- The app does not modify Fabric tables, run notebooks, or change pipelines.
+Rediscover when the environment changes and review new findings.
+To remove an item from the app:
 
-## Get help
+- For an endpoint, use its trash action or **Remove** on its detail page.
+- For a workspace, use **Workspace actions** (the three-dot menu) or **Remove**
+  on its detail page.
 
-Open **MD SyncLens Help** from the app's release footer and select
-**Copy support details** to share the app version and build information with
-your administrator. That copy action does not include inventory or credentials.
+Confirm the named item. **Actual Fabric workspaces and SQL endpoints are not
+deleted or changed.** App migration records and evidence are permanently removed;
+workspace removal includes its associated saved endpoint registrations.
+Export evidence first if needed.
 
-- [Setup, permissions, and troubleshooting](deployment.md)
+Discovery history remains. Rediscovery can add the resource back, but not its
+deleted evidence. Removal is unavailable during discovery or another operation.
+If removal fails or is uncertain, review the refreshed inventory and error before retrying.
+
+## Access and help
+
+Discovery uses the **app owner's identity**, not each viewer's. Administrators
+must share only with approved users. Saved records are private to each signed-in
+user, not team-shared records.
+
+For support, open **MD SyncLens Help** in the release footer and select
+**Copy support details**. It copies app/build information, not inventory or credentials.
+
+- [Installation and updates](../README.md#install-the-app)
+- [Deployment and permissions](deployment.md)
 - [Microsoft's metadata sync guidance](https://learn.microsoft.com/fabric/data-engineering/sql-analytics-endpoint-metadata-sync)

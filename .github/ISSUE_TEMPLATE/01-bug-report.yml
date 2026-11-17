@@ -1,0 +1,74 @@
+name: Report a bug
+description: Something is not working as expected.
+type: Bug
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please [search existing issues](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues) before submitting.
+
+        **Keep sensitive information private.** Do not include credentials, tokens,
+        private inventory, or unredacted logs, API responses, or screenshots.
+        For security vulnerabilities, follow our [security policy](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/security/policy) instead of opening an issue.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where did it happen?
+      options:
+        - Installation
+        - Update
+        - Discovery
+        - Inventory
+        - Migration workflow
+        - History or export
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Describe the problem and any visible error, with sensitive information removed.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: How can we reproduce it?
+      description: List the steps that led to the problem. If it happens intermittently, say how often.
+      placeholder: |
+        1. Open ...
+        2. Select ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect instead?
+    validations:
+      required: true
+  - type: textarea
+    id: version
+    attributes:
+      label: App version or support details
+      description: Optional. Use Copy support details in app Help, or say that installation did not complete.
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system and browser
+      description: Optional. For installation or update problems, include your Node.js version if known.
+      placeholder: macOS, Safari; or Windows, Edge, Node.js 24
+    validations:
+      required: false
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Screenshots or sanitized logs
+      description: Optional. Remove credentials, tokens, private inventory, and identifying details before attaching or pasting anything.
+    validations:
+      required: false

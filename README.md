@@ -1,110 +1,174 @@
 # MD SyncLens
 
-Discover SQL analytics endpoints in Microsoft Fabric, check metadata sync
-versions and preflight results, and keep migration evidence in your own tenant.
+Inventory Microsoft Fabric SQL analytics endpoints, investigate metadata sync
+readiness, and keep migration evidence in your own tenant.
 
-**Current limit:** the app does not submit upgrades, modify Fabric tables, or run
-notebooks. Unverified API responses are not reported as verified success.
+**Available today:** discovery, version/preflight requests, and saved history.
+**Not yet available:** submitting upgrades or automatically verifying migration
+results. The app does not modify Fabric tables, run notebooks, or change pipelines.
 
-## Use the app
+Already have an app link? Open it and sign in with your work account.
+**You do not need to install anything.** Follow the [app guide](docs/app-guide.md)
+for the end-to-end walkthrough.
 
-**Already deployed in your organization?** Open the app link shared by the person
-who deployed it and sign in with your work account. **You do not need to install
-anything.** Otherwise, follow [Install the app](#install-the-app) below.
-See the [app guide](docs/app-guide.md) for help using Discovery and migration evidence.
+## Before you start
 
-**For administrators:** discovery uses the app owner's identity, not each viewer's.
-Share the app only with people allowed to see the owner's inventory. Saved records
-are private to each signed-in user, not a team-shared inventory or immutable audit log.
+One authorized person installs the app, then shares its link with approved users.
+You need:
+
+- **Node.js 24 LTS** with npm and **Git**.
+- **Windows:** PowerShell. **macOS:** the built-in Terminal (zsh or bash).
+  PowerShell is not required on macOS; the installer runs on Node.js.
+- A Fabric hosting workspace with assigned capacity, Contributor/Admin access,
+  and **Fabric Apps (preview)** enabled for your account.
+- Your **tenant ID** and **hosting workspace ID**. Ask your Entra administrator
+  for the tenant ID. For the workspace ID, open the workspace in Fabric and copy
+  the GUID after `/groups/` in its URL, not the full URL or an item ID.
+- Approved access to this GitHub repository and the locked npm dependency feed.
+  If package downloads fail with 401, 403, or 404, ask your platform administrator
+  for feed access. Changing the default npm registry does not redirect locked downloads.
+
+**Choose the app owner carefully.** Discovery uses the owner's identity, not each
+viewer's. Share only with people allowed to see the owner's inventory. Saved
+records are private to each signed-in user, not a shared team inventory.
 
 ## Install the app
 
-One authorized person installs the app, then shares its link with approved users.
+### 1. Get the latest published release
 
-**You need:** Node.js 24 LTS (with npm), Git, a Fabric workspace with assigned capacity
-and Contributor/Admin access, and **Fabric Apps (preview)** enabled for your account.
-Use a Microsoft Entra user account with access to the workspaces you want to scan.
+Open your terminal in the folder where you want to keep the installation.
+Use the commands for your operating system.
 
-1. **Open the [latest release](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest)**
-   and copy its installation commands into your terminal. Each release includes
-   the exact version to install; no placeholders need replacing.
-2. **Follow the prompts.** Enter your tenant and hosting workspace IDs, sign in,
-   review the destination, and confirm. The installer checks and deploys the app.
-3. **Open the app link.** Confirm sign-in is required, then select
-   **Discovery > Rediscover**. Complete the short
-   [verification checklist](docs/deployment.md#verify-before-sharing) before sharing.
+**Windows (PowerShell)**
 
-Keep the generated folder for updates. If no release is available yet, a
-maintainer must [publish one](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/actions/workflows/release.yml) first.
-Prefer a download without Git? Use the [release archive](docs/deployment.md#install-from-a-release-archive).
-Both routes require dependency-feed access; [get help](docs/deployment.md#troubleshooting)
-if setup fails.
+```powershell
+$ErrorActionPreference = 'Stop'
+$release = Invoke-RestMethod 'https://api.github.com/repos/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest'
+$template = "https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade.git#$($release.tag_name)"
+npx --yes --package=@microsoft/rayfin-cli@1.36.2 rayfin init md-synclens --template "$template" --skip-install
+```
+
+**macOS (Terminal)**
+
+```bash
+release_tag=$(
+  curl -fsSL 'https://api.github.com/repos/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest' |
+    node -pe 'JSON.parse(require("fs").readFileSync(0, "utf8")).tag_name'
+) &&
+npx --yes --package=@microsoft/rayfin-cli@1.36.2 rayfin init md-synclens --template "https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade.git#$release_tag" --skip-install
+```
+
+This gets the latest published version, not an unreleased development branch.
+If `md-synclens` already exists, choose a different parent folder before starting.
+Do not initialize over an existing installation. If release lookup fails, stop:
+check GitHub access or ask a maintainer whether a release has been published.
+Do not substitute a branch or an invented tag.
+
+### 2. Run the installer
+
+After the previous command succeeds, run:
+
+**Windows (PowerShell)**
+
+```powershell
+Set-Location .\md-synclens
+npm run deploy
+```
+
+**macOS (Terminal)**
+
+```bash
+cd md-synclens && npm run deploy
+```
+
+No separate `npm install`, sign-in command, or configuration editing is needed.
+The installer checks the app before asking for:
+
+1. Your tenant ID, hosting workspace ID, and app name.
+2. Microsoft sign-in as the intended app owner.
+3. Confirmation of the destination: **type the hosting workspace ID** to deploy.
+
+If the preview shows the wrong destination, an unrelated existing app, or a
+data-loss warning, stop. Do not bypass warnings with `--force`.
+
+### 3. Check and share
+
+Open the hosting URL printed by the installer:
+
+1. In a signed-out browser session, confirm the app requires sign-in.
+2. Sign in, open **Discovery**, and select **Rediscover environment**. Review any
+   findings; a partial or failed scan is not a complete inventory.
+3. Add a disposable registration using **Add existing**, reload, edit it, and
+   reload again. Confirm it saves. With a second approved account, confirm that
+   the first account's private registration is not visible.
+4. Remove the disposable registration and reload. This removes app records,
+   **not actual Fabric resources**.
+5. Confirm failed or unverified version/preflight responses are not shown as
+   verified success. A V2 label alone does not mean migration is complete.
+
+Share only after these checks pass. **Keep the installation folder privately**;
+it contains the settings needed to update the same app.
 
 ## Update an existing installation
 
-With Node.js 24 LTS, open your current installation folder and run:
+Use Node.js 24 LTS and Git. Open your terminal in your **current installation
+folder**, then run the commands for your operating system.
+
+**Windows (PowerShell)**
 
 ```powershell
+$ErrorActionPreference = 'Stop'
+$release = Invoke-RestMethod 'https://api.github.com/repos/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest'
+Write-Host "Release tag to enter when prompted: $($release.tag_name)"
+Write-Host $release.body
 npm run update
 ```
 
-Copy the desired tag from the latest release when prompted. The updater keeps
-your original folder, preserves the existing app/database identity and private
-settings, and reuses the saved tenant, workspace, and app name. Review the
-preview and approve once; local checks show short progress with detailed logs
-available. It blocks schema/dependency changes and local customizations for
-manual review. Verify your existing records afterward.
-Older installations without this command can use the
-[legacy bootstrap](docs/deployment.md#updating-a-release-without-the-updater).
+**macOS (Terminal)**
 
-## Get help
+```bash
+curl -fsSL 'https://api.github.com/repos/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest' |
+  node -e '
+    const release = JSON.parse(require("fs").readFileSync(0, "utf8"));
+    console.log("Release tag to enter when prompted:", release.tag_name);
+    console.log(release.body);
+  ' &&
+npm run update
+```
 
-- [Setup, troubleshooting, and updates](docs/deployment.md)
-- [Using the app and understanding its limits](docs/app-guide.md)
-- [Publish a release (maintainers)](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/actions/workflows/release.yml)
-- [Report an issue](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues)
+1. Read the displayed release notes. Enter the printed tag when prompted.
+   If you already have that version, no update is needed.
+2. Sign in as the intended owner. Review the existing workspace, app, and
+   database, then answer `y` to **Update this existing app?**
+3. In the app, check a pre-existing record and its history, reload, and confirm
+   private access still works. Answer `y` to the final verification prompt
+   **only after these checks pass**.
+4. Keep the **new folder printed by the updater** for your next update.
 
-## Preparing release notes (maintainers)
+The updater preserves the existing app/database identity and supported private
+settings. It leaves the original folder unchanged; customer records stay in the
+existing database. It stops for local customizations, schema, dependency, or
+service changes that need manual review. **It does not create a database backup.**
+If deployment fails or verification is incomplete, keep both folders and
+investigate; do not assume redeploying old source undoes remote changes.
 
-[CHANGELOG.md](CHANGELOG.md) is updated automatically by **Publish release**:
+## If something goes wrong
 
-1. Develop and commit normally. Set the new version, date, and short in-app
-   notes in [app-release.json](app-release.json), then commit and push.
-2. Verify that commit in Fabric and run **Publish release** from the default branch.
-3. After validation, the workflow collects changes since the
-   nearest reachable release tag (all history for the first release), generates
-   the version's changelog entry, and commits and pushes it to the default branch.
-4. The workflow packages and tags that changelog commit, then reuses its entry
-   in the GitHub release notes. The archive includes the changelog.
+| Problem | Next step |
+| --- | --- |
+| `node`, `npm`, or `git` is not recognized | Install the required tools, then reopen your terminal. Use Node.js 24 LTS. On macOS, `xcode-select --install` installs Apple's command-line tools, including Git. |
+| Release lookup or Git download fails | Check approved GitHub access. A maintainer must publish a release before it can be installed. Fabric sign-in does not grant GitHub access. |
+| Dependency downloads fail | Ask your administrator for access to the locked package feed. Never paste tokens into commands, chat, or source files. |
+| Fabric access is denied | Confirm the tenant/account, workspace role, assigned capacity, and Fabric Apps enablement. Sign-in does not grant additional permissions. |
+| Deployment fails partway through | Keep the folder and deployment state, fix the reported error, then retry with the same target. Some resources may already exist. |
+| Updating is blocked | Keep the original folder. Ask a maintainer to review the reported conflict; do not bypass the updater's checks. |
 
-No separate local command is required. `npm run release:prepare` remains an
-optional local preview; normal builds do not change release notes. Existing
-entries and manual notes outside the generated markers are preserved.
+## More help
 
-The changelog follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/):
-dated releases, an **Unreleased** section, comparison links, and nonempty
-**Added**, **Changed**, **Deprecated**, **Removed**, **Fixed**, and **Security**
-sections. This project retains date-based versions, not Semantic Versioning.
-
-Use descriptive commit subjects for automatic grouping:
-
-- `feat:` -> Added; `fix:` -> Fixed.
-- `perf:` and `refactor:` -> Changed.
-- `deprecate:` -> Deprecated; `remove:` -> Removed; `security:` -> Security.
-- `!` before the colon highlights a breaking change, even for maintenance types.
-- Merge commits and nonbreaking `build:`, `chore:`, `ci:`, `docs:`, `style:`, and
-  `test:` commits are omitted. Other subjects fall under Changed.
-
-Prefixes, PR suffixes, duplicate messages, and commit hashes are omitted from
-the displayed entries. Automation cannot infer user impact or deployment guidance
-from code. For curated wording, add notes under **Unreleased**; the workflow moves
-them into the new release and resets Unreleased. Keep a section such as
-`### Deployment notes` outside generated markers if needed. If a release has
-only maintenance commits, curated notes are required rather than publishing an
-empty entry.
-
-The workflow needs permission to push to the default branch. Branch protection
-must permit that write through your approved repository policy; otherwise it
-fails without creating a release. It never force-pushes. If the branch advances
-during validation, pull the changes, verify the new commit, and rerun. A later
-publishing failure can leave a changelog commit without a published release.
+- [App guide](docs/app-guide.md): from first discovery to migration evidence.
+- [Deployment](docs/deployment.md): operator checklist, permissions, and setup help.
+- [Report a bug or suggest an improvement](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues/new/choose).
+  Search existing issues first. Never include credentials, private inventory,
+  or unredacted logs/screenshots. For vulnerabilities, follow the
+  [security policy](SECURITY.md) instead of opening an ordinary issue.
+- [Contributing](.github/CONTRIBUTING.md): triage, pull requests, and release follow-up.
