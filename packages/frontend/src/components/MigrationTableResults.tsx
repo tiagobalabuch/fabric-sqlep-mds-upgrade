@@ -3,7 +3,7 @@ import { StatePill } from '@/components/MetadataPresentation';
 import { preflightRemediationTarget } from '@/lib/migration-guide';
 import type { Outcome } from '@/lib/migration';
 
-// Presentation model only; the upgrade API adapter is not configured.
+// Normalized API outcomes; synchronization and consumer validation remain separate.
 export interface MigrationResultRow {
   name: string;
   outcome: Outcome;

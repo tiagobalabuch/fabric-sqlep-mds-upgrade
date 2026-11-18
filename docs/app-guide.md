@@ -7,9 +7,10 @@ Open your organization's app link and sign in with your work account. Nothing
 needs installing on your computer. If your organization has not deployed it,
 follow [Install the app](../README.md#install-the-app).
 
-**Today, the app discovers inventory, sends version/preflight requests, and saves
-history. It does not submit upgrades or automatically verify their results.**
-Unverified responses are not proof of readiness or successful migration.
+**The app discovers inventory, checks versions, runs preflight, submits confirmed
+upgrades, tracks operations, and saves table results.** These Fabric APIs are
+**Preview**. Freshness and downstream acceptance still require external checks.
+Fabric requests use the app owner's access, not your viewing identity.
 
 ## 1. Build your inventory
 
@@ -101,35 +102,55 @@ Open the endpoint's **Migration workflow**:
 | Result | What to do |
 | --- | --- |
 | Not checked | Run the appropriate check before making a decision. |
-| API not available / 404 | Confirm API availability for the target. No version or readiness is established. |
-| Unverified | Do not treat the response as success; automatic interpretation awaits a confirmed API contract. |
+| API not available / 404 | Check workspace and endpoint IDs, owner access, and API availability for the target. |
+| Response not yet supported | The response does not match the supported contract. Investigate; it is not passing evidence. |
 | Failed or access denied | Review the trace and ask your administrator to check access or the reported error. |
 | Pending or uncertain | Check the recorded operation before retrying. Do not resubmit an uncertain preflight request. |
 
-Reconcile assessment results with your expected tables. A missing table is not
-a successful result. Resolve blockers using supported procedures and **rerun
-preflight after remediation**.
+Preflight returns **evaluated and eligible counts plus blockers**, not a list of
+eligible table names. The app does not invent passing rows. Compare the counts
+with your expected inventory, resolve blockers using supported procedures, and
+**rerun preflight after remediation**. Zero evaluated tables is not upgrade readiness.
 
 ## 5. Carry out and validate the migration
 
-Use the in-app **Migration guide** for the six-step migration process and
-Microsoft's linked procedures. The workflow shows **Run upgrade**, **Review
-results**, and **Validate**, but upgrade execution and result verification remain
-disabled pending API integration. Opening a step does not run it or mark it complete.
-
-Until that integration is available, perform these activities through the
-supported tools outside the app:
+Use the in-app **Migration guide** for preparation and supported remediation:
 
 1. Confirm workspace **New metadata sync** is enabled. Creation defaults do not
-   migrate existing endpoints.
-2. After readiness checks pass, submit the upgrade and retain its operation reference.
-3. Wait for the operation to finish. Do not submit another request while it is running.
-4. Resolve partial upgrades and validate **every required table**.
-5. Confirm synchronization, agreed freshness, downstream reports, and pipelines
-   over the planned observation period. Investigate failures and repeat checks.
+   migrate existing endpoints. Run a successful version check and preflight.
+2. Open **Run upgrade > Upgrade endpoint**. Verify the workspace and endpoint,
+   acknowledge the maintenance window and recovery plan, and select **Confirm
+   upgrade**. This changes the **entire endpoint**, using the app owner's permissions.
+   Merely opening a step or its confirmation dialog submits nothing.
+3. If accepted asynchronously, use **Check upgrade progress** after Fabric's
+   retry interval. Reloading retains the operation reference; progress checks
+   retrieve it rather than submitting another upgrade.
+4. Open **Review results**. Inspect the migration outcome and every table's
+   version, errors, and last successful sync time. Endpoint V2 with V1 tables is
+   partial, not complete. Missing or unknown table outcomes remain unresolved.
+5. For partial or failed upgrades, investigate, remediate, and rerun preflight.
+   Only then retry; Fabric retries tables not already on V2. Never resubmit an
+   active or uncertain request. If no operation reference was returned, investigate
+   through Fabric/support; the app deliberately blocks another submission.
+6. In **Validate**, recheck the version. Outside the app, check synchronization,
+   SQL schema visibility, agreed freshness, downstream reports, and pipelines
+   over the observation period. Investigate failures and repeat checks.
 
 **A V2 label alone is not migration completion.** A version recheck is not a SQL
-or consumer test. The app does not modify tables, run notebooks, or update pipelines.
+or consumer test. A sync timestamp alone does not establish freshness. The app
+does not run remediation notebooks or update pipelines, and does not
+self-certify external validation. Older manual evidence remains read-only and
+does not become proof of an app-executed upgrade.
+
+The app supports up to 5,000 returned table rows, with a 1 MB saved-record limit.
+If saving results fails, preserve the displayed evidence and investigate the
+saved attempt; do not assume completion or submit again. Coordinate changes
+across users and tabs: private records are not a shared operation lock. The app
+also checks Fabric for an active migration immediately before submission.
+
+API references: [Check version](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/get-sql-endpoint-metadata-sync-migration-status),
+[Preflight](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/preflight-sql-endpoint-metadata-sync-upgrade),
+[Upgrade](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/upgrade-sql-endpoint-metadata-sync).
 
 ## 6. Keep and share evidence
 

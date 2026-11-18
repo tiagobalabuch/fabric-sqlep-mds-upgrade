@@ -31,9 +31,9 @@ export function createFabricRequest(
   wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
   permissionMessage = 'Access denied. Verify the app owner has access to this workspace and SQL endpoint, and the API requires the configured Fabric permissions.',
 ) {
-  return async function request(path: string, method: 'GET' | 'POST' = 'GET'): Promise<FabricResponse> {
-    const deadline = Date.now() + 90000;
+  return async function request(path: string, method: 'GET' | 'POST' = 'GET', deadline = Date.now() + 90000): Promise<FabricResponse> {
     for (let attempt = 0; attempt < 4; attempt++) {
+      if (Date.now() >= deadline) throw fabricFailure('TimeBudgetExceeded', 'The Fabric request time budget expired. Investigate the request outcome before retrying.');
       let response: Response;
       try {
         response = await fetcher(`${fabricBaseUrl}${path}`, {

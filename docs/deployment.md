@@ -16,11 +16,13 @@ operator's checklist once the app folder is on your computer.
 - Confirm the hosting workspace has assigned Fabric capacity, you have
   Contributor/Admin access, and **Fabric Apps (preview)** is enabled.
 - Confirm approved access to the repository and dependency feed.
-- Sign in as the intended owner. **Discovery uses that owner's identity, not
-  each viewer's.** Share only with users allowed to see the owner's inventory.
+- Sign in as the intended owner. **Fabric requests, including upgrades, use that
+  owner's identity, not each viewer's.** Share only with users authorized to use
+  that access.
 
-Saved records are private to each user. The app does not submit upgrades or
-automatically certify migration completion.
+Saved records are private to each user, not a shared operation lock. The app
+can submit confirmed endpoint upgrades but does not certify external freshness,
+report, or pipeline checks.
 
 ## Deploy
 
@@ -108,7 +110,8 @@ Signing in does not grant API permissions or workspace access.
 | List workspaces and SQL endpoints | User identity, `Workspace.Read.All`, and at least Viewer access to scanned workspaces. SQL endpoint listing does not support a service principal. |
 | Enrich domain details | `Domain.Read.All`. |
 | Enrich capacity details | `Capacity.Read.All` and capacity administrator or contributor access. |
-| Version and preflight requests | Confirm the target API's current availability and permissions. Discovery access alone is not enough. |
+| Version checks | Read permission on the target item and `Item.Read.All`, `Item.ReadWrite.All`, `SQLEndpoint.Read.All`, or `SQLEndpoint.ReadWrite.All`. |
+| Preflight and upgrades | Write permission on the target item and `Item.ReadWrite.All` or `SQLEndpoint.ReadWrite.All`. APIs are Preview; discovery access alone is not enough. |
 
 Missing enrichment permissions produce findings rather than hiding endpoints.
 The hosting workspace does not limit discovery to that workspace.

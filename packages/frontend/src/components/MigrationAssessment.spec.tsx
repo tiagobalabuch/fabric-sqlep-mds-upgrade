@@ -81,4 +81,27 @@ describe('assessment status hierarchy', () => {
     expect(screen.getByText(/Previous recorded version: V2/)).toBeVisible();
     expect(screen.queryByText('V2 detected')).not.toBeInTheDocument();
   });
+
+  it('shows aggregate preflight counts and only blocker identities without inventing passing rows', () => {
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()} plan={{ ...initialPlan, workspaceId, endpointId,
+      preflightAttempt: { ...attempt, kind: 'preflight', state: 'Succeeded', httpStatus: 200 },
+      preflightResult: { evaluatedTableCount: 1250, eligibleTableCount: 1248, blockers: [
+        { schema: 'dbo', tableName: 'LegacyAudit', correctiveAction: 'Create a supported checkpoint.' },
+        { schema: 'sales', tableName: 'ArchivedOrders', correctiveAction: 'Remediate column mapping.' },
+      ] } }} />);
+    expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('1250');
+    expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('1248');
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.LegacyAudit');
+    expect(screen.getByRole('table')).toHaveTextContent('sales.ArchivedOrders');
+    expect(screen.getByRole('button', { name: 'Ready: 0 tables' })).toBeVisible();
+    expect(screen.getByText(/No passing table rows have been inferred/)).toBeVisible();
+  });
+
+  it('disables preflight during an uncertain upgrade without hiding its investigation guidance', () => {
+    const run = vi.fn();
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={run}
+      plan={{ ...initialPlan, workspaceId, endpointId, operation: 'Unknown' }} />);
+    expect(screen.getByRole('button', { name: 'Run preflight' })).toBeDisabled();
+    expect(screen.getByText(/Resolve the active or uncertain upgrade/)).toBeVisible();
+  });
 });

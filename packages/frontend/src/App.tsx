@@ -26,7 +26,7 @@ import { useDiscoveryReview } from '@/hooks/use-discovery-review';
 import { getDiscoveryRun, InventoryRemovalError, removeInventoryItem, resolvedRegistration, type InventoryRemovalTarget } from '@/services/discovery-store';
 import { RemoveInventoryItem } from '@/components/RemoveInventoryItem';
 import {
-  canRegister, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps,
+  canRegister, canUpgrade, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps,
   type MigrationEvent, type MigrationPlan,
 } from '@/lib/migration';
 import { listMigrations, loadMigration, saveMigration, type MigrationDocument } from '@/services/migration-store';
@@ -103,7 +103,12 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const editor = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   // Legacy self-attested records cannot complete the prepared API-owned steps.
-  const gates = [Boolean(plan.versionAttempt?.state === 'Succeeded' && migrationGates(plan)[0]), false, false, false, false];
+  const migrationChecks = migrationGates(plan);
+  const reviewedUpgrade = Boolean(plan.upgradeAttempt?.state === 'Succeeded' && plan.upgradeResult?.itemMigrationStatus === 'Succeeded'
+    && plan.tables.length > 0 && plan.tables.every(table => table.version === 'V2' && !table.finding)
+    && plan.tables.length >= (plan.preflightResult?.evaluatedTableCount ?? 0));
+  const gates = [Boolean(plan.versionAttempt?.state === 'Succeeded' && migrationChecks[0]),
+    Boolean(plan.preflightResult && migrationChecks[1]), reviewedUpgrade, reviewedUpgrade, reviewedUpgrade && migrationChecks[3]];
   const workspaceOnly = plan.kind === 'workspace';
   const itemName = plan.name || (workspaceOnly ? plan.workspaceId : plan.endpointId) || (workspaceOnly ? 'New workspace' : 'New endpoint');
   const itemContext = useMemo(() => {
@@ -375,8 +380,10 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     let working = currentPlan;
     try {
       if (!isGuid(currentPlan.workspaceId) || !isGuid(currentPlan.endpointId)) throw new Error('Verified workspace and endpoint IDs are required.');
-      const previous = kind === 'version' ? currentPlan.versionAttempt : currentPlan.preflightAttempt;
-      if ((previous?.state === 'Pending' || kind === 'preflight' && previous?.state === 'Unknown') && !operationId) {
+      const previous = kind === 'version' ? currentPlan.versionAttempt : kind === 'preflight' ? currentPlan.preflightAttempt : currentPlan.upgradeAttempt;
+      if (kind === 'upgrade' && !operationId && !canUpgrade(currentPlan)) throw new Error('Review a successful current preflight and resolve active or uncertain migrations before upgrading.');
+      if (kind === 'preflight' && ['Running', 'Unknown'].includes(currentPlan.operation)) throw new Error('Resolve the active or uncertain upgrade before running another preflight.');
+      if ((previous?.state === 'Pending' || kind !== 'version' && (previous?.state === 'Unknown' || kind === 'upgrade' && previous?.state === 'Unmapped')) && !operationId) {
         throw new Error('An assessment is still pending or its outcome is unknown. Track its operation or investigate before resubmitting.');
       }
       if (operationId && operationId !== previous?.operationId) throw new Error('This operation does not match the saved assessment.');
@@ -385,9 +392,9 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       const attempt: AssessmentAttempt = { kind, workspaceId: currentPlan.workspaceId.toLowerCase(), endpointId: currentPlan.endpointId.toLowerCase(),
         requestedAt: operationId && previous ? previous.requestedAt : at, observedAt: at, state: 'Unknown',
         httpStatus: null, requestId: null, operationId: operationId || null, retryAfterSeconds: null,
-        message: 'API check prepared. No terminal result has been recorded. Investigate an unresolved preflight request before submitting again.' };
+        message: `${kind === 'upgrade' ? 'Upgrade request' : 'API check'} prepared. No terminal result has been recorded. Investigate an unresolved request before submitting again.` };
       working = applyAssessment(working, { attempt, version: null, tables: null });
-      nextEvents = [...nextEvents, { at, action: operationId ? 'Assessment progress requested' : kind === 'version' ? 'Version API check requested' : 'Preflight API assessment requested',
+      nextEvents = [...nextEvents, { at, action: operationId ? 'Assessment progress requested' : kind === 'version' ? 'Version API check requested' : kind === 'upgrade' ? 'Upgrade API request prepared' : 'Preflight API assessment requested',
         detail: `${kind}; workspace ${attempt.workspaceId}; endpoint ${attempt.endpointId}${operationId ? `; GET operation ${operationId}` : ''}.`,
         assessment: parseAssessmentEvidence({ correlationId, phase: 'request', attempt }) }];
       const traced = await saveMigration({ plan: working, events: nextEvents }, currentRecord);
@@ -398,8 +405,8 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       let result: AssessmentResult;
       try { result = await runMigrationAssessment(working, kind, operationId); }
       catch {
-        result = { attempt: { ...attempt, observedAt: new Date().toISOString(), state: kind === 'preflight' || operationId ? 'Unknown' : 'Failed',
-          message: kind === 'preflight' || operationId ? 'The assessment service did not return a usable result. The operation outcome is unknown; investigate before submitting another assessment.'
+        result = { attempt: { ...attempt, observedAt: new Date().toISOString(), state: kind !== 'version' || operationId ? 'Unknown' : 'Failed',
+          message: kind !== 'version' || operationId ? 'The migration service did not return a usable result. The operation outcome is unknown; investigate before submitting another request.'
             : 'The version-check service did not return a usable result. Check the deployed function, sign-in and connection, then retry this read-only check.' }, version: null, tables: null };
       }
       try { working = applyAssessment(working, result); }
@@ -408,7 +415,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           version: null, tables: null };
         working = applyAssessment(working, result);
       }
-      nextEvents = [...nextEvents, { at: result.attempt.observedAt, action: `${kind === 'version' ? 'Version check' : 'Preflight assessment'}: ${result.attempt.state}`,
+      nextEvents = [...nextEvents, { at: result.attempt.observedAt, action: `${kind === 'version' ? 'Version check' : kind === 'upgrade' ? 'Upgrade API result' : 'Preflight assessment'}: ${result.attempt.state}`,
         detail: `${result.attempt.message}${result.attempt.httpStatus ? ` HTTP ${result.attempt.httpStatus}.` : ''}${result.attempt.requestId ? ` Request ${result.attempt.requestId}.` : ''}${result.attempt.operationId ? ` Operation ${result.attempt.operationId}.` : ''}`,
         assessment: parseAssessmentEvidence({ correlationId, phase: 'result', attempt: result.attempt,
           ...(result.attempt.state === 'Succeeded' && kind === 'version' && result.version ? { version: result.version } : {}) }) }];
@@ -639,6 +646,8 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 onRemediation={id => void showRemediation(id)}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)} />}
               {!details && step >= 2 && <MigrationExecution plan={plan} stage={step === 2 ? 'upgrade' : step === 3 ? 'results' : 'validation'}
+                busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'}
+                onRun={(kind, operationId) => void executeAssessment(kind, operationId)}
                 onPreflight={() => setStep(1)}
                 versionResult={step === 4 ? <MigrationAssessment plan={plan} kind="version" busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'} actionLabel="Recheck endpoint"
                   secondaryAction={<button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={() => setStep(3)}>Review upgrade results</button>}
@@ -672,7 +681,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
               {saveState === 'saving' ? <LoaderCircle className="icon-size-100 animate-spin" /> : !dirty && (selected || saveState === 'saved') ? <Check className="icon-size-100" /> : null}
               {saveState === 'saving' ? 'Saving...' : saveState === 'failed' ? 'Not saved - review the error above' : dirty ? 'Unsaved changes' : selected || saveState === 'saved' ? 'Saved' : 'Changes save automatically on blur'}
             </div>}
-            {!workspaceOnly && !details && <div className="flex flex-wrap items-center justify-between gap-300 rounded-b-2xl border-t border-border bg-background p-400"><div className="text-200 text-muted-foreground"><p title="Later verification awaits API integration.">{gates.filter(Boolean).length} of {steps.length} steps verified</p><p id="workflow-navigation-hint" className="sr-only">Navigation only; no API requests or verification.</p></div><div className="flex flex-wrap items-center gap-300">
+            {!workspaceOnly && !details && <div className="flex flex-wrap items-center justify-between gap-300 rounded-b-2xl border-t border-border bg-background p-400"><div className="text-200 text-muted-foreground"><p title="Synchronization, freshness, and consumer checks require separate evidence.">{gates.filter(Boolean).length} of {steps.length} steps verified</p><p id="workflow-navigation-hint" className="sr-only">Navigation only; no API requests or verification.</p></div><div className="flex flex-wrap items-center gap-300">
               <button className={`${button} disabled:opacity-50`} aria-describedby="workflow-navigation-hint" onClick={() => setStep(current => Math.max(0, current - 1))} disabled={step === 0}><ArrowLeft className="icon-size-200" />Previous step</button>
               <button className={`${button} disabled:cursor-not-allowed disabled:opacity-50`} aria-describedby="workflow-navigation-hint"
                 onClick={() => setStep(current => Math.min(current + 1, steps.length - 1))} disabled={step === steps.length - 1}>{['View preflight', 'View upgrade', 'View upgrade results', 'View validation', 'End of workflow'][step]} <ArrowRight className="icon-size-200" /></button>

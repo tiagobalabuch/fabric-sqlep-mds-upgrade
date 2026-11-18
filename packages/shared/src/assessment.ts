@@ -1,4 +1,4 @@
-export type AssessmentKind = 'version' | 'preflight';
+export type AssessmentKind = 'version' | 'preflight' | 'upgrade';
 export type AssessmentState = 'Succeeded' | 'Unavailable' | 'Failed' | 'Pending' | 'Unknown' | 'Unmapped';
 
 export interface AssessmentAttempt {
@@ -25,13 +25,57 @@ export interface AssessmentResult {
   attempt: AssessmentAttempt;
   version: 'V1' | 'V2' | null;
   tables: AssessedTable[] | null;
+  migrationStatus?: MetadataSyncStatus;
+  preflight?: MetadataSyncPreflight;
+  upgrade?: MetadataSyncUpgrade;
+}
+
+export interface MetadataSyncTableError {
+  errorCode: string;
+  message: string;
+}
+
+export interface MetadataSyncTableFailure {
+  schema: string;
+  tableName: string;
+  error: MetadataSyncTableError;
+}
+
+export interface MetadataSyncStatus {
+  syncArchitectureVersion: 'V1' | 'V2';
+  itemMigrationDirection: string | null;
+  tableFailures: MetadataSyncTableFailure[];
+  lastMigrationAttempt: {
+    sourceSyncArchitectureVersion: 'V1' | 'V2';
+    targetSyncArchitectureVersion: 'V1' | 'V2';
+    itemMigrationStatus: string;
+    completedDateTime: string;
+  } | null;
+}
+
+export interface MetadataSyncPreflight {
+  evaluatedTableCount: number;
+  eligibleTableCount: number;
+  blockers: { schema: string; tableName: string; correctiveAction: string }[];
+}
+
+export interface MetadataSyncUpgrade {
+  syncArchitectureVersion: 'V1' | 'V2';
+  itemMigrationStatus: string;
+  tableStatuses: {
+    schema: string;
+    tableName: string;
+    syncArchitectureVersion: 'V1' | 'V2' | 'Unknown';
+    lastSuccessfulSyncDateTime: string | null;
+    error: MetadataSyncTableError | null;
+  }[];
 }
 
 export function assertAssessmentAttempt(value: unknown): asserts value is AssessmentAttempt {
   if (!value || typeof value !== 'object') throw new Error('Invalid assessment attempt.');
   const item = value as Record<string, unknown>;
   const guid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-  if (!['version', 'preflight'].includes(String(item.kind))
+  if (!['version', 'preflight', 'upgrade'].includes(String(item.kind))
     || !['Succeeded', 'Unavailable', 'Failed', 'Pending', 'Unknown', 'Unmapped'].includes(String(item.state))
     || !['workspaceId', 'endpointId'].every(key => typeof item[key] === 'string' && guid.test(item[key]))
     || !['requestedAt', 'observedAt'].every(key => typeof item[key] === 'string'

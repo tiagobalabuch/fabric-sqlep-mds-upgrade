@@ -33,6 +33,10 @@ export interface MigrationPlan {
   preparationConfirmed?: boolean;
   versionAttempt?: AssessmentAttempt;
   preflightAttempt?: AssessmentAttempt;
+  upgradeAttempt?: AssessmentAttempt;
+  migrationStatusResult?: MetadataSyncStatus;
+  preflightResult?: MetadataSyncPreflight;
+  upgradeResult?: MetadataSyncUpgrade;
   version: SyncVersion;
   versionCheckedAt: string;
   versionEvidence: string;
@@ -160,14 +164,16 @@ export function migrationGates(plan: MigrationPlan, now = Date.now()): boolean[]
     && validDate(plan.versionCheckedAt) && Date.parse(plan.versionCheckedAt) <= now && plan.versionEvidence.trim());
   const preflight = baseline && validDate(plan.preflightAt)
     && (!plan.preflightAttempt || plan.preflightAttempt.state === 'Succeeded')
-    && Date.parse(plan.preflightAt) <= now && Boolean(plan.preflightEvidence.trim()) && plan.inventoryReconciled && plan.tables.length > 0
-    && plan.tables.every(t => t.readiness === 'pass' && t.evidence.trim());
+    && Date.parse(plan.preflightAt) <= now && Boolean(plan.preflightEvidence.trim())
+    && (plan.preflightResult ? plan.preflightResult.evaluatedTableCount > 0
+      && plan.preflightResult.eligibleTableCount === plan.preflightResult.evaluatedTableCount && !plan.preflightResult.blockers.length
+      : plan.inventoryReconciled && plan.tables.length > 0 && plan.tables.every(t => t.readiness === 'pass' && t.evidence.trim()));
   const upgraded = preflight && plan.operation === 'Succeeded'
     && (plan.operationMode === 'Synchronous' || isGuid(plan.operationId)) && validDate(plan.submittedAt)
     && Date.parse(plan.submittedAt) <= now
     && Boolean(plan.operationEvidence.trim())
     && Date.parse(plan.submittedAt) >= Date.parse(plan.preflightAt);
-  const validated = upgraded && plan.version === 'V2'
+  const validated = upgraded && plan.version === 'V2' && plan.tables.length > 0
     && Date.parse(plan.versionCheckedAt) >= Date.parse(plan.submittedAt)
     && plan.tables.every(t => t.version === 'V2'
       && [t.synchronization, t.freshness, t.schema, t.consumers].every(v => v === 'pass'));
@@ -194,11 +200,11 @@ export const v1AssessmentLabels: Record<V1Assessment, string> = {
 };
 export function v1Assessment(plan: MigrationPlan): V1Assessment {
   if (!plan.preflightAttempt && !plan.preflightEvidence) return 'unassessed';
-  if (plan.preflightAttempt?.state !== 'Succeeded' || !plan.inventoryReconciled || !plan.tables.length
+  if (plan.preflightAttempt?.state !== 'Succeeded' || (!plan.preflightResult && (!plan.inventoryReconciled || !plan.tables.length))
     || !validDate(plan.preflightAt) || Date.parse(plan.preflightAt) > Date.now() || !plan.preflightEvidence.trim()
     || plan.preflightAttempt.workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()
     || plan.preflightAttempt.endpointId.toLowerCase() !== plan.endpointId.toLowerCase()) return 'inconclusive';
-  if (plan.tables.some(table => table.readiness === 'fail')) return 'blocked';
+  if (plan.preflightResult?.blockers.length || plan.tables.some(table => table.readiness === 'fail')) return 'blocked';
   return plan.operation === 'Not submitted' && migrationGates(plan)[1] ? 'ready' : 'inconclusive';
 }
 
@@ -242,8 +248,8 @@ export function newTable(name: string): TableEvidence {
 export function reconcileTables(text: string, previous: TableEvidence[]): TableEvidence[] {
   const names = [...new Set(text.split(/\r?\n/).map(v => v.trim()).filter(Boolean))];
   if (!names.length) throw new Error('Enter at least one required table, one schema-qualified name per line.');
-  if (names.length > 500) throw new Error('Use at most 500 required tables per migration record.');
-  if (names.some(name => name.length > 256)) throw new Error('Table names must not exceed 256 characters.');
+  if (names.length > metadataSyncTableLimit) throw new Error('Use at most 5,000 required tables per migration record.');
+  if (names.some(name => name.length > metadataSyncTableNameLimit)) throw new Error(`Table names must not exceed ${metadataSyncTableNameLimit} characters.`);
   return names.map(name => previous.find(t => t.name === name) ?? newTable(name));
 }
 
@@ -271,7 +277,7 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
   if (object.kind !== undefined && object.kind !== 'workspace' && object.kind !== 'endpoint') throw new Error('Invalid registration type.');
   if (object.mode !== undefined && object.mode !== 'manual' && object.mode !== 'auto') throw new Error('Invalid inventory mode.');
   if (object.preparationConfirmed !== undefined && typeof object.preparationConfirmed !== 'boolean') throw new Error('Invalid preparation confirmation.');
-  for (const [key, kind] of [['versionAttempt', 'version'], ['preflightAttempt', 'preflight']] as const) {
+  for (const [key, kind] of [['versionAttempt', 'version'], ['preflightAttempt', 'preflight'], ['upgradeAttempt', 'upgrade']] as const) {
     if (object[key] !== undefined) {
       assertAssessmentAttempt(object[key]);
       if (object[key].kind !== kind || object[key].workspaceId.toLowerCase() !== String(object.workspaceId).toLowerCase()
@@ -280,7 +286,10 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
       }
     }
   }
-  if (!Array.isArray(object.tables) || object.tables.length > 500) throw new Error('Invalid table inventory.');
+  if (object.migrationStatusResult !== undefined) mapVersion(object.migrationStatusResult);
+  if (object.preflightResult !== undefined) mapPreflight(object.preflightResult);
+  if (object.upgradeResult !== undefined) mapUpgrade(object.upgradeResult);
+  if (!Array.isArray(object.tables) || object.tables.length > metadataSyncTableLimit) throw new Error('Invalid table inventory.');
   const outcomes = ['unknown', 'pass', 'fail'];
   const versions = ['Unknown', 'V1', 'V2'];
   if (!versions.includes(String(object.version))
@@ -301,5 +310,19 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
     names.add(table.name);
   }
 }
-import { assertAssessmentAttempt, type AssessmentAttempt } from '@rayfin-app/shared';
+import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncTableLimit, metadataSyncTableNameLimit,
+  type AssessmentAttempt, type MetadataSyncStatus, type MetadataSyncPreflight, type MetadataSyncUpgrade } from '@rayfin-app/shared';
+
+export function canUpgrade(plan: MigrationPlan) {
+  return Boolean(migrationGates(plan)[1] && plan.versionAttempt?.state === 'Succeeded' && plan.preflightAttempt?.state === 'Succeeded'
+    && plan.preflightResult && plan.preflightResult.evaluatedTableCount <= metadataSyncTableLimit
+    && plan.preflightResult.evaluatedTableCount >= plan.tables.length
+    && !plan.migrationStatusResult?.itemMigrationDirection
+    && plan.operation !== 'Running' && plan.operation !== 'Unknown'
+    && !['Pending', 'Unknown'].includes(plan.upgradeAttempt?.state ?? '')
+    && !(plan.upgradeAttempt?.state === 'Unmapped')
+    && (!plan.upgradeAttempt || Date.parse(plan.preflightAt) >= Date.parse(plan.upgradeAttempt.observedAt))
+    && plan.upgradeResult?.itemMigrationStatus !== 'Succeeded'
+    && !plan.upgradeResult?.tableStatuses.some(table => table.syncArchitectureVersion === 'Unknown'));
+}
 

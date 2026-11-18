@@ -9,7 +9,7 @@ import {
 
 const filters: { value: HistoryFilter; label: string }[] = [
   { value: 'all', label: 'All' }, { value: 'attention', label: 'Needs attention' },
-  { value: 'version', label: 'Version' }, { value: 'preflight', label: 'Preflight' }, { value: 'milestone', label: 'Milestones' },
+  { value: 'version', label: 'Version' }, { value: 'preflight', label: 'Preflight' }, { value: 'upgrade', label: 'Upgrade' }, { value: 'milestone', label: 'Milestones' },
 ];
 const button = 'inline-flex min-h-control items-center justify-center gap-200 rounded-lg border border-border bg-card px-300 py-200 text-200 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
 const iconTones: Record<StatusTone, string> = {
@@ -24,7 +24,7 @@ function appearance(item: HistoryActivity) {
   if (item.state === 'Unavailable' || item.httpStatus === 404 || item.state === 'Unknown' || item.state === 'Unmapped'
     || item.requestOnly || item.correlationIssue) return { tone: 'warning' as const, Icon: AlertTriangle };
   if (item.state === 'Failed') return { tone: 'danger' as const, Icon: CircleX };
-  if (item.state === 'Succeeded') return { tone: 'success' as const, Icon: CircleCheck };
+  if (item.state === 'Succeeded') return { tone: item.category === 'upgrade' ? 'info' as const : 'success' as const, Icon: CircleCheck };
   if (item.category === 'milestone') return { tone: 'info' as const, Icon: Flag };
   return { tone: item.state === 'Pending' ? 'info' as const : 'neutral' as const, Icon: Clock3 };
 }

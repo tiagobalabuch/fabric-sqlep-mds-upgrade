@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Clock3, Database, LoaderCircle, Play, ShieldAlert } from 'lucide-react';
 import type { AssessmentKind } from '@rayfin-app/shared';
 import { isGuid, type MigrationPlan, type TableEvidence } from '@/lib/migration';
+import { metadataSyncTableName } from '@rayfin-app/shared';
 import { MigrationApiTrace } from '@/components/MigrationApiTrace';
 import { MigrationActionPanel } from '@/components/MigrationActionPanel';
 import { MigrationTableResults } from '@/components/MigrationTableResults';
@@ -14,9 +15,9 @@ export function AssessmentAction({ plan, kind, busy, onRun, secondary = false, i
   onRun(kind: AssessmentKind, operationId?: string): void;
   secondary?: boolean; inventory?: boolean; blocked?: boolean; saving?: boolean; label?: string;
 }) {
-  const attempt = kind === 'version' ? plan.versionAttempt : plan.preflightAttempt;
+  const attempt = kind === 'version' ? plan.versionAttempt : kind === 'preflight' ? plan.preflightAttempt : plan.upgradeAttempt;
   const validIds = isGuid(plan.workspaceId) && isGuid(plan.endpointId);
-  const pending = attempt?.state === 'Pending' || (kind === 'preflight' && attempt?.state === 'Unknown');
+  const pending = attempt?.state === 'Pending' || (kind !== 'version' && (attempt?.state === 'Unknown' || kind === 'upgrade' && attempt?.state === 'Unmapped'));
   const progress = Boolean(pending && attempt?.operationId);
   const retryAt = attempt?.retryAfterSeconds
     ? Date.parse(attempt.observedAt) + attempt.retryAfterSeconds * 1000 : 0;
@@ -33,14 +34,14 @@ export function AssessmentAction({ plan, kind, busy, onRun, secondary = false, i
       title={blocked ? 'Resolve the failed save before continuing.' : !validIds ? 'Collect workspace and endpoint IDs in inventory first.' : undefined}
       onClick={() => onRun(kind, progress ? attempt?.operationId ?? undefined : undefined)}>
       {busy && !saving ? <LoaderCircle className="icon-size-200 animate-spin motion-reduce:animate-none" /> : progress ? <Clock3 className="icon-size-200" /> : <Play className="icon-size-200" />}
-      {busy && !saving ? kind === 'version' ? 'Checking version...' : 'Running preflight...' : progress ? 'Check assessment progress' : label || (kind === 'version' ? 'Check Version' : attempt?.state === 'Succeeded' || secondary ? 'Rerun preflight' : 'Run preflight')}
+      {busy && !saving ? kind === 'version' ? 'Checking version...' : kind === 'upgrade' ? 'Checking upgrade...' : 'Running preflight...' : progress ? kind === 'upgrade' ? 'Check upgrade progress' : 'Check assessment progress' : label || (kind === 'version' ? 'Check Version' : kind === 'upgrade' ? 'Upgrade endpoint' : attempt?.state === 'Succeeded' || secondary ? 'Rerun preflight' : 'Run preflight')}
     </button>
     {cooling && <p role="status" className="text-200 text-muted-foreground">Honoring Fabric's retry interval until {new Date(retryAt).toLocaleTimeString()}.</p>}
   </div>;
 }
 
 export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, showAction = true, blocked = false, saving = false, actionLabel, secondaryAction }: {
-  plan: MigrationPlan; kind: AssessmentKind; busy: boolean;
+  plan: MigrationPlan; kind: Exclude<AssessmentKind, 'upgrade'>; busy: boolean;
   onRun(kind: AssessmentKind, operationId?: string): void;
   showAction?: boolean; blocked?: boolean; saving?: boolean; actionLabel?: string; secondaryAction?: ReactNode;
   onRemediation?(id: string): void;
@@ -67,17 +68,19 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, sh
     : currentResults ? kind === 'version' ? plan.version === 'V2' ? 'V2 detected' : 'Legacy V1 detected' : 'Preflight assessment finished'
     : kind === 'version' ? 'Check the current sync version' : 'Check table readiness';
   const description = checking ? 'Waiting for the API response.'
-    : attempt?.state === 'Unavailable' ? 'This migration API may not be available yet. Verify endpoint IDs and access before retrying.'
+    : attempt?.state === 'Unavailable' ? 'Verify workspace and endpoint IDs, app owner access, and API availability for this target.'
     : attempt?.state === 'Unknown' ? 'The operation outcome is uncertain. Check progress or investigate before submitting another assessment.'
     : attempt?.state === 'Pending' ? 'Check progress after the retry interval.'
-    : attempt?.state === 'Unmapped' ? 'Response mapping is not configured or did not match. No passing evidence was recorded.'
+    : attempt?.state === 'Unmapped' ? 'The response did not match the published API contract. No passing evidence was recorded.'
     : attempt?.state === 'Failed' ? attempt.httpStatus === 403 ? 'Fabric denied access. Verify app owner access and configured permissions.'
       : attempt.httpStatus === 401 ? 'Fabric rejected the app identity. Reauthenticate the app connection.'
       : attempt.httpStatus === 429 ? 'Fabric throttled this request. Honor the retry interval before trying again.'
       : attempt.httpStatus === null ? 'Review connection and app identity details before retrying; the cause is not confirmed.'
       : attempt.httpStatus >= 500 ? 'Fabric returned a server error. Review the trace and retry when the service is available.'
       : 'Review API trace details and resolve the error before retrying.'
-    : currentResults ? kind === 'version' ? plan.version === 'V2'
+    : currentResults ? kind === 'version' ? plan.migrationStatusResult?.itemMigrationDirection
+      ? `Migration in progress: ${plan.migrationStatusResult.itemMigrationDirection}. The version remains the source version until completion. Do not submit another upgrade.`
+      : plan.version === 'V2'
       ? 'Review table outcomes. V2 alone does not establish table-level migration or synchronization.'
       : 'Continue with preflight to assess table readiness.' : 'Review table outcomes and resolve findings before upgrading.'
     : kind === 'version' ? 'Identify legacy V1 or new V2 metadata sync.' : 'Identify readiness findings before upgrading.';
@@ -104,11 +107,34 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, sh
       </div>
       {kind === 'version' && !currentResults && plan.version !== 'Unknown' && <p className="text-200 text-muted-foreground">Previous recorded version: {plan.version} ({formatUtc(plan.versionCheckedAt)}). It is not the result of this attempt.</p>}
       {showAction && <div role="group" aria-label="Step actions" className="flex flex-wrap justify-center gap-300">
-        <AssessmentAction plan={plan} kind={kind} busy={busy} onRun={onRun} blocked={blocked} saving={saving} label={actionLabel} />
+        <AssessmentAction plan={plan} kind={kind} busy={busy} onRun={onRun}
+          blocked={blocked || kind === 'preflight' && ['Running', 'Unknown'].includes(plan.operation)} saving={saving} label={actionLabel} />
         {secondaryAction}
       </div>}
     </MigrationActionPanel>
-    {kind === 'preflight' && currentResults && !checking && <MigrationTableResults key={`${attempt?.requestedAt}/${attempt?.observedAt}`} kind="preflight" complete={false}
+    {kind === 'preflight' && ['Running', 'Unknown'].includes(plan.operation) && <p role="status" className="text-200 text-warning">Resolve the active or uncertain upgrade before running another preflight. Use Run upgrade to check saved operation progress.</p>}
+    {kind === 'version' && currentResults && plan.migrationStatusResult && <section aria-label="Migration status details" className="space-y-200 rounded-xl border border-border p-400 text-200">
+      <p>Active migration: {plan.migrationStatusResult.itemMigrationDirection || 'None reported'}</p>
+      <p>Last completed attempt: {plan.migrationStatusResult.lastMigrationAttempt
+        ? `${plan.migrationStatusResult.lastMigrationAttempt.itemMigrationStatus} at ${formatUtc(plan.migrationStatusResult.lastMigrationAttempt.completedDateTime)}` : 'No attempt reported'}</p>
+      {plan.migrationStatusResult.tableFailures.length > 0 && <ul className="list-disc space-y-100 pl-400">{plan.migrationStatusResult.tableFailures.map(table =>
+        <li key={metadataSyncTableName(table)} className="break-words">{metadataSyncTableName(table)}: {table.error.errorCode} - {table.error.message}</li>)}</ul>}
+    </section>}
+    {kind === 'preflight' && currentResults && !checking && plan.preflightResult && <section aria-label="Preflight summary" className="space-y-300 rounded-xl border border-border p-400">
+      <dl className="grid grid-cols-3 gap-300 text-200">
+        {[['Evaluated', plan.preflightResult.evaluatedTableCount], ['Eligible', plan.preflightResult.eligibleTableCount],
+          ['Blockers', plan.preflightResult.blockers.length]].map(([label, count]) => <div key={label}><dt className="text-muted-foreground">{label}</dt><dd className="font-numeric text-500 font-semibold">{count}</dd></div>)}
+      </dl>
+      <p role="status" className="text-200">{plan.preflightResult.evaluatedTableCount === 0 ? 'No tables were evaluated. There is nothing verified as ready to migrate.'
+        : plan.preflightResult.eligibleTableCount === plan.preflightResult.evaluatedTableCount && !plan.preflightResult.blockers.length
+          ? 'All evaluated tables are eligible. Review preparation before upgrading.'
+          : 'Not all evaluated tables are eligible. Resolve blockers and rerun preflight.'}</p>
+      <p className="text-200 text-muted-foreground">Fabric returns eligibility counts and blockers, not individual eligible table names. No passing table rows have been inferred.</p>
+      {plan.preflightResult.blockers.length > 0 && <MigrationTableResults kind="preflight" complete={false}
+        rows={plan.preflightResult.blockers.map(table => ({ name: metadataSyncTableName(table), outcome: 'fail', finding: table.correctiveAction }))}
+        onRemediation={onRemediation} />}
+    </section>}
+    {kind === 'preflight' && currentResults && !checking && !plan.preflightResult && <MigrationTableResults key={`${attempt?.requestedAt}/${attempt?.observedAt}`} kind="preflight" complete={false}
       rows={returnedTables.map(table => ({ name: table.name, outcome: table.readiness, finding: table.finding, details: table.evidence }))}
       onRemediation={onRemediation} />}
     {kind === 'preflight' && missing.length > 0 && <details className="rounded-xl border border-warning/30 p-400 text-200">

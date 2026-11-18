@@ -840,7 +840,7 @@ describe('migration cockpit', () => {
     expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
     fireEvent.click(within(workflow).getByRole('button', { name: /Run upgrade/ }));
     expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
-    expect(screen.getByText('Awaiting API integration. No upgrade can be submitted yet.')).toBeVisible();
+    expect(screen.getByText(/Run a successful version check and preflight first/)).toBeVisible();
     for (const label of ['Recorded operation state', 'Response mode', 'Operation ID (required for asynchronous completion)',
       'Request submitted at (ISO UTC)', 'Operation evidence / attempt history', 'Change note for the next saved revision']) {
       expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
@@ -1193,7 +1193,7 @@ describe('migration cockpit', () => {
     expect(saveMigration).toHaveBeenCalledTimes(2);
     fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
     expect(screen.getByText(`POST https://api.fabric.microsoft.com/v1/workspaces/${fixture.attempt.workspaceId}/sqlEndpoints/${fixture.attempt.endpointId}/upgradeMetadataSync`)).toBeVisible();
-    expect(screen.getByText('Not submitted by the app. Execution awaits API integration.')).toBeVisible();
+    expect(screen.getByText('No API attempt recorded.')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View upgrade results' }));
     expect(screen.getByText('STEP 4 OF 5')).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View validation' }));
@@ -1201,6 +1201,95 @@ describe('migration cockpit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Previous step' }));
     expect(screen.getByText('STEP 4 OF 5')).toBeVisible();
     expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
+  });
+
+  async function openUpgrade() {
+    const at = new Date(Date.now() - 60000).toISOString();
+    const workspaceId = '00000000-0000-0000-0000-000000000001', endpointId = '00000000-0000-0000-0000-000000000002';
+    const record = { id: 'record', name: 'Endpoint', workspaceId, endpointId, snapshotId: 'snapshot', chunkCount: 1, updatedAt: at, owner_id: 'owner' };
+    const attempt = { workspaceId, endpointId, requestedAt: at, observedAt: at, state: 'Succeeded' as const,
+      httpStatus: 200, requestId: 'trace', operationId: null, retryAfterSeconds: null, message: 'Documented API response.' };
+    const baseline = { ...initialPlan, name: record.name, workspaceId, endpointId,
+      version: 'V1' as const, versionCheckedAt: at, versionEvidence: 'Version API',
+      versionAttempt: { ...attempt, kind: 'version' as const }, preflightAttempt: { ...attempt, kind: 'preflight' as const },
+      preflightAt: at, preflightEvidence: 'Preflight API', preflightResult: { evaluatedTableCount: 1, eligibleTableCount: 1, blockers: [] } };
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: baseline, events: [] });
+    const view = render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run upgrade/ }));
+    return { view, record, baseline };
+  }
+
+  async function confirmUpgrade() {
+    fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
+    const dialog = screen.getByRole('dialog', { name: 'Upgrade SQL endpoint' });
+    expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
+    expect(within(dialog).getByRole('button', { name: 'Confirm upgrade' })).toBeDisabled();
+    fireEvent.click(within(dialog).getByRole('checkbox'));
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm upgrade' })));
+  }
+
+  it('requires explicit upgrade confirmation, saves intent before invocation, and resumes an accepted operation after reload', async () => {
+    const { view, baseline } = await openUpgrade();
+    screen.getByRole('button', { name: 'Upgrade endpoint' }).focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(saveMigration).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Upgrade SQL endpoint' }), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    const at = new Date().toISOString(), operationId = '00000000-0000-0000-0000-000000000003';
+    const accepted: AssessmentResult = { attempt: { kind: 'upgrade', workspaceId: baseline.workspaceId, endpointId: baseline.endpointId,
+      requestedAt: at, observedAt: at, state: 'Pending', httpStatus: 202, operationId,
+      requestId: 'upgrade-request', retryAfterSeconds: 0, message: 'Accepted, not completed.' }, version: null, tables: null };
+    vi.mocked(runMigrationAssessment).mockImplementationOnce(async () => {
+      expect(saveMigration).toHaveBeenCalledTimes(1);
+      expect(vi.mocked(saveMigration).mock.calls[0][0].plan).toMatchObject({ operation: 'Unknown', upgradeAttempt: { state: 'Unknown' } });
+      return accepted;
+    });
+    await confirmUpgrade();
+    expect(screen.getByRole('button', { name: 'Check upgrade progress' })).toBeEnabled();
+    const persisted = vi.mocked(saveMigration).mock.calls[1][0];
+    expect(persisted.plan.operation).toBe('Running');
+    view.unmount();
+    vi.mocked(loadMigration).mockResolvedValue(persisted);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run upgrade/ }));
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...accepted, attempt: { ...accepted.attempt, state: 'Succeeded', httpStatus: 200 },
+      upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'Succeeded',
+        tableStatuses: [{ schema: 'dbo', tableName: 'Orders', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: at, error: null }] } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' })));
+    expect(vi.mocked(runMigrationAssessment).mock.calls[1][2]).toBe(operationId);
+    expect(screen.getByText('4 of 5 steps verified')).toBeVisible();
+    expect(vi.mocked(saveMigration).mock.lastCall?.[0].plan.tables[0]).toMatchObject({ synchronization: 'unknown', freshness: 'unknown', consumers: 'unknown' });
+    fireEvent.click(screen.getByRole('button', { name: 'View upgrade results' }));
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.Orders');
+    expect(screen.getByText('Fabric outcome: Succeeded')).toBeVisible();
+  });
+
+  it('does not send an upgrade when intent cannot be saved', async () => {
+    await openUpgrade();
+    vi.mocked(saveMigration).mockRejectedValueOnce(new Error('Storage unavailable'));
+    await confirmUpgrade();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('The API check was not submitted.');
+    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+  });
+
+  it('retains an uncertain upgrade without permitting another POST when the service fails', async () => {
+    await openUpgrade();
+    vi.mocked(runMigrationAssessment).mockRejectedValueOnce(new Error('Connection interrupted'));
+    await confirmUpgrade();
+    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    expect(vi.mocked(saveMigration).mock.lastCall?.[0].plan).toMatchObject({ operation: 'Unknown', upgradeAttempt: { state: 'Unknown' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Do not resubmit');
   });
 
   it('keeps failed auto-saves unsaved and pauses repeat creation attempts', async () => {

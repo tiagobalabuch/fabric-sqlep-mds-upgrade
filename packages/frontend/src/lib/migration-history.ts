@@ -2,7 +2,7 @@ import { assertAssessmentAttempt, type AssessmentState } from '@rayfin-app/share
 import { isGuid, type AssessmentEventEvidence, type MigrationEvent } from './migration';
 
 export const historyDisclaimer = 'User-recorded migration evidence, not an immutable platform audit log. Review saved text before sharing.';
-export type HistoryFilter = 'all' | 'attention' | 'version' | 'preflight' | 'milestone';
+export type HistoryFilter = 'all' | 'attention' | 'version' | 'preflight' | 'upgrade' | 'milestone';
 export interface HistoryContext {
   name: string;
   kind: 'endpoint' | 'workspace';
@@ -14,7 +14,7 @@ export interface HistoryActivity {
   at: string;
   title: string;
   summary: string;
-  category: 'version' | 'preflight' | 'milestone' | 'other';
+  category: 'version' | 'preflight' | 'upgrade' | 'milestone' | 'other';
   state?: AssessmentState;
   httpStatus?: number;
   needsAttention: boolean;
@@ -86,13 +86,14 @@ function activity(entries: HistoryActivity['entries'], correlationIssue: boolean
     : state === 'Succeeded' ? kind === 'version' ? last.assessment?.version
       ? `Recorded endpoint version: ${last.assessment.version}. Table-level migration and synchronization are separate checks.`
       : 'The version check succeeded; no structured version value was recorded.'
+      : kind === 'upgrade' ? 'Upgrade results were recorded. Review per-table outcomes; synchronization, freshness, and consumer validation remain separate.'
       : 'Readiness results were recorded. This does not establish upgrade completion.'
     : last.action === 'Endpoint discovered from Fabric' ? 'Endpoint discovery was recorded. Discovery does not verify sync version or migration readiness.'
     : last.action === 'Migration registered' ? 'Migration registration was recorded. Registration is not API verification.'
     : 'Saved evidence is available in the details below.';
-  return { id: `entry-${entries[0].index}`, at: last.at, title: requestOnly ? `${kind === 'preflight' ? 'Preflight' : kind === 'version' ? 'Version check' : 'Assessment'} request recorded` : last.action,
+  return { id: `entry-${entries[0].index}`, at: last.at, title: requestOnly ? `${kind === 'preflight' ? 'Preflight' : kind === 'version' ? 'Version check' : kind === 'upgrade' ? 'Upgrade' : 'Assessment'} request recorded` : last.action,
     summary, category: kind, state, httpStatus, requestOnly, correlationIssue, entries,
-    needsAttention: correlationIssue || requestOnly || ['Unavailable', 'Unknown', 'Unmapped', 'Failed'].includes(state || '') };
+    needsAttention: kind === 'upgrade' || correlationIssue || requestOnly || ['Unavailable', 'Unknown', 'Unmapped', 'Failed'].includes(state || '') };
 }
 
 export function historyActivities(events: MigrationEvent[]): HistoryActivity[] {

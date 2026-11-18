@@ -1,14 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyAssessment, runMigrationAssessment } from './migration-assessment';
-import { initialPlan, migrationGates, newTable, parsePlan, updateTableInventory } from '@/lib/migration';
+import { canUpgrade, initialPlan, migrationGates, newTable, parsePlan, updateTableInventory } from '@/lib/migration';
 import type { AssessmentResult } from '@rayfin-app/shared';
 
-const api = vi.hoisted(() => ({ version: vi.fn(), preflight: vi.fn() }));
+const api = vi.hoisted(() => ({ version: vi.fn(), preflight: vi.fn(), upgrade: vi.fn() }));
 vi.mock('@/lib/rayfin-client', () => ({ getRayfinClient: async () => ({ functions: {
   checkMetadataSyncVersion: { invoke: api.version }, runMetadataSyncPreflight: { invoke: api.preflight },
+  upgradeMetadataSync: { invoke: api.upgrade },
 } }) }));
 const plan = { ...initialPlan, workspaceId: '00000000-0000-0000-0000-000000000001', endpointId: '00000000-0000-0000-0000-000000000002' };
-function result(kind: 'version' | 'preflight'): AssessmentResult {
+function result(kind: 'version' | 'preflight' | 'upgrade'): AssessmentResult {
   const at = new Date().toISOString();
   return { attempt: { kind, workspaceId: plan.workspaceId, endpointId: plan.endpointId, state: 'Succeeded', requestedAt: at, observedAt: at,
     httpStatus: 200, requestId: 'trace', operationId: null, retryAfterSeconds: null, message: 'Test adapter result' }, version: kind === 'version' ? 'V2' : null,
@@ -67,5 +68,107 @@ describe('migration assessment boundary', () => {
     expect(changed.preflightAttempt?.state).toBe('Unknown');
     expect(changed.preflightEvidence).toBe('');
     expect(changed.inventoryReconciled).toBe(false);
+  });
+
+  function ready() {
+    const preflight = result('preflight');
+    preflight.preflight = { evaluatedTableCount: 1250, eligibleTableCount: 1250, blockers: [] };
+    preflight.tables = [];
+    return applyAssessment(applyAssessment(plan, result('version')), preflight);
+  }
+
+  it('uses aggregate preflight counts without inventing table identities and blocks zero or excessive scope', () => {
+    const next = parsePlan(JSON.stringify(ready()));
+    expect(next.tables).toEqual([]);
+    expect(next.inventoryReconciled).toBe(false);
+    expect(migrationGates(next)[1]).toBe(true);
+    expect(canUpgrade(next)).toBe(true);
+    for (const count of [0, 5001]) expect(canUpgrade({ ...next,
+      preflightResult: { evaluatedTableCount: count, eligibleTableCount: count, blockers: [] } })).toBe(false);
+    expect(canUpgrade({ ...next, tables: [newTable('dbo.First'), newTable('dbo.Second')],
+      preflightResult: { evaluatedTableCount: 1, eligibleTableCount: 1, blockers: [] } })).toBe(false);
+  });
+
+  it('dispatches upgrades and resumes only the saved operation, retaining its initial submission time', async () => {
+    const receipt = result('upgrade');
+    receipt.attempt.state = 'Pending';
+    receipt.attempt.operationId = 'ABCDEFAB-0000-0000-0000-000000000003';
+    api.upgrade.mockResolvedValueOnce(receipt);
+    const accepted = await runMigrationAssessment(ready(), 'upgrade');
+    const pending = parsePlan(JSON.stringify(applyAssessment(ready(), accepted)));
+    expect(pending.operation).toBe('Running');
+    expect(canUpgrade(pending)).toBe(false);
+    const completed = upgradeResult();
+    completed.attempt.operationId = receipt.attempt.operationId.toLowerCase();
+    completed.attempt.requestedAt = '2026-11-18T00:00:00Z';
+    api.upgrade.mockResolvedValueOnce(completed);
+    const finished = applyAssessment(pending, await runMigrationAssessment(pending, 'upgrade', receipt.attempt.operationId));
+    expect(api.upgrade).toHaveBeenLastCalledWith({ workspaceId: plan.workspaceId, endpointId: plan.endpointId,
+      operationId: receipt.attempt.operationId }, { timeoutMs: 100000 });
+    expect(finished.submittedAt).toBe(receipt.attempt.requestedAt);
+    expect(finished.upgradeAttempt?.requestedAt).toBe(receipt.attempt.requestedAt);
+  });
+
+  function upgradeResult(): AssessmentResult {
+    return { ...result('upgrade'), upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'PartiallySucceeded',
+      tableStatuses: [
+        { schema: 'dbo', tableName: 'Ready', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: '2026-06-09T14:31:25Z', error: null },
+        { schema: 'sales', tableName: 'Failed', syncArchitectureVersion: 'V1', lastSuccessfulSyncDateTime: null,
+          error: { errorCode: 'DeltaTableNotFound', message: 'Missing source.' } },
+      ] } };
+  }
+
+  it('keeps partial and missing tables unresolved, invalidates previous consumer checks, and requires a newer preflight before retry', () => {
+    const baseline = { ...ready(), preflightAt: new Date(Date.now() - 60000).toISOString() };
+    const receipt = upgradeResult();
+    receipt.attempt.observedAt = new Date(Date.now() - 30000).toISOString();
+    const next = parsePlan(JSON.stringify(applyAssessment({ ...baseline, tables: [
+      { ...newTable('dbo.Ready'), synchronization: 'pass', freshness: 'pass', schema: 'pass', consumers: 'pass' },
+      newTable('dbo.Missing'),
+    ] }, receipt)));
+    expect(next.operation).toBe('Failed');
+    expect(next.tables).toHaveLength(3);
+    expect(next.tables[0]).toMatchObject({ version: 'V2', synchronization: 'unknown', freshness: 'unknown', schema: 'unknown', consumers: 'unknown' });
+    expect(next.tables[2]).toMatchObject({ name: 'dbo.Missing', version: 'Unknown' });
+    expect(next.versionCheckedAt).toBe(baseline.versionCheckedAt);
+    expect(migrationGates(next)[3]).toBe(false);
+    expect(canUpgrade(next)).toBe(false);
+    const later = { ...result('preflight'), preflight: baseline.preflightResult };
+    later.attempt.observedAt = new Date(Date.now() - 10000).toISOString();
+    expect(canUpgrade(applyAssessment(next, later))).toBe(true);
+  });
+
+  it('never retries uncertain, unsupported, or future upgrade outcomes as a fresh upgrade', () => {
+    for (const state of ['Unknown', 'Unmapped', 'Pending'] as const) {
+      const receipt = { ...result('upgrade'), attempt: { ...result('upgrade').attempt, state } };
+      expect(canUpgrade(applyAssessment(ready(), receipt))).toBe(false);
+    }
+    const future = upgradeResult();
+    future.upgrade!.itemMigrationStatus = 'FutureOutcome';
+    const next = applyAssessment(ready(), future);
+    expect(next.operation).toBe('Unknown');
+    expect(canUpgrade(next)).toBe(false);
+  });
+
+  it('retains the documented 1,250-table scale within the save limit without inferring freshness', () => {
+    const receipt = upgradeResult();
+    const table = receipt.upgrade!.tableStatuses[0];
+    receipt.upgrade = { syncArchitectureVersion: 'V2', itemMigrationStatus: 'Succeeded',
+      tableStatuses: Array.from({ length: 1250 }, (_, index) => ({ ...table, tableName: `Orders_${index}` })) };
+    const next = applyAssessment(ready(), receipt);
+    const saved = JSON.stringify({ plan: next, events: [] });
+    expect(saved.length).toBeLessThanOrEqual(1_000_000);
+    expect(parsePlan(JSON.stringify(next)).tables).toHaveLength(1250);
+    expect(next.tables.every(table => table.freshness === 'unknown')).toBe(true);
+    expect(migrationGates(next)[3]).toBe(false);
+  });
+
+  it('keeps schema-qualified identities distinct and accepts escaped SQL identifiers longer than 256 characters', () => {
+    const receipt = upgradeResult();
+    receipt.upgrade!.tableStatuses[0].schema = ']'.repeat(128);
+    receipt.upgrade!.tableStatuses[0].tableName = ']'.repeat(128);
+    const next = parsePlan(JSON.stringify(applyAssessment(plan, receipt)));
+    expect(next.tables[0].name).toHaveLength(517);
+    expect(next.tables[1].name).toBe('sales.Failed');
   });
 });

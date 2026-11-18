@@ -18,7 +18,7 @@ describe('prepared endpoint execution', () => {
     fireEvent.click(screen.getByText('Previously recorded upgrade evidence (read-only)', { selector: 'summary' }));
     expect(screen.getByText('Previously retained evidence')).toBeVisible();
     fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
-    expect(screen.getByText('Not submitted by the app. Execution awaits API integration.')).toBeVisible();
+    expect(screen.getByText('No API attempt recorded.')).toBeVisible();
     expect(screen.getByText('GET https://api.fabric.microsoft.com/v1/operations/{operationId}')).toBeVisible();
   });
 

@@ -1,5 +1,4 @@
-import type { AssessmentKind, AssessmentResult } from '../../shared/src/assessment.js';
-import { mapTables, mapVersion, metadataSyncContract, type AssessmentContract } from './assessment-contract.js';
+import { mapPreflight, mapUpgrade, mapVersion, metadataSyncTableName, type AssessmentKind, type AssessmentResult } from '@rayfin-app/shared';
 import { createFabricRequest, FabricFailure, fabricBaseUrl, fabricFailure, fabricId, type FabricResponse } from './fabric-request.js';
 
 function operationReference(response: FabricResponse): string {
@@ -17,72 +16,95 @@ export function createAssessment(
   getToken: () => string,
   fetcher: typeof fetch = fetch,
   wait?: (ms: number) => Promise<void>,
-  contract: AssessmentContract | null = metadataSyncContract,
 ) {
   const request = createFabricRequest(getToken, fetcher, wait);
   return async (workspaceId: string, endpointId: string, kind: AssessmentKind, operationId = ''): Promise<AssessmentResult> => {
     const startedAt = new Date().toISOString();
+    const deadline = Date.now() + 90000;
     const result: AssessmentResult = { attempt: { kind, workspaceId: '', endpointId: '', requestedAt: startedAt, observedAt: startedAt,
       state: 'Failed', httpStatus: null, requestId: null, operationId: null, retryAfterSeconds: null, message: '' }, version: null, tables: null };
     let sent = false;
     let accepted = false;
+    const action = kind === 'upgrade' ? 'upgrade' : 'assessment';
     try {
       result.attempt.workspaceId = fabricId(workspaceId);
       result.attempt.endpointId = fabricId(endpointId);
-      if (kind !== 'version' && kind !== 'preflight') throw fabricFailure('InvalidAction', 'Choose version or preflight.');
+      if (!['version', 'preflight', 'upgrade'].includes(kind)) throw fabricFailure('InvalidAction', 'Choose version, preflight or upgrade.');
       const tracked = operationId ? fabricId(operationId) : '';
       result.attempt.operationId = tracked || null;
+      if (kind === 'version' && tracked) throw fabricFailure('InvalidAction', 'Version status is a synchronous GET and has no assessment operation.');
+      if (kind === 'upgrade' && !tracked) {
+        const status = await request(`/workspaces/${result.attempt.workspaceId}/sqlEndpoints/${result.attempt.endpointId}/metadataSyncMigrationStatus`, 'GET', deadline);
+        Object.assign(result.attempt, { httpStatus: status.status, requestId: status.requestId, retryAfterSeconds: status.retryAfterSeconds });
+        let current: ReturnType<typeof mapVersion>;
+        try { current = mapVersion(status.body); }
+        catch { throw fabricFailure('InvalidResponse', 'The current migration status could not be verified. No upgrade was submitted.'); }
+        if (current.itemMigrationDirection) throw fabricFailure('MigrationInProgress', 'Fabric reports an active migration. No upgrade was submitted; wait for it to finish.');
+        Object.assign(result.attempt, { httpStatus: null, requestId: null, retryAfterSeconds: null });
+      }
+      if (Date.now() >= deadline) throw fabricFailure('TimeBudgetExceeded', 'The migration check exhausted its time budget before submission. No upgrade was submitted.');
       sent = true;
       let response = await request(tracked ? `/operations/${tracked}`
-        : `/workspaces/${result.attempt.workspaceId}/sqlEndpoints/${result.attempt.endpointId}/${kind === 'version' ? 'metadataSyncMigrationStatus' : 'preflightMetadataSyncUpgrade'}`,
-      !tracked && kind === 'preflight' ? 'POST' : 'GET');
+        : `/workspaces/${result.attempt.workspaceId}/sqlEndpoints/${result.attempt.endpointId}/${kind === 'version' ? 'metadataSyncMigrationStatus' : kind === 'preflight' ? 'preflightMetadataSyncUpgrade' : 'upgradeMetadataSync'}`,
+      !tracked && kind !== 'version' ? 'POST' : 'GET', deadline);
       Object.assign(result.attempt, { httpStatus: response.status, requestId: response.requestId, retryAfterSeconds: response.retryAfterSeconds });
       if (response.status === 202) {
         accepted = true;
         result.attempt.operationId = operationReference(response);
         result.attempt.retryAfterSeconds ??= 10;
         result.attempt.state = 'Pending';
-        result.attempt.retryAfterSeconds ??= 10;
-        result.attempt.message = 'Assessment accepted and still running. Check progress with GET; do not submit another assessment.';
+        result.attempt.message = `Fabric accepted the ${action}. Check progress with GET; do not submit another request.`;
         return result;
       }
       if (tracked) {
         const state = response.body && typeof response.body === 'object' && 'status' in response.body ? response.body.status : undefined;
         if (state === 'NotStarted' || state === 'Running') {
           result.attempt.state = 'Pending';
-          result.attempt.message = 'The assessment is still running. Check progress after the retry interval.';
+          result.attempt.retryAfterSeconds ??= 10;
+          result.attempt.message = `The ${action} is still running. Check progress after the retry interval.`;
           return result;
         }
         if (state === 'Failed') {
-          result.attempt.message = 'The assessment operation failed. Review the operation in Fabric before retrying.';
+          result.attempt.message = `The ${action} operation failed. Review the operation in Fabric before retrying.`;
           return result;
         }
         if (state !== 'Succeeded') throw fabricFailure('InvalidOperation', 'The assessment operation state is unknown. Investigate before resubmitting.');
         const expected = `${fabricBaseUrl}/operations/${tracked}/result`;
-        if (!response.location || new URL(response.location, `${fabricBaseUrl}/`).href !== expected) {
-          result.attempt.state = 'Unmapped';
-          result.attempt.message = 'The assessment operation finished, but no confirmed result link was returned. Obtain the per-table results through the API owner contract; terminal state alone is not readiness evidence.';
+        if (response.location && new URL(response.location, `${fabricBaseUrl}/`).href !== expected) {
+          throw fabricFailure('InvalidOperation', 'Fabric returned an unexpected result location. Retain the operation reference and investigate.');
+        }
+        response = await request(`/operations/${tracked}/result`, 'GET', deadline);
+        Object.assign(result.attempt, { httpStatus: response.status, requestId: response.requestId, retryAfterSeconds: response.retryAfterSeconds });
+        if (response.status === 202) {
+          result.attempt.state = 'Pending';
+          result.attempt.retryAfterSeconds ??= 10;
+          result.attempt.message = 'The operation finished but its result is not available yet. Check progress again; do not resubmit.';
           return result;
         }
-        response = await request(`/operations/${tracked}/result`);
-        Object.assign(result.attempt, { httpStatus: response.status, requestId: response.requestId, retryAfterSeconds: response.retryAfterSeconds });
-        if (response.status === 202) throw fabricFailure('InvalidOperation', 'Assessment results are not available yet. Retain this operation reference and investigate.');
-      }
-      if (!contract) {
-        result.attempt.state = 'Unmapped';
-        result.attempt.message = 'Fabric responded, but its version and table-readiness response contract is not published or configured yet. No version or successful tables have been inferred.';
-        return result;
       }
       try {
-        if (kind === 'version') result.version = mapVersion(response.body, contract);
-        else result.tables = mapTables(response.body, contract);
+        if (response.status !== 200) throw new Error('Unexpected successful HTTP response.');
+        if (kind === 'version') {
+          result.migrationStatus = mapVersion(response.body);
+          result.version = result.migrationStatus.syncArchitectureVersion;
+        } else if (kind === 'preflight') {
+          result.preflight = mapPreflight(response.body);
+          result.tables = result.preflight.blockers.map(blocker => ({
+            name: metadataSyncTableName(blocker), readiness: 'fail', finding: blocker.correctiveAction,
+          }));
+        } else {
+          result.upgrade = mapUpgrade(response.body);
+          result.version = result.upgrade.syncArchitectureVersion;
+        }
       } catch {
         result.attempt.state = 'Unmapped';
         result.attempt.message = 'Fabric results do not match the confirmed response mapping. Review the API contract; no passing evidence was recorded.';
         return result;
       }
       result.attempt.state = 'Succeeded';
-      result.attempt.message = kind === 'version' ? 'Endpoint version returned by Fabric.' : 'Table readiness returned by Fabric. Review required-table coverage before upgrading.';
+      result.attempt.message = kind === 'version' ? 'Migration status returned by Fabric. Endpoint version alone does not establish table-level completion.'
+        : kind === 'preflight' ? 'Preflight counts and blockers returned by Fabric. Eligible table identities are not supplied by this API.'
+          : `Fabric migration outcome: ${result.upgrade?.itemMigrationStatus}. Review every table; synchronization and consumer validation remain separate.`;
       return result;
     } catch (error) {
       if (!(error instanceof FabricFailure)) {
@@ -93,9 +115,9 @@ export function createAssessment(
         retryAfterSeconds: error.details.retryAfterSeconds ?? result.attempt.retryAfterSeconds, message: error.details.message });
       const status = result.attempt.httpStatus;
       result.attempt.state = status === 404 && !operationId ? 'Unavailable'
-        : accepted || status === 202 || Boolean(operationId) || (sent && kind === 'preflight' && (status === null || status >= 500)) ? 'Unknown' : 'Failed';
-      if (result.attempt.state === 'Unavailable') result.attempt.message = 'Fabric returned HTTP 404. This migration API may not be available yet. Verify the endpoint IDs and app owner access, then retry after the API rollout. No assessment result was recorded.';
-      if (result.attempt.state === 'Unknown') result.attempt.message += ' The operation outcome is uncertain; do not submit another assessment until it is resolved.';
+        : accepted || status === 202 || Boolean(operationId) || (sent && kind !== 'version' && (status === null || status >= 500 || (status >= 200 && status < 300))) ? 'Unknown' : 'Failed';
+      if (result.attempt.state === 'Unavailable') result.attempt.message = 'Fabric returned HTTP 404. Verify the workspace and endpoint IDs, app owner access, and API availability for this target. No assessment result was recorded.';
+      if (result.attempt.state === 'Unknown') result.attempt.message += ' The operation outcome is uncertain; do not submit another request until it is resolved.';
       return result;
     } finally {
       result.attempt.observedAt = new Date().toISOString();

@@ -10,7 +10,9 @@ export type {
   WorkspacePage, EndpointPage, CapacityPage, FabricDomain, DomainPage,
 } from './discovery.js';
 export type { AssessmentKind, AssessmentState, AssessmentAttempt, AssessedTable, AssessmentResult } from './assessment.js';
+export type { MetadataSyncStatus, MetadataSyncPreflight, MetadataSyncUpgrade } from './assessment.js';
 export { assertAssessmentAttempt } from './assessment.js';
+export { mapVersion, mapPreflight, mapUpgrade, metadataSyncTableName, metadataSyncTableLimit, metadataSyncTableNameLimit } from './metadata-sync.js';
 
 export interface MigrationRecord {
   id: string;

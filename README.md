@@ -3,9 +3,10 @@
 Inventory Microsoft Fabric SQL analytics endpoints, investigate metadata sync
 readiness, and keep migration evidence in your own tenant.
 
-**Available today:** discovery, version/preflight requests, and saved history.
-**Not yet available:** submitting upgrades or automatically verifying migration
-results. The app does not modify Fabric tables, run notebooks, or change pipelines.
+**Available today:** discovery, version checks, preflight, confirmed endpoint
+upgrades, operation tracking, table results, and saved history using Microsoft's
+published **Preview** APIs. Synchronization, freshness, reports, and pipelines
+still need validation outside the app; V2 alone does not mean migration complete.
 
 Already have an app link? Open it and sign in with your work account.
 **You do not need to install anything.** Follow the [app guide](docs/app-guide.md)
@@ -28,9 +29,11 @@ You need:
   If package downloads fail with 401, 403, or 404, ask your platform administrator
   for feed access. Changing the default npm registry does not redirect locked downloads.
 
-**Choose the app owner carefully.** Discovery uses the owner's identity, not each
-viewer's. Share only with people allowed to see the owner's inventory. Saved
-records are private to each signed-in user, not a shared team inventory.
+**Choose the app owner carefully.** Fabric API calls, including upgrades, use the
+owner's identity, not each viewer's. Share only with people authorized to use that
+access. Version checks need read permission on the target item; preflight and
+upgrades need write permission. Saved records are private to each signed-in user,
+not a shared team inventory or a cross-user operation lock.
 
 ## Install the app
 

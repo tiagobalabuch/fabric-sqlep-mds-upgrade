@@ -16,7 +16,7 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef }: {
     ['Result state', attempt.state], ['Request ID (last observation)', attempt.requestId ?? 'Not returned'],
     ['Operation ID', attempt.operationId ?? 'Not returned'], ['Retry-After (seconds)', attempt.retryAfterSeconds ?? 'Not returned'],
     ['Result details', attempt.message],
-  ] : [['Request status', kind === 'upgrade' ? 'Not submitted by the app. Execution awaits API integration.' : 'No API attempt recorded.'],
+  ] : [['Request status', 'No API attempt recorded.'],
     ['Response details', 'No HTTP status, request ID, operation ID, or timestamps recorded.']];
   return <details id={id} ref={detailsRef} className="rounded-xl border border-border p-400 text-200">
     <summary className="min-h-control cursor-pointer font-medium">API trace details</summary>
@@ -27,7 +27,7 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef }: {
         <div key={label} className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="mt-100 break-all">{value}</dd></div>)}
     </dl>
     <p className="mt-300 text-muted-foreground">{attempt ? 'HTTP status and request ID describe the last observation, not every request in the operation history.' : 'Planned URLs are references, not evidence that a request ran.'} Credentials and authorization headers are not displayed.</p>
-    {kind === 'upgrade' && <p className="mt-200 text-muted-foreground">The result URL must come from the confirmed Fabric operation response. Request/response payload capture and per-request history await API integration.</p>}
+    {kind === 'upgrade' && <p className="mt-200 text-muted-foreground">For a tracked operation, results are read with GET /operations/{'{operationId}'}/result after it succeeds. An accepted request is not upgrade completion.</p>}
   </details>;
 }
 

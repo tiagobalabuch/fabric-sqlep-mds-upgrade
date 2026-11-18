@@ -49,3 +49,10 @@ udf.func(
     createAssessment(() => ctx.Tokens.Fabric)(workspaceId, endpointId, 'preflight', operationId),
   []
 );
+
+udf.func(
+  'upgradeMetadataSync',
+  async (workspaceId: string, endpointId: string, operationId: string, ctx: RayfinContext<UniversalAppSchema, AudienceType.Fabric>): Promise<AssessmentResult> =>
+    createAssessment(() => ctx.Tokens.Fabric)(workspaceId, endpointId, 'upgrade', operationId),
+  []
+);
