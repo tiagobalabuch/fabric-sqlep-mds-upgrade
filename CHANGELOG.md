@@ -5,7 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses date-based versions (`YYYY.MM.DD-rN`), not Semantic Versioning.
 
-## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r17...HEAD)
+## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r23...HEAD)
+
+## [2026.11.16-r23](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r17...v2026.11.16-r23) - 2026-11-18
+
+<!-- generated-commits:start -->
+### Added
+
+- Enhance deployment and update processes with improved logging and verification steps.
+- Update app release version to 2026.11.16-r19 and enhance workspace management features.
+- Add upgrade assessment functionality and enhance assessment types.
+- Enhance EndpointInventory component with improved UI and functionality.
+
+### Changed
+
+- Refactor Endpoint Inventory and Item Overview components.
+- Improve discovery components and UI interactions.
+- Refactor app documentation and enhance contribution guidelines.
+<!-- generated-commits:end -->
 
 ## [2026.11.16-r17](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r16...v2026.11.16-r17) - 2026-11-17
 
