@@ -52,13 +52,23 @@ Follow the next action offered:
 In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
 **Domains**, and **Capacities**. Search and filter to find your targets.
 
-- Select an endpoint to open its migration workflow, or **Workspace details**
-  to review a workspace and its endpoints.
+- Select an endpoint to open its migration workflow. For workspace details,
+  open the workspace's **...** menu and select **View workspace details**.
+  The workspace heading expands or collapses its endpoint list. Use
+  **By workspace | Flat list** to change the layout without clearing filters.
+- The same menu offers **Open in Fabric** and **Remove workspace from app**.
+  Removal requires confirmation and only affects MD SyncLens inventory and
+  saved evidence; it does not delete or change Fabric resources.
 - Version scorecards and the **Status** filter control the same endpoint list.
   The unconfirmed-version breakdown is part of its parent total, not extra endpoints.
 - **Added manually** / **Discovered** describes how an item entered the app.
   It does not establish freshness or readiness.
-- **Last check attempt** includes failed or unavailable version requests.
+- Collapsed workspace headers align endpoint-check summaries with **Sync status**.
+  Their counts cover matching endpoints across pages; **+** indicates incomplete
+  inventory. Capacity, provenance, and optional domain appear as secondary context.
+- **Capacity details unavailable** means discovery could not retrieve capacity
+  metadata, not that the capacity is down. Focus or hover over it for the explanation.
+- **Last attempt** includes failed or unavailable version requests.
   Use the timestamp tooltip for the exact UTC time.
 - **Incomplete inventory** means the saved endpoint count is not authoritative.
 

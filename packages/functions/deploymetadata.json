@@ -295,6 +295,61 @@
         ]
       },
       "functionCode": "udf.func(\n  'runMetadataSyncPreflight',\n  async (workspaceId: string, endpointId: string, operationId: string, ctx: RayfinContext<UniversalAppSchema, AudienceType.Fabric>): Promise<AssessmentResult> =>\n    createAssessment(() => ctx.Tokens.Fabric)(workspaceId, endpointId, 'preflight', operationId),\n  []\n)"
+    },
+    {
+      "name": "upgradeMetadataSync",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "upgradeMetadataSync"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Fabric",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Fabric"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<AssessmentResult>",
+        "fabricFunctionParameters": [
+          {
+            "name": "workspaceId",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "endpointId",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "operationId",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<UniversalAppSchema, AudienceType.Fabric>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'upgradeMetadataSync',\n  async (workspaceId: string, endpointId: string, operationId: string, ctx: RayfinContext<UniversalAppSchema, AudienceType.Fabric>): Promise<AssessmentResult> =>\n    createAssessment(() => ctx.Tokens.Fabric)(workspaceId, endpointId, 'upgrade', operationId),\n  []\n)"
     }
   ]
 }

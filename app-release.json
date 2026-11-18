@@ -1,10 +1,10 @@
 {
-  "version": "2026.11.16-r20",
-  "releasedAt": "2026-11-17",
+  "version": "2026.11.16-r23",
+  "releasedAt": "2026-11-18",
   "notes": [
-    "Simplified Discovery navigation and made Rediscover environment the primary action.",
-    "Aligned scan summary metrics, added copyable workspace identities, and clarified successful discovery without implying migration readiness.",
-    "Separated finding selection from acknowledgement and reported resolution, clarified grouping, and distinguished confirmed empty scopes from filtered or acknowledged findings.",
-    "Upgrade execution and response-based verification remain disabled pending API integration."
+    "Aligned grouped inventory headings and shortened the timestamp label to Last attempt without implying successful verification.",
+    "Added explicit By workspace and Flat list layout choices and distinguished bulk read-only version checks from view controls.",
+    "Standardized workspace metadata spacing and added unboxed semantic color for reported capacity states.",
+    "Anchored open workspace menus, reduced menu spacing, and removed redundant enabled-action tooltips while preserving confirmation and disabled-state explanations."
   ]
 }
