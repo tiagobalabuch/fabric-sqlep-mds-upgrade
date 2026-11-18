@@ -89,6 +89,16 @@ If customization, schema, dependency, or service changes block the update,
 stop for maintainer review. Retain both folders if deployment or verification
 fails. Old source is not a database backup or a guaranteed rollback.
 
+An update that stops before deployment leaves the hosted app on its previous
+version. Shared application contracts under `packages/shared/src` do not define
+the database schema and can be updated normally; data-model/access-policy and
+shared build/dependency configuration changes still require manual review.
+
+Older updaters (including r17) incorrectly classify shared application code as
+schema/toolchain changes. If an r17-to-r23 update reports that error, use a
+maintainer-provided fixed updater with `--from` pointing to the existing
+installation, as described below. Running the old script again will not fix it.
+
 ### Updating a release without the updater
 
 Use the self-contained [older-installation steps](../README.md#older-installations-without-npm-run-update).
@@ -122,7 +132,7 @@ The hosting workspace does not limit discovery to that workspace.
 | --- | --- |
 | Unsupported Node version or command not found | Install Node.js 24 LTS with npm and Git, then reopen the terminal. |
 | npm cannot find the app | Open the folder containing `package.json`. Run the installer in an interactive terminal. |
-| Release lookup or template download fails | Check approved GitHub access and that a published release exists. Do not substitute an untested branch. |
+| Release lookup returns 404 or template download fails | Use the [authenticated GitHub access steps](../README.md#github-access-and-release-lookup). Private repositories return 404 to anonymous API requests; check account/repository access before concluding that no release exists. Do not substitute an untested branch. |
 | Package download returns 401, 403, or 404 | Ask your platform administrator for [package-feed access](#package-feed-access). |
 | Fabric sign-in or deployment is denied | Check the tenant/account, workspace role, assigned capacity, and Fabric Apps enablement. |
 | Discovery reports permission findings | Review [permissions](#permissions). Acknowledging a finding does not fix access. |

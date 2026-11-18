@@ -134,11 +134,15 @@ export async function prepareUpdate({
     }
     const nextFiles = await sourceFiles(candidate);
     const schemaFiles = (files) => files.filter(file =>
-      /^(?:packages\/(?:data|shared)\/|tsconfig|rayfin\/tsconfig)/.test(file) ||
+      /^(?:packages\/data\/|packages\/shared\/(?!src\/)|tsconfig|rayfin\/tsconfig)/.test(file) ||
       ['package-lock.json', 'package.json'].includes(file));
     const before = schemaFiles(await sourceFiles(baseline));
     const after = schemaFiles(nextFiles);
-    if (!isDeepStrictEqual(before, after)) throw new Error('Schema/toolchain files changed. Use a reviewed manual migration with a database backup/recovery plan.');
+    if (!isDeepStrictEqual(before, after)) {
+      const changed = [...before.filter(file => !after.includes(file)), ...after.filter(file => !before.includes(file))];
+      throw new Error(`Schema/toolchain files added or removed: ${changed.join(', ')}. ` +
+        'Use a reviewed manual migration with a database backup/recovery plan.');
+    }
     for (const file of before) {
       const a = await readFile(path.join(baseline, file));
       const b = await readFile(path.join(candidate, file));

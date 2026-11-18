@@ -30,6 +30,8 @@ async function fixture(t, changes = {}, legacy = false) {
     'rayfin/rayfin.yml': config,
     'packages/data/src/Record.ts': '@role("owner") class Record {}',
     'packages/shared/src/index.ts': 'export {};',
+    'packages/shared/package.json': '{"name":"@rayfin-app/shared","scripts":{"build":"tsc -b"}}',
+    'packages/shared/tsconfig.json': '{"compilerOptions":{"composite":true}}',
     'packages/frontend/src/App.tsx': 'old frontend',
     'packages/functions/src/function_app.ts': 'backend functions',
     'packages/functions/deploymetadata.json': JSON.stringify({
@@ -72,7 +74,11 @@ async function fixture(t, changes = {}, legacy = false) {
       JSON.stringify({ name: 'md-synclens', scripts: { update: 'node scripts/update.mjs' } }));
     await git(['add', '.']);
   }
-  for (const [file, content] of Object.entries(changes)) await writeFile(path.join(source, file), content);
+  for (const [file, content] of Object.entries(changes)) {
+    await mkdir(path.dirname(path.join(source, file)), { recursive: true });
+    await writeFile(path.join(source, file), content);
+  }
+  await git(['add', '.']);
   await commit();
   await git(['-c', 'tag.gpgsign=false', 'tag', 'v2026.11.16-r14']);
   const options = { cwd, tag: 'v2026.11.16-r14', repositoryUrl: pathToFileURL(source).href, log: () => {} };
@@ -180,6 +186,9 @@ test('blocks local customizations, missing deployment identity, and downgrades b
 test('blocks schema, access-policy, dependency, and service changes without modifying the installation', async (t) => {
   for (const changes of [
     { 'packages/data/src/Record.ts': '@role("everyone") class Record {}' },
+    { 'packages/data/src/NewRecord.ts': '@entity() class NewRecord {}' },
+    { 'packages/shared/package.json': '{"name":"@rayfin-app/shared","scripts":{"build":"custom-build"}}' },
+    { 'packages/shared/tsconfig.json': '{"compilerOptions":{"experimentalDecorators":true}}' },
     { 'package-lock.json': '{"packages":{"new-dependency":{}}}' },
     { 'rayfin/rayfin.yml': config.replace('mssql', 'postgresql') },
   ]) {
@@ -189,6 +198,29 @@ test('blocks schema, access-policy, dependency, and service changes without modi
     assert.equal(await readFile(path.join(h.cwd, 'packages', 'data', 'src', 'Record.ts'), 'utf8'),
       '@role("owner") class Record {}');
   }
+});
+
+test('allows modified and added shared application contracts without changing the existing database schema', async (t) => {
+  const h = await fixture(t, {
+    'packages/shared/src/index.ts': 'export type { UpgradeResult } from "./metadata-sync.js";',
+    'packages/shared/src/metadata-sync.ts': 'export interface UpgradeResult { status: string; }',
+  });
+  const result = await prepareUpdate(h.options);
+  assert.equal(await readFile(path.join(result.destination, 'packages', 'shared', 'src', 'metadata-sync.ts'), 'utf8'),
+    'export interface UpgradeResult { status: string; }');
+  assert.equal(await readFile(path.join(result.destination, 'packages', 'shared', 'src', 'index.ts'), 'utf8'),
+    'export type { UpgradeResult } from "./metadata-sync.js";');
+  assert.deepEqual(await readFile(path.join(result.destination, 'packages', 'data', 'src', 'Record.ts')),
+    await readFile(path.join(h.cwd, 'packages', 'data', 'src', 'Record.ts')));
+  assert.deepEqual(result.target, target);
+  assert.equal(await readFile(path.join(h.cwd, 'packages', 'shared', 'src', 'index.ts'), 'utf8'), 'export {};');
+});
+
+test('reports the exact added schema file when migration review is required', async (t) => {
+  const h = await fixture(t, { 'packages/data/src/NewRecord.ts': '@entity() class NewRecord {}' });
+  await assert.rejects(prepareUpdate(h.options),
+    /Schema\/toolchain files added or removed: packages\/data\/src\/NewRecord\.ts/);
+  assert.deepEqual((await readdir(h.temp)).sort(), ['customer', 'source']);
 });
 
 test('operator cancellation never starts deployment; verification cannot silently pass', async () => {
