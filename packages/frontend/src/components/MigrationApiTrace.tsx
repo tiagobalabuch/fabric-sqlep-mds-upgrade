@@ -23,10 +23,12 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef }: {
     <dl className="mt-400 grid gap-300 md:grid-cols-2">
       <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">{attempt ? 'Endpoint API' : 'Planned endpoint API'}</dt><dd className="mt-100 break-all"><code>{method} {url}</code></dd></div>
       {(attempt?.operationId || kind === 'upgrade') && <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">{attempt?.operationId ? 'Operation status API' : 'Operation status API (when returned)'}</dt><dd className="mt-100 break-all"><code>GET https://api.fabric.microsoft.com/v1/operations/{attempt?.operationId || '{operationId}'}</code></dd></div>}
+      {attempt?.operationId && <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">Operation result API</dt><dd className="mt-100 break-all"><code>GET https://api.fabric.microsoft.com/v1/operations/{attempt.operationId}/result</code></dd></div>}
       {[...fields, ['Workspace ID', workspaceId], ['Endpoint ID', endpointId]].map(([label, value]) =>
         <div key={label} className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="mt-100 break-all">{value}</dd></div>)}
     </dl>
     <p className="mt-300 text-muted-foreground">{attempt ? 'HTTP status and request ID describe the last observation, not every request in the operation history.' : 'Planned URLs are references, not evidence that a request ran.'} Credentials and authorization headers are not displayed.</p>
+    {kind === 'preflight' && <p className="mt-200 text-muted-foreground">Fabric returns eligibility counts and blockers, not individual eligible table names. No passing table rows have been inferred. Eligibility is not upgrade or synchronization completion.</p>}
     {kind === 'upgrade' && <p className="mt-200 text-muted-foreground">For a tracked operation, results are read with GET /operations/{'{operationId}'}/result after it succeeds. An accepted request is not upgrade completion.</p>}
   </details>;
 }

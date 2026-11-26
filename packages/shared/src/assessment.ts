@@ -53,10 +53,15 @@ export interface MetadataSyncStatus {
   } | null;
 }
 
+export type MetadataSyncPreflightBlocker = { schema: string; tableName: string } & (
+  { correctiveAction: string; error?: MetadataSyncTableError }
+  | { correctiveAction?: string; error: MetadataSyncTableError }
+);
+
 export interface MetadataSyncPreflight {
   evaluatedTableCount: number;
   eligibleTableCount: number;
-  blockers: { schema: string; tableName: string; correctiveAction: string }[];
+  blockers: MetadataSyncPreflightBlocker[];
 }
 
 export interface MetadataSyncUpgrade {

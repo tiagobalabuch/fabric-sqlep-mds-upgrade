@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import App from '@/App';
 import { listMigrations, loadMigration, saveMigration } from '@/services/migration-store';
@@ -1151,9 +1151,9 @@ describe('migration cockpit', () => {
     expect(vi.mocked(saveMigration).mock.calls[1][0].plan.preflightAttempt?.state).toBe('Unknown');
   });
 
-  it('resumes an accepted preflight through its operation instead of submitting another assessment', async () => {
+  it.each(['Pending', 'Unmapped'] as const)('resumes a saved %s preflight through its operation instead of submitting another assessment', async state => {
     const fixture: AssessmentResult = await openApiStep('preflight');
-    fixture.attempt.state = 'Pending';
+    fixture.attempt.state = state;
     fixture.attempt.operationId = '00000000-0000-0000-0000-000000000003';
     fixture.attempt.retryAfterSeconds = 0;
     fixture.tables = null;
@@ -1166,6 +1166,61 @@ describe('migration cockpit', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check assessment progress' })));
     expect(vi.mocked(runMigrationAssessment).mock.calls[1][2]).toBe(fixture.attempt.operationId);
     expect(screen.getByRole('table')).toHaveTextContent('dbo.Ready');
+  });
+
+  it('automatically completes and saves an accepted preflight after Retry-After without another click or POST', async () => {
+    const fixture = await openApiStep('preflight');
+    vi.useFakeTimers();
+    vi.setSystemTime(fixture.attempt.observedAt);
+    try {
+      const operationId = '00000000-0000-0000-0000-000000000003';
+      const accepted: AssessmentResult = { ...fixture, attempt: { ...fixture.attempt, state: 'Pending', httpStatus: 202,
+        operationId, retryAfterSeconds: 5 }, tables: null };
+      vi.mocked(runMigrationAssessment).mockResolvedValueOnce(accepted).mockImplementationOnce(async () => ({
+        ...fixture, attempt: { ...fixture.attempt, state: 'Succeeded', operationId, observedAt: new Date().toISOString() },
+        preflight: { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] },
+      }));
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+      expect(screen.getByText(/Progress is checked automatically/)).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
+      expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => call[2])).toEqual(['', operationId]);
+      expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('All evaluated tables eligible');
+      const saved = vi.mocked(saveMigration).mock.lastCall![0];
+      expect(saved.plan.preflightResult).toEqual({ evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] });
+      expect(saved.plan.preflightAttempt).toMatchObject({ state: 'Succeeded', operationId, requestedAt: fixture.attempt.requestedAt });
+      expect(saved.events.at(-1)?.assessment).toMatchObject({ phase: 'result', attempt: { state: 'Succeeded' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('resumes saved pending preflight automatically and stops when its progress cannot be saved', async () => {
+    const fixture = await openApiStep('preflight');
+    const operationId = '00000000-0000-0000-0000-000000000003';
+    const pending = { ...fixture.attempt, state: 'Pending' as const, httpStatus: 202, operationId, retryAfterSeconds: 5 };
+    const record = { id: 'pending-record', name: 'Pending endpoint', workspaceId: fixture.attempt.workspaceId,
+      endpointId: fixture.attempt.endpointId, snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue({ plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId,
+      endpointId: record.endpointId, preflightAttempt: pending }, events: [] });
+    cleanup();
+    render(<App />);
+    const review = await screen.findByRole('button', { name: 'Review Pending endpoint' });
+    vi.useFakeTimers();
+    vi.setSystemTime(pending.observedAt);
+    try {
+      await act(async () => fireEvent.click(review));
+      expect(screen.getByRole('heading', { name: 'Pending endpoint', level: 1 })).toBeVisible();
+      vi.mocked(saveMigration).mockRejectedValueOnce(new Error('Storage unavailable'));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByRole('alert')).toHaveTextContent('The API check was not submitted.');
+      expect(runMigrationAssessment).not.toHaveBeenCalled();
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(saveMigration).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it('allows browsing the prepared flow without self-certifying preflight or sending an upgrade', async () => {
@@ -1231,7 +1286,7 @@ describe('migration cockpit', () => {
     await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm upgrade' })));
   }
 
-  it('requires explicit upgrade confirmation, saves intent before invocation, and resumes an accepted operation after reload', async () => {
+  it.each(['Succeeded', 'succeeded'])('requires upgrade confirmation and resumes a saved operation with outcome %s after reload', async itemMigrationStatus => {
     const { view, baseline } = await openUpgrade();
     screen.getByRole('button', { name: 'Upgrade endpoint' }).focus();
     fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
@@ -1263,15 +1318,20 @@ describe('migration cockpit', () => {
     fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run upgrade/ }));
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...accepted, attempt: { ...accepted.attempt, state: 'Succeeded', httpStatus: 200 },
-      upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'Succeeded',
+      upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus,
         tableStatuses: [{ schema: 'dbo', tableName: 'Orders', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: at, error: null }] } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' })));
     expect(vi.mocked(runMigrationAssessment).mock.calls[1][2]).toBe(operationId);
     expect(screen.getByText('4 of 5 steps verified')).toBeVisible();
     expect(vi.mocked(saveMigration).mock.lastCall?.[0].plan.tables[0]).toMatchObject({ synchronization: 'unknown', freshness: 'unknown', consumers: 'unknown' });
-    fireEvent.click(screen.getByRole('button', { name: 'View upgrade results' }));
+    expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review table results' }));
     expect(screen.getByRole('table')).toHaveTextContent('dbo.Orders');
-    expect(screen.getByText('Fabric outcome: Succeeded')).toBeVisible();
+    expect(screen.getByText('Upgrade complete')).toBeVisible();
+    expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Validate endpoint' }));
+    expect(screen.getByRole('button', { name: 'Recheck endpoint' })).toBeVisible();
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
   });
 
   it('does not send an upgrade when intent cannot be saved', async () => {

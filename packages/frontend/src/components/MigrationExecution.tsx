@@ -1,54 +1,68 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Database, Table2 } from 'lucide-react';
-import { canUpgrade, type MigrationPlan } from '@/lib/migration';
-import { metadataSyncTableName, type AssessmentKind } from '@rayfin-app/shared';
+import { canUpgrade, upgradeOperationState, upgradeResultsComplete, type MigrationPlan } from '@/lib/migration';
+import { metadataSyncMigrationOutcome, metadataSyncTableName, type AssessmentKind } from '@rayfin-app/shared';
 import { MigrationApiTrace } from '@/components/MigrationApiTrace';
 import { MigrationActionPanel } from '@/components/MigrationActionPanel';
 import { MigrationTableResults, type MigrationResultRow } from '@/components/MigrationTableResults';
 import { AssessmentAction } from '@/components/MigrationAssessment';
 
-export function MigrationExecution({ plan, stage, versionResult, onPreflight, upgradeResults, busy = false, blocked = false, saving = false, onRun }: {
+export function MigrationExecution({ plan, stage, versionResult, onPreflight, onResults, onValidate, upgradeResults, busy = false, blocked = false, saving = false, onRun }: {
   plan: MigrationPlan; stage: 'upgrade' | 'results' | 'validation'; versionResult?: ReactNode;
   onPreflight?(): void;
+  onResults?(): void;
+  onValidate?(): void;
   upgradeResults?: { rows: MigrationResultRow[]; complete: boolean };
   busy?: boolean; blocked?: boolean; saving?: boolean;
   onRun?(kind: AssessmentKind, operationId?: string): void;
 }) {
-  const activeLegacyOperation = plan.operation === 'Running' || plan.operation === 'Unknown';
+  const operation = upgradeOperationState(plan);
+  const activeLegacyOperation = operation === 'Running' || operation === 'Unknown';
   const [confirming, setConfirming] = useState(false);
   const attempt = plan.upgradeAttempt;
-  const progress = Boolean(attempt?.operationId && ['Pending', 'Unknown', 'Unmapped'].includes(attempt.state));
   const response = attempt?.state === 'Succeeded' ? plan.upgradeResult : undefined;
+  const outcome = response ? metadataSyncMigrationOutcome(response.itemMigrationStatus) : undefined;
+  const progress = Boolean(attempt?.operationId && (['Pending', 'Unknown', 'Unmapped'].includes(attempt.state) || outcome === 'Unknown'));
+  const outcomeTitle = outcome === 'Succeeded' ? 'Upgrade complete'
+    : outcome === 'PartiallySucceeded' ? 'Upgrade partially completed'
+      : outcome === 'Failed' ? 'Upgrade failed' : 'Upgrade outcome needs review';
   const returnedNames = new Set(response?.tableStatuses.map(metadataSyncTableName));
   const missing = response ? plan.tables.filter(table => !returnedNames.has(table.name)) : [];
   const results = upgradeResults || (response ? {
     rows: response.tableStatuses.map(table => ({
       name: metadataSyncTableName(table), outcome: table.error || table.syncArchitectureVersion === 'V1' ? 'fail' as const
         : table.syncArchitectureVersion === 'V2' ? 'pass' as const : 'unknown' as const,
-      finding: table.error ? `${table.error.errorCode}: ${table.error.message}` : `Table architecture: ${table.syncArchitectureVersion}.`,
+      finding: table.error ? `${table.error.errorCode}: ${table.error.message}`
+        : table.syncArchitectureVersion === 'V1' ? 'Still on legacy metadata sync (V1).'
+          : table.syncArchitectureVersion === 'Unknown' ? 'Table architecture was not recognized.' : '',
       details: table.lastSuccessfulSyncDateTime ? `Last successful sync: ${table.lastSuccessfulSyncDateTime}. This timestamp alone does not establish freshness.`
         : 'No successful synchronization timestamp returned.',
     })),
-    complete: ['Succeeded', 'PartiallySucceeded', 'Failed'].includes(response.itemMigrationStatus)
-      && response.tableStatuses.length >= (plan.preflightResult?.evaluatedTableCount ?? 0)
-      && plan.tables.length === response.tableStatuses.length,
+    complete: upgradeResultsComplete(plan),
   } : undefined);
   return <div className="space-y-400">
-    {activeLegacyOperation && <p role="alert" className="rounded-xl bg-warning-background p-400 text-warning">A previously recorded operation is {plan.operation.toLowerCase()}. Investigate it before any future submission. Do not resubmit an active or uncertain upgrade.</p>}
+    {activeLegacyOperation && <p role="alert" className="rounded-xl bg-warning-background p-400 text-warning">
+      {operation === 'Running' ? 'The upgrade is still running. Use Check upgrade progress to retrieve its saved result.'
+        : progress ? 'The last upgrade result has not been verified. Use Check upgrade progress; this does not submit another upgrade.'
+          : 'No verified upgrade result is available. Investigate the last submission in Fabric.'} Do not resubmit an active or uncertain upgrade.
+    </p>}
     {stage === 'upgrade' ? <>
-      <MigrationActionPanel label="Upgrade action panel" title={response ? `Upgrade result: ${response.itemMigrationStatus}` : 'Upgrade metadata sync'}
+      <MigrationActionPanel label="Upgrade action panel" title={response ? outcomeTitle : progress ? 'Track the submitted upgrade' : 'Upgrade metadata sync'}
+        compact={Boolean(response)}
+        metadata={response && attempt && <span>Endpoint: {response.syncArchitectureVersion} · HTTP {attempt.httpStatus} · Result received <time dateTime={attempt.observedAt}>{new Date(attempt.observedAt).toLocaleString(undefined, { timeZone: 'UTC' })} UTC</time></span>}
         description={attempt && attempt.state !== 'Succeeded' ? attempt.message
+          : response ? outcome === 'Succeeded' ? `${response.tableStatuses.length.toLocaleString()} table results received. Review them, then validate synchronization, freshness, and consumers. No further upgrade submission is needed.`
+            : outcome !== 'Unknown' ? 'Review table failures, remediate, and rerun preflight before retrying the remaining tables.'
+              : `Fabric returned outcome "${response.itemMigrationStatus}". Check the saved operation or investigate its result before any new submission.`
           : canUpgrade(plan) ? 'Preflight is ready. Confirm the change window and recovery plan before upgrading this entire endpoint.'
-          : response ? response.itemMigrationStatus === 'Succeeded' ? 'Review all table outcomes, then validate synchronization, freshness, and consumers.'
-            : ['PartiallySucceeded', 'Failed'].includes(response.itemMigrationStatus) ? 'Resolve table failures and rerun preflight before retrying the upgrade.'
-            : 'This migration outcome is not recognized. Investigate it before any further submission.'
           : 'Run a successful version check and preflight first. Resolve active or uncertain operations before submitting an upgrade.'}
         icon={<Database className="icon-size-500" />}>
         <div role="group" aria-label="Step actions" className="flex flex-wrap justify-center gap-300">
-          <AssessmentAction kind="upgrade" plan={plan} busy={busy} saving={saving}
+          {response && onResults && <button className="min-h-control rounded-xl bg-primary px-400 py-200 text-300 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring" onClick={onResults}>Review table results</button>}
+          {(!response || progress || canUpgrade(plan)) && <AssessmentAction kind="upgrade" plan={plan} busy={busy} saving={saving}
             blocked={blocked || !onRun || (!progress && !canUpgrade(plan))}
-            onRun={(kind, operationId) => { if (operationId) onRun?.(kind, operationId); else setConfirming(true); }} />
-          {onPreflight && <button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={onPreflight}>Review preflight</button>}
+            onRun={(kind, operationId) => { if (operationId) onRun?.(kind, operationId); else setConfirming(true); }} />}
+          {onPreflight && outcome !== 'Succeeded' && <button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={onPreflight}>Review preflight</button>}
         </div>
         {plan.preflightResult && plan.preflightResult.evaluatedTableCount > 5000 && <p className="text-200 text-warning">This endpoint exceeds the app's 5,000-table evidence limit. Use the supported external workflow; no upgrade can be submitted here.</p>}
         {plan.preflightResult && plan.preflightResult.evaluatedTableCount < plan.tables.length && <p role="status" className="text-200 text-warning">Preflight evaluated fewer tables than the saved inventory. Reconcile the missing coverage before upgrading.</p>}
@@ -56,15 +70,16 @@ export function MigrationExecution({ plan, stage, versionResult, onPreflight, up
       {confirming && <ConfirmUpgrade plan={plan} blocked={blocked || busy || !canUpgrade(plan)}
         onCancel={() => setConfirming(false)} onConfirm={() => { setConfirming(false); onRun?.('upgrade'); }} />}
     </> : stage === 'results' ? <>
-      <MigrationActionPanel label="Upgrade results" title={response ? `Fabric outcome: ${response.itemMigrationStatus}` : results ? 'Upgrade response received' : 'No upgrade results yet'} compact={Boolean(results)}
+      <MigrationActionPanel label="Upgrade results" title={response ? outcomeTitle : results ? 'Upgrade response received' : 'No upgrade results yet'} compact={Boolean(results)}
         description={results ? undefined : 'Results will appear after the operation finishes and its result is retrieved. An accepted request is not completion.'} icon={<Table2 className="icon-size-500" />}>
         {response && <p className="text-200">Endpoint architecture returned by upgrade: {response.syncArchitectureVersion}. Recheck current status in Validate.</p>}
         {progress && <AssessmentAction kind="upgrade" plan={plan} busy={busy} saving={saving} blocked={blocked || !onRun} onRun={(kind, operationId) => onRun?.(kind, operationId)} />}
-        {onPreflight && <div role="group" aria-label="Step actions" className="flex justify-center">
+        {onValidate && outcome === 'Succeeded' && results?.complete && <button className="min-h-control rounded-xl bg-primary px-400 py-200 text-300 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring" onClick={onValidate}>Validate endpoint</button>}
+        {onPreflight && outcome !== 'Succeeded' && <div role="group" aria-label="Step actions" className="flex justify-center">
           <button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={onPreflight}>Review preflight</button>
         </div>}
       </MigrationActionPanel>
-      {results && <MigrationTableResults kind="upgrade" rows={results.rows} complete={results.complete} />}
+      {results && <MigrationTableResults key={`${attempt?.requestedAt}/${attempt?.observedAt}`} kind="upgrade" rows={results.rows} complete={results.complete} />}
       {response && <p className="text-200 text-muted-foreground">Returned {response.tableStatuses.length} table statuses; preflight evaluated {plan.preflightResult?.evaluatedTableCount ?? 'an unrecorded number of'} tables.</p>}
       {missing.length > 0 && <details className="rounded-xl border border-warning/30 p-400 text-200">
         <summary className="min-h-control cursor-pointer font-medium">Saved tables missing from upgrade results ({missing.length})</summary>
@@ -84,7 +99,7 @@ export function MigrationExecution({ plan, stage, versionResult, onPreflight, up
         </section>
       </details>
     </> : <>
-      <p role="status" className="rounded-xl bg-accent p-400 text-200 text-accent-foreground">{response?.itemMigrationStatus === 'Succeeded' && results?.complete
+      <p role="status" className="rounded-xl bg-accent p-400 text-200 text-accent-foreground">{outcome === 'Succeeded' && results?.complete
         ? 'Upgrade results are recorded. Recheck the version and complete synchronization, freshness, schema, and consumer checks outside the app.'
         : 'Upgrade results are required before validation can complete.'}</p>
       {versionResult}

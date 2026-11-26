@@ -1,4 +1,4 @@
-import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncTableLimit, metadataSyncTableName, metadataSyncTableNameLimit,
+import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncMigrationOutcome, metadataSyncTableLimit, metadataSyncTableName, metadataSyncTableNameLimit,
   type AssessmentKind, type AssessmentResult } from '@rayfin-app/shared';
 import { getRayfinClient } from '@/lib/rayfin-client';
 import { isGuid, newTable, type MigrationPlan } from '@/lib/migration';
@@ -43,7 +43,7 @@ export function applyAssessment(plan: MigrationPlan, result: AssessmentResult): 
   if (attempt.operationId && previous?.operationId?.toLowerCase() === attempt.operationId.toLowerCase()) attempt.requestedAt = previous.requestedAt;
   const next = { ...plan, [attempt.kind === 'version' ? 'versionAttempt' : attempt.kind === 'preflight' ? 'preflightAttempt' : 'upgradeAttempt']: attempt };
   if (attempt.kind === 'upgrade') {
-    const outcome = result.upgrade?.itemMigrationStatus;
+    const outcome = result.upgrade ? metadataSyncMigrationOutcome(result.upgrade.itemMigrationStatus) : 'Unknown';
     const operation = attempt.state === 'Pending' ? 'Running' : attempt.state === 'Unknown' || attempt.state === 'Unmapped' ? 'Unknown'
       : attempt.state === 'Succeeded' ? outcome === 'Succeeded' ? 'Succeeded'
         : outcome === 'Failed' || outcome === 'PartiallySucceeded' ? 'Failed' : 'Unknown' : 'Failed';

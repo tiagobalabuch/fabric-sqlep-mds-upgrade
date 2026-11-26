@@ -1,10 +1,25 @@
 import { fireEvent, render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MigrationExecution } from './MigrationExecution';
-import { initialPlan } from '@/lib/migration';
+import { initialPlan, newTable, type MigrationPlan } from '@/lib/migration';
 
 const plan = { ...initialPlan, name: 'Endpoint', workspaceId: '00000000-0000-0000-0000-000000000001',
   endpointId: '00000000-0000-0000-0000-000000000002' };
+
+function completedPlan(itemMigrationStatus: string): MigrationPlan {
+  const at = new Date().toISOString();
+  const tableStatuses = Array.from({ length: 36 }, (_, index) => ({
+    schema: 'dbo', tableName: `Table_${index}`, syncArchitectureVersion: 'V2' as const, lastSuccessfulSyncDateTime: at, error: null,
+  }));
+  return { ...plan, operation: 'Unknown',
+    upgradeAttempt: { kind: 'upgrade', workspaceId: plan.workspaceId, endpointId: plan.endpointId, requestedAt: at, observedAt: at,
+      state: 'Succeeded', httpStatus: 200, operationId: '00000000-0000-0000-0000-000000000003', requestId: null,
+      retryAfterSeconds: null, message: `Fabric outcome: ${itemMigrationStatus}` },
+    upgradeResult: { syncArchitectureVersion: 'V2', itemMigrationStatus, tableStatuses },
+    preflightResult: { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] },
+    tables: tableStatuses.map(table => ({ ...newTable(`dbo.${table.tableName}`), version: 'V2' })),
+  };
+}
 
 describe('prepared endpoint execution', () => {
   it.each(['Running', 'Unknown'] as const)('retains the no-resubmit warning and read-only legacy evidence for %s operations', operation => {
@@ -33,5 +48,33 @@ describe('prepared endpoint execution', () => {
     fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
     expect(screen.getByText(`GET https://api.fabric.microsoft.com/v1/workspaces/${plan.workspaceId}/sqlEndpoints/${plan.endpointId}/metadataSyncMigrationStatus`)).toBeVisible();
     expect(screen.getByText('No API attempt recorded.')).toBeVisible();
+  });
+
+  it('recognizes the observed succeeded outcome, removes stale uncertainty, and offers results then validation instead of another submission', () => {
+    const upgraded = completedPlan('succeeded');
+    const onRun = vi.fn(), onResults = vi.fn(), onValidate = vi.fn();
+    const { rerender } = render(<MigrationExecution plan={upgraded} stage="upgrade" onRun={onRun} onResults={onResults} />);
+    expect(screen.getByText('Upgrade complete')).toBeVisible();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review table results' }));
+    expect(onResults).toHaveBeenCalledOnce();
+    expect(onRun).not.toHaveBeenCalled();
+    rerender(<MigrationExecution plan={upgraded} stage="results" onRun={onRun} onValidate={onValidate} />);
+    expect(screen.getByText('All tables upgraded')).toBeVisible();
+    expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Upgraded: 36 tables' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Validate endpoint' }));
+    expect(onValidate).toHaveBeenCalledOnce();
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('retains safe GET recovery for genuinely unrecognized completed migration outcomes', () => {
+    const onRun = vi.fn();
+    render(<MigrationExecution plan={completedPlan('FutureOutcome')} stage="upgrade" onRun={onRun} />);
+    expect(screen.getByRole('alert')).toHaveTextContent('has not been verified');
+    expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' }));
+    expect(onRun).toHaveBeenCalledExactlyOnceWith('upgrade', '00000000-0000-0000-0000-000000000003');
   });
 });

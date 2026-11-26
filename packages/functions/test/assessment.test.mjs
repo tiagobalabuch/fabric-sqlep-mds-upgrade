@@ -12,6 +12,11 @@ const preflight = { evaluatedTableCount: 1250, eligibleTableCount: 1248, blocker
   { schema: 'dbo', tableName: 'LegacyAudit', correctiveAction: 'Remove the unsupported column type before upgrading, then rerun preflight.' },
   { schema: 'sales', tableName: 'ArchivedOrders', correctiveAction: 'Recreate the table with a supported Delta writer version, then rerun preflight.' },
 ] };
+const errorPreflight = { evaluatedTableCount: 8, eligibleTableCount: 7, blockers: [{
+  schema: 'dbo', tableName: 'repro_multipart_9825124c',
+  error: { errorCode: 'InternalError',
+    message: "The SQL query failed while running. Message=<ccon>Can't access the table as the latest checkpoint is a multi-part checkpoint that isn't supported.</ccon>, Code=24795, State=3" },
+}] };
 const partial = { syncArchitectureVersion: 'V2', itemMigrationStatus: 'PartiallySucceeded', tableStatuses: [
   { schema: 'dbo', tableName: 'Orders', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: '2026-06-09T14:31:25Z' },
   { schema: 'dbo', tableName: 'OrderDetails', syncArchitectureVersion: 'V1',
@@ -41,12 +46,73 @@ test('preflight preserves published aggregate counts and blockers without invent
     assert.equal(options.body, undefined);
     return json(preflight);
   });
+
   const result = await service(workspaceId, endpointId, 'preflight');
   assert.equal(result.attempt.state, 'Succeeded');
   assert.deepEqual(result.preflight, preflight);
   assert.equal(result.tables.length, 2);
   assert(result.tables.every(table => table.readiness === 'fail'));
   assert.equal(result.tables[0].name, 'dbo.LegacyAudit');
+});
+
+test('maps the observed migration-status attempt field names while preserving its outcome', async () => {
+  const body = { syncArchitectureVersion: 'V2', tableFailures: [], lastMigrationAttempt: {
+    sourceVersion: 'V1', targetVersion: 'V2', status: 'succeeded', completedAt: '2026-11-21T14:39:57.9869476Z',
+  } };
+  const result = await createAssessment(() => 'test-only', async (_, options) => {
+    assert.equal(options.method, 'GET');
+    return json(body);
+  })(workspaceId, endpointId, 'version');
+  assert.equal(result.attempt.state, 'Succeeded');
+  assert.deepEqual(result.migrationStatus.lastMigrationAttempt, {
+    sourceSyncArchitectureVersion: 'V1', targetSyncArchitectureVersion: 'V2',
+    itemMigrationStatus: 'succeeded', completedDateTime: body.lastMigrationAttempt.completedAt,
+  });
+});
+
+test('rejects contradictory successful upgrade results regardless of outcome casing', async () => {
+  for (const outcome of ['Succeeded', 'succeeded', 'SUCCEEDED']) {
+    const result = await createAssessment(() => 'test-only', async () => json({
+      ...partial, itemMigrationStatus: outcome,
+    }))(workspaceId, endpointId, 'upgrade', operationId);
+    assert.equal(result.attempt.state, 'Unmapped');
+    assert.equal(result.upgrade, undefined);
+  }
+});
+
+test('recovers an observed error-only preflight blocker from the saved operation result without another POST', async () => {
+  const calls = [];
+  const service = createAssessment(() => 'test-only', async (url, options) => {
+    calls.push({ url, method: options.method });
+    return url.endsWith('/result') ? json(errorPreflight) : json({ status: 'Succeeded' });
+  });
+  const result = await service(workspaceId, endpointId, 'preflight', operationId);
+  assert.equal(result.attempt.state, 'Succeeded');
+  assert.deepEqual(result.preflight, errorPreflight);
+  assert.deepEqual(result.tables, [{ name: 'dbo.repro_multipart_9825124c', readiness: 'fail',
+    finding: errorPreflight.blockers[0].error.message }]);
+  assert.deepEqual(calls, [
+    { url: `https://api.fabric.microsoft.com/v1/operations/${operationId}`, method: 'GET' },
+    { url: `https://api.fabric.microsoft.com/v1/operations/${operationId}/result`, method: 'GET' },
+  ]);
+});
+
+test('preserves correctiveAction and diagnostic error together, with correctiveAction as the primary finding', async () => {
+  const blocker = { ...errorPreflight.blockers[0], correctiveAction: 'Create a supported checkpoint, then rerun preflight.' };
+  const body = { ...errorPreflight, blockers: [blocker] };
+  const result = await createAssessment(() => 'test-only', async () => json(body))(workspaceId, endpointId, 'preflight');
+  assert.equal(result.attempt.state, 'Succeeded');
+  assert.deepEqual(result.preflight, body);
+  assert.equal(result.tables[0].finding, blocker.correctiveAction);
+  for (const malformed of [
+    { schema: 'dbo', tableName: 'MissingDetails' },
+    { ...blocker, correctiveAction: 123 },
+    { ...blocker, error: { errorCode: 'InternalError' } },
+  ]) {
+    const rejected = await createAssessment(() => 'test-only', async () => json({ ...errorPreflight, blockers: [malformed] }))(workspaceId, endpointId, 'preflight');
+    assert.equal(rejected.attempt.state, 'Unmapped');
+    assert.equal(rejected.preflight, undefined);
+  }
 });
 
 test('upgrade checks for an active migration, POSTs without a body, and retains partial per-table results', async () => {
@@ -130,16 +196,107 @@ test('running, failed and temporarily unavailable LRO results never become succe
   assert.equal(result.attempt.operationId, operationId);
 });
 
-test('unsafe result locations are not followed and accepted requests without references remain uncertain', async () => {
-  let calls = 0;
-  const service = createAssessment(() => 'test-only', async () => {
-    calls++; return json({ status: 'Succeeded' }, 200, { Location: 'https://outside.invalid/private' });
+test('resumes a saved preflight when the operation endpoint returns the completed result directly', async () => {
+  const body = { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] };
+  const calls = [];
+  const service = createAssessment(() => 'test-only', async (url, options) => {
+    calls.push({ url, method: options.method });
+    return json(body);
   });
-  assert.equal((await service(workspaceId, endpointId, 'upgrade', operationId)).attempt.state, 'Unknown');
-  assert.equal(calls, 1);
+  const result = await service(workspaceId, endpointId, 'preflight', operationId);
+  assert.equal(result.attempt.state, 'Succeeded');
+  assert.equal(result.attempt.httpStatus, 200);
+  assert.equal(result.attempt.operationId, operationId);
+  assert.deepEqual(result.preflight, body);
+  assert.deepEqual(result.tables, []);
+  assert.deepEqual(calls, [{ url: `https://api.fabric.microsoft.com/v1/operations/${operationId}`, method: 'GET' }]);
+});
+
+test('direct operation results retain upgrade outcomes and reject malformed or contradictory payloads', async () => {
+  const upgraded = await createAssessment(() => 'test-only', async () => json(partial))(workspaceId, endpointId, 'upgrade', operationId);
+  assert.equal(upgraded.attempt.state, 'Succeeded');
+  assert.deepEqual(upgraded.upgrade.tableStatuses.map(table => table.syncArchitectureVersion), ['V2', 'V1']);
+  for (const body of [
+    {},
+    { evaluatedTableCount: 36, eligibleTableCount: 37, blockers: [] },
+    { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [], status: 'FutureState' },
+  ]) {
+    const result = await createAssessment(() => 'test-only', async () => json(body))(workspaceId, endpointId, 'preflight', operationId);
+    assert(['Unmapped', 'Unknown'].includes(result.attempt.state));
+    assert.equal(result.preflight, undefined);
+  }
+});
+
+test('a pending progress response keeps the saved operation reference when headers are absent', async () => {
+  const result = await createAssessment(() => 'test-only', async (_, options) => {
+    assert.equal(options.method, 'GET');
+    return json(null, 202, { 'Retry-After': '20' });
+  })(workspaceId, endpointId, 'preflight', operationId);
+  assert.equal(result.attempt.state, 'Pending');
+  assert.equal(result.attempt.operationId, operationId);
+  assert.equal(result.attempt.retryAfterSeconds, 20);
+  const mismatched = await createAssessment(() => 'test-only', async () => json(null, 202, {
+    'x-ms-operation-id': workspaceId,
+  }))(workspaceId, endpointId, 'preflight', operationId);
+  assert.equal(mismatched.attempt.state, 'Unknown');
+  assert.equal(mismatched.attempt.operationId, operationId);
+});
+
+test('accepted requests without usable operation references remain uncertain', async () => {
   for (const headers of [{}, { Location: 'https://outside.invalid/private' }]) {
     const result = await createAssessment(() => 'test-only', async () => json(null, 202, headers))(workspaceId, endpointId, 'preflight');
     assert.equal(result.attempt.state, 'Unknown');
+  }
+});
+
+test('accepts documented operation locations without v1 and retrieves results through the canonical API', async () => {
+  for (const kind of ['preflight', 'upgrade']) {
+    for (const prefix of ['', '/v1']) {
+      const calls = [];
+      const service = createAssessment(() => 'test-only', async (url, options) => {
+        calls.push({ url, method: options.method });
+        if (url.endsWith('metadataSyncMigrationStatus')) return json(status);
+        if (options.method === 'POST') return json(null, 202, {
+          Location: `https://api.fabric.microsoft.com${prefix}/operations/${operationId}`, 'Retry-After': '20',
+        });
+        if (url.endsWith('/result')) return json(kind === 'upgrade' ? partial : preflight);
+        return json({ status: 'Succeeded', percentComplete: 100 }, 200, {
+          Location: `https://api.fabric.microsoft.com${prefix}/operations/${operationId}/result`,
+        });
+      });
+      const accepted = await service(workspaceId, endpointId, kind);
+      assert.equal(accepted.attempt.state, 'Pending');
+      assert.equal(accepted.attempt.operationId, operationId);
+      const completed = await service(workspaceId, endpointId, kind, operationId);
+      assert.equal(completed.attempt.state, 'Succeeded');
+      assert.equal(calls.filter(call => call.method === 'POST').length, 1);
+      assert.equal(calls.at(-1).url, `https://api.fabric.microsoft.com/v1/operations/${operationId}/result`);
+    }
+  }
+});
+
+test('ignores advertised result locations and retrieves only the saved operation from the canonical API', async () => {
+  for (const location of [
+    `https://wabi-west-us3-a-primary-redirect.analysis.windows.net/v1/operations/${operationId}/result`,
+    `https://api.fabric.microsoft.com/operations/${workspaceId}/result`,
+    `https://outside.invalid/operations/${operationId}/result`,
+    `https://api.fabric.microsoft.com/operations/${operationId}/result?unexpected=true`,
+    `https://api.fabric.microsoft.com/operations/${operationId}/result#unexpected`,
+  ]) {
+    const calls = [];
+    const service = createAssessment(() => 'test-only', async (url, options) => {
+      calls.push({ url, method: options.method });
+      if (url.endsWith('/result')) return json({ evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] });
+      return json({ status: 'Succeeded' }, 200, { Location: location });
+    });
+    const result = await service(workspaceId, endpointId, 'preflight', operationId);
+    assert.equal(result.attempt.state, 'Succeeded');
+    assert.equal(result.attempt.operationId, operationId);
+    assert.deepEqual(result.preflight, { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] });
+    assert.deepEqual(calls, [
+      { url: `https://api.fabric.microsoft.com/v1/operations/${operationId}`, method: 'GET' },
+      { url: `https://api.fabric.microsoft.com/v1/operations/${operationId}/result`, method: 'GET' },
+    ]);
   }
 });
 

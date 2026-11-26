@@ -15,7 +15,7 @@ describe('migration table result presentation', () => {
     expect(screen.getByRole('button', { name: 'Blocked: 1 table' })).toHaveAttribute('aria-pressed', 'true');
     expect(screen.getByRole('table')).toHaveTextContent('dbo.Orders');
     expect(screen.getByRole('table')).not.toHaveTextContent('dbo.Customers');
-    expect(screen.getByText('Showing 1 of 3 returned tables - Blocked')).toBeVisible();
+    expect(screen.getByText('Showing 1-1 of 1 matching tables (3 returned) - Blocked')).toBeVisible();
     expect(screen.getByText('Results incomplete')).toBeVisible();
     expect(screen.queryByText('All tables ready')).not.toBeInTheDocument();
     expect(screen.getByText('Synthetic per-table details')).not.toBeVisible();
@@ -77,6 +77,29 @@ describe('migration table result presentation', () => {
     render(<MigrationTableResults kind="upgrade" rows={[ready]} complete={false} />);
     expect(screen.getByText('Results incomplete')).toBeVisible();
     expect(screen.queryByText('All tables upgraded')).not.toBeInTheDocument();
+  });
+
+  it.each([100, 1000])('keeps %i table results bounded, supports direct paging, and searches across every page', count => {
+    const rows: MigrationResultRow[] = Array.from({ length: count }, (_, index) => ({
+      name: `dbo.Table_${index}`, outcome: index === count - 1 ? 'fail' : 'pass', finding: index === count - 1 ? 'Requires remediation' : '',
+    }));
+    render(<MigrationTableResults kind="upgrade" rows={rows} complete />);
+    expect(screen.getByRole('table')).toHaveTextContent(`dbo.Table_${count - 1}`);
+    fireEvent.click(screen.getByRole('button', { name: `All results (${count.toLocaleString()})` }));
+    expect(screen.getAllByRole('row')).toHaveLength(26);
+    fireEvent.click(screen.getByRole('button', { name: 'Last results' }));
+    expect(screen.getByRole('table')).toHaveTextContent(`dbo.Table_${count - 1}`);
+    expect(screen.getByRole('button', { name: 'Next results' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'First results' }));
+    expect(screen.getByRole('table')).toHaveTextContent('dbo.Table_0');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Table results per page' }), { target: { value: '100' } });
+    expect(screen.getAllByRole('row')).toHaveLength(101);
+    expect(screen.getByRole('button', { name: 'Failed: 1 table' })).toBeVisible();
+    expect(screen.getByRole('button', { name: `Upgraded: ${count - 1} tables` })).toBeVisible();
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search table results' }), { target: { value: `Table_${count - 1}` } });
+    expect(screen.getAllByRole('row')).toHaveLength(2);
+    expect(screen.getByRole('table')).toHaveTextContent(`dbo.Table_${count - 1}`);
+    expect(screen.queryByRole('navigation', { name: 'Table result pages' })).not.toBeInTheDocument();
   });
 
   it('shows no fabricated result counts before an app upgrade response exists', () => {

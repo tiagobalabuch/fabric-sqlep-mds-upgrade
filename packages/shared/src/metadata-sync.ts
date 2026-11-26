@@ -1,4 +1,4 @@
-import type { MetadataSyncPreflight, MetadataSyncStatus, MetadataSyncTableError, MetadataSyncUpgrade } from './assessment.js';
+import type { MetadataSyncPreflight, MetadataSyncPreflightBlocker, MetadataSyncStatus, MetadataSyncTableError, MetadataSyncUpgrade } from './assessment.js';
 
 export const metadataSyncTableLimit = 5000;
 export const metadataSyncTableNameLimit = 517;
@@ -6,6 +6,21 @@ export const metadataSyncTableNameLimit = 517;
 export function metadataSyncTableName(table: { schema: string; tableName: string }): string {
   const quote = (part: string) => /^[A-Za-z_][A-Za-z_0-9]*$/.test(part) ? part : `[${part.replaceAll(']', ']]')}]`;
   return `${quote(table.schema)}.${quote(table.tableName)}`;
+}
+
+export function metadataSyncBlockerFinding(blocker: MetadataSyncPreflightBlocker): string {
+  if (blocker.correctiveAction !== undefined) return blocker.correctiveAction;
+  if (blocker.error) return blocker.error.message;
+  throw new Error('The blocker has no corrective action or error message.');
+}
+
+export function metadataSyncMigrationOutcome(value: string): 'Succeeded' | 'PartiallySucceeded' | 'Failed' | 'Unknown' {
+  switch (value.toLowerCase()) {
+    case 'succeeded': return 'Succeeded';
+    case 'partiallysucceeded': return 'PartiallySucceeded';
+    case 'failed': return 'Failed';
+    default: return 'Unknown';
+  }
 }
 
 function object(value: unknown): Record<string, unknown> {
@@ -61,10 +76,10 @@ export function mapVersion(body: unknown): MetadataSyncStatus {
       return { ...identity(failure), error: error(failure.error) };
     })),
     lastMigrationAttempt: attempt ? {
-      sourceSyncArchitectureVersion: version(attempt.sourceSyncArchitectureVersion),
-      targetSyncArchitectureVersion: version(attempt.targetSyncArchitectureVersion),
-      itemMigrationStatus: text(attempt.itemMigrationStatus, 100),
-      completedDateTime: timestamp(attempt.completedDateTime),
+      sourceSyncArchitectureVersion: version(attempt.sourceSyncArchitectureVersion === undefined ? attempt.sourceVersion : attempt.sourceSyncArchitectureVersion),
+      targetSyncArchitectureVersion: version(attempt.targetSyncArchitectureVersion === undefined ? attempt.targetVersion : attempt.targetSyncArchitectureVersion),
+      itemMigrationStatus: text(attempt.itemMigrationStatus === undefined ? attempt.status : attempt.itemMigrationStatus, 100),
+      completedDateTime: timestamp(attempt.completedDateTime === undefined ? attempt.completedAt : attempt.completedDateTime),
     } : null,
   };
 }
@@ -76,9 +91,14 @@ export function mapPreflight(body: unknown): MetadataSyncPreflight {
     || Number(evaluated) < 0 || Number(evaluated) > 2147483647 || Number(eligible) < 0 || Number(eligible) > Number(evaluated)) {
     throw new Error('Invalid table eligibility counts.');
   }
-  const blockers = unique(rows(row.blockers).map(value => {
+  const blockers = unique(rows(row.blockers).map((value): MetadataSyncPreflightBlocker => {
     const blocker = object(value);
-    return { ...identity(blocker), correctiveAction: text(blocker.correctiveAction) };
+    const table = identity(blocker);
+    const failure = blocker.error === undefined ? undefined : error(blocker.error);
+    if (blocker.correctiveAction !== undefined) return { ...table, correctiveAction: text(blocker.correctiveAction),
+      ...(failure ? { error: failure } : {}) };
+    if (failure) return { ...table, error: failure };
+    throw new Error('The blocker has no corrective action or error.');
   }));
   if (blockers.length > Number(evaluated) || (blockers.length > 0 && evaluated === eligible)) throw new Error('Inconsistent blocker counts.');
   return { evaluatedTableCount: Number(evaluated), eligibleTableCount: Number(eligible), blockers };
@@ -97,7 +117,7 @@ export function mapUpgrade(body: unknown): MetadataSyncUpgrade {
       error: table.error == null ? null : error(table.error) };
     })),
   };
-  if (result.itemMigrationStatus === 'Succeeded' && (result.syncArchitectureVersion !== 'V2'
+  if (metadataSyncMigrationOutcome(result.itemMigrationStatus) === 'Succeeded' && (result.syncArchitectureVersion !== 'V2'
     || result.tableStatuses.some(table => table.syncArchitectureVersion !== 'V2' || table.error))) {
     throw new Error('Successful migration contradicts table outcomes.');
   }

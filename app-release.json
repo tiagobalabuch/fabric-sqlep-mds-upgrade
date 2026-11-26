@@ -1,10 +1,15 @@
 {
-  "version": "2026.11.16-r23",
-  "releasedAt": "2026-11-18",
+  "version": "2026.11.16-r28",
+  "releasedAt": "2026-11-21",
   "notes": [
-    "Aligned grouped inventory headings and shortened the timestamp label to Last attempt without implying successful verification.",
-    "Added explicit By workspace and Flat list layout choices and distinguished bulk read-only version checks from view controls.",
-    "Standardized workspace metadata spacing and added unboxed semantic color for reported capacity states.",
-    "Anchored open workspace menus, reduced menu spacing, and removed redundant enabled-action tooltips while preserving confirmation and disabled-state explanations."
+    "Recognized migration outcome casing returned by Fabric, repaired previously derived unknown upgrade states on reload, and supported observed last-migration status field names without discarding provider outcomes.",
+    "Directed completed upgrades to table review and validation, clarified genuine in-progress or uncertain upgrade warnings, and added 25/50/100-row result paging with first/last navigation and whole-result search.",
+    "Supported preflight blockers containing structured Fabric errors without a correctiveAction, preserving diagnostics and allowing saved unsupported results to be retrieved again.",
+    "Automatically tracked pending preflight operations using the saved operation ID and Fabric retry intervals, with bounded checks and no duplicate submissions.",
+    "Consolidated completed preflight results into a compact outcome card, eligibility counts, and focused blocker actions with collapsed technical details.",
+    "Retrieved completed operations through the canonical Fabric result API without following or rejecting regional URLs advertised in Location headers.",
+    "Recognized completed preflight and upgrade results returned directly by the saved operation endpoint, alongside the standard operation status and result flow.",
+    "Preserved saved operation references when pending progress responses omit operation headers, without submitting another assessment.",
+    "Kept manual progress checks available for uncertain outcomes and paused automatic tracking."
   ]
 }

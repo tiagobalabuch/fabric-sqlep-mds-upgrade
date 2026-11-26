@@ -264,7 +264,23 @@ export function updateTableInventory(plan: MigrationPlan, text: string): Migrati
 export function parsePlan(value: string): MigrationPlan {
   const parsed: unknown = JSON.parse(value);
   assertPlan(parsed);
-  return parsed;
+  return { ...parsed, operation: upgradeOperationState(parsed) };
+}
+
+export function upgradeOperationState(plan: MigrationPlan): OperationState {
+  if (plan.upgradeAttempt?.state !== 'Succeeded' || !plan.upgradeResult) return plan.operation;
+  const outcome = metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus);
+  return outcome === 'Succeeded' ? 'Succeeded' : outcome === 'Unknown' ? 'Unknown' : 'Failed';
+}
+
+export function upgradeResultsComplete(plan: MigrationPlan): boolean {
+  if (plan.upgradeAttempt?.state !== 'Succeeded' || !plan.upgradeResult) return false;
+  const { tableStatuses, itemMigrationStatus } = plan.upgradeResult;
+  const names = new Set(tableStatuses.map(metadataSyncTableName));
+  return metadataSyncMigrationOutcome(itemMigrationStatus) !== 'Unknown'
+    && tableStatuses.length > 0 && tableStatuses.every(table => table.syncArchitectureVersion !== 'Unknown')
+    && tableStatuses.length >= (plan.preflightResult?.evaluatedTableCount ?? 0)
+    && plan.tables.length === tableStatuses.length && plan.tables.every(table => names.has(table.name));
 }
 
 function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
@@ -310,7 +326,7 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
     names.add(table.name);
   }
 }
-import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncTableLimit, metadataSyncTableNameLimit,
+import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncMigrationOutcome, metadataSyncTableLimit, metadataSyncTableName, metadataSyncTableNameLimit,
   type AssessmentAttempt, type MetadataSyncStatus, type MetadataSyncPreflight, type MetadataSyncUpgrade } from '@rayfin-app/shared';
 
 export function canUpgrade(plan: MigrationPlan) {
@@ -318,11 +334,11 @@ export function canUpgrade(plan: MigrationPlan) {
     && plan.preflightResult && plan.preflightResult.evaluatedTableCount <= metadataSyncTableLimit
     && plan.preflightResult.evaluatedTableCount >= plan.tables.length
     && !plan.migrationStatusResult?.itemMigrationDirection
-    && plan.operation !== 'Running' && plan.operation !== 'Unknown'
+    && upgradeOperationState(plan) !== 'Running' && upgradeOperationState(plan) !== 'Unknown'
     && !['Pending', 'Unknown'].includes(plan.upgradeAttempt?.state ?? '')
     && !(plan.upgradeAttempt?.state === 'Unmapped')
     && (!plan.upgradeAttempt || Date.parse(plan.preflightAt) >= Date.parse(plan.upgradeAttempt.observedAt))
-    && plan.upgradeResult?.itemMigrationStatus !== 'Succeeded'
+    && (!plan.upgradeResult || metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) !== 'Succeeded')
     && !plan.upgradeResult?.tableStatuses.some(table => table.syncArchitectureVersion === 'Unknown'));
 }
 

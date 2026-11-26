@@ -4,7 +4,7 @@ import {
   CircleHelp, Copy, Database, Layers3, LoaderCircle,
   Moon, Radar, ShieldCheck, Square, Sun, Trash2, X,
 } from 'lucide-react';
-import type { AssessmentAttempt, AssessmentKind, AssessmentResult, FabricEndpoint, FabricWorkspace, MigrationRecord } from '@rayfin-app/shared';
+import { metadataSyncMigrationOutcome, type AssessmentAttempt, type AssessmentKind, type AssessmentResult, type FabricEndpoint, type FabricWorkspace, type MigrationRecord } from '@rayfin-app/shared';
 import { EndpointInventory, ModeBadge } from '@/components/EndpointInventory';
 import { OverviewActions } from '@/components/OverviewActions';
 import { VersionCheckBatch } from '@/components/VersionCheckBatch';
@@ -23,10 +23,11 @@ import type { WorkspaceInventory } from '@/services/fabric-discovery';
 import { useAppTheme } from '@/hooks/use-theme';
 import { usePersistentDiscovery } from '@/hooks/use-persistent-discovery';
 import { useDiscoveryReview } from '@/hooks/use-discovery-review';
+import { useAssessmentPolling } from '@/hooks/use-assessment-polling';
 import { getDiscoveryRun, InventoryRemovalError, removeInventoryItem, resolvedRegistration, type InventoryRemovalTarget } from '@/services/discovery-store';
 import { RemoveInventoryItem } from '@/components/RemoveInventoryItem';
 import {
-  canRegister, canUpgrade, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps,
+  canRegister, canUpgrade, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps, upgradeOperationState, upgradeResultsComplete,
   type MigrationEvent, type MigrationPlan,
 } from '@/lib/migration';
 import { listMigrations, loadMigration, saveMigration, type MigrationDocument } from '@/services/migration-store';
@@ -104,9 +105,9 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const heading = useRef<HTMLHeadingElement>(null);
   // Legacy self-attested records cannot complete the prepared API-owned steps.
   const migrationChecks = migrationGates(plan);
-  const reviewedUpgrade = Boolean(plan.upgradeAttempt?.state === 'Succeeded' && plan.upgradeResult?.itemMigrationStatus === 'Succeeded'
-    && plan.tables.length > 0 && plan.tables.every(table => table.version === 'V2' && !table.finding)
-    && plan.tables.length >= (plan.preflightResult?.evaluatedTableCount ?? 0));
+  const reviewedUpgrade = Boolean(upgradeResultsComplete(plan) && plan.upgradeResult
+    && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Succeeded'
+    && plan.tables.every(table => table.version === 'V2' && !table.finding));
   const gates = [Boolean(plan.versionAttempt?.state === 'Succeeded' && migrationChecks[0]),
     Boolean(plan.preflightResult && migrationChecks[1]), reviewedUpgrade, reviewedUpgrade, reviewedUpgrade && migrationChecks[3]];
   const workspaceOnly = plan.kind === 'workspace';
@@ -382,8 +383,9 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       if (!isGuid(currentPlan.workspaceId) || !isGuid(currentPlan.endpointId)) throw new Error('Verified workspace and endpoint IDs are required.');
       const previous = kind === 'version' ? currentPlan.versionAttempt : kind === 'preflight' ? currentPlan.preflightAttempt : currentPlan.upgradeAttempt;
       if (kind === 'upgrade' && !operationId && !canUpgrade(currentPlan)) throw new Error('Review a successful current preflight and resolve active or uncertain migrations before upgrading.');
-      if (kind === 'preflight' && ['Running', 'Unknown'].includes(currentPlan.operation)) throw new Error('Resolve the active or uncertain upgrade before running another preflight.');
-      if ((previous?.state === 'Pending' || kind !== 'version' && (previous?.state === 'Unknown' || kind === 'upgrade' && previous?.state === 'Unmapped')) && !operationId) {
+      if (kind === 'preflight' && ['Running', 'Unknown'].includes(upgradeOperationState(currentPlan))) throw new Error('New preflight is paused until the last upgrade finishes or its saved result is verified. Check upgrade progress first.');
+      if ((previous?.state === 'Pending' || kind !== 'version' && (previous?.state === 'Unknown'
+        || previous?.state === 'Unmapped' && (kind === 'upgrade' || Boolean(previous.operationId)))) && !operationId) {
         throw new Error('An assessment is still pending or its outcome is unknown. Track its operation or investigate before resubmitting.');
       }
       if (operationId && operationId !== previous?.operationId) throw new Error('This operation does not match the saved assessment.');
@@ -432,6 +434,12 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       return { ok: false, stop: true, submitted, message: failure };
     } finally { writing.current = false; setBusy(false); }
   }
+  const preflightPolling = useAssessmentPolling({
+    attempt: plan.preflightAttempt,
+    enabled: page === 'detail' && !workspaceOnly && Boolean(selected),
+    blocked: busy || dirty || saveState === 'failed' || Boolean(removalTarget) || versionActive || ['Running', 'Unknown'].includes(plan.operation),
+    onPoll: async operationId => (await executeAssessment('preflight', operationId)).ok,
+  });
   async function checkInventoryVersion(row: InventoryEndpoint, operationId = '', uncheckedOnly = false): Promise<VersionCheckOutcome> {
     if (busy || writing.current || saveState === 'failed') return { ok: false, stop: true, message: 'Another operation is active or a failed save requires review.' };
     writing.current = true; setBusy(true); setInventoryChecking(row.key); setError('');
@@ -643,12 +651,15 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 </div></details>}
               </>}
               {!details && (step === 0 || step === 1) && <MigrationAssessment key={`${plan.workspaceId}/${plan.endpointId}/${step}`} plan={plan} kind={step === 0 ? 'version' : 'preflight'} busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'}
+                polling={preflightPolling}
                 onRemediation={id => void showRemediation(id)}
+                onUpgrade={() => setStep(2)}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)} />}
               {!details && step >= 2 && <MigrationExecution plan={plan} stage={step === 2 ? 'upgrade' : step === 3 ? 'results' : 'validation'}
                 busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)}
                 onPreflight={() => setStep(1)}
+                onResults={() => setStep(3)} onValidate={() => setStep(4)}
                 versionResult={step === 4 ? <MigrationAssessment plan={plan} kind="version" busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'} actionLabel="Recheck endpoint"
                   secondaryAction={<button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={() => setStep(3)}>Review upgrade results</button>}
                   onRun={(kind, operationId) => void executeAssessment(kind, operationId)} /> : undefined} />}

@@ -115,12 +115,44 @@ Open the endpoint's **Migration workflow**:
 | API not available / 404 | Check workspace and endpoint IDs, owner access, and API availability for the target. |
 | Response not yet supported | The response does not match the supported contract. Investigate; it is not passing evidence. |
 | Failed or access denied | Review the trace and ask your administrator to check access or the reported error. |
-| Pending or uncertain | Check the recorded operation before retrying. Do not resubmit an uncertain preflight request. |
+| Pending | Keep the endpoint open. The app checks the saved preflight operation automatically after Fabric's retry interval, saves each observation, and displays the result when complete. No additional preflight is submitted. |
+| Uncertain or automatic checks paused | Review the error or trace, then use **Check assessment progress** for the saved operation. Do not submit another preflight while its outcome is unresolved. |
+
+Automatic preflight tracking runs while that endpoint is open, including its
+other tabs and workflow steps. It pauses during edits, saves, or other operations
+and stops when you leave the endpoint, receive an error or terminal result, or
+reach 10 minutes or 60 automatic checks in the tracking session. Reopening a
+saved pending endpoint resumes tracking; after a session limit, manual progress
+checks remain available. Tracking never submits a new preflight or upgrade.
+
+Completed preflight results show one outcome card with **Evaluated**, **Eligible**,
+and **Blockers**. Blocking tables show their corrective actions separately.
+**API trace details** stays collapsed by default and retains the HTTP status,
+request and operation references, timestamps, and result API URL.
+
+If an earlier app release recorded **unexpected result location**, update the app
+and select **Check assessment progress** for the existing operation. You do not
+need to submit a new preflight.
+
+Completed operation results are retrieved through the canonical Fabric API using
+the saved operation ID, even when Fabric advertises a regional result URL.
 
 Preflight returns **evaluated and eligible counts plus blockers**, not a list of
 eligible table names. The app does not invent passing rows. Compare the counts
 with your expected inventory, resolve blockers using supported procedures, and
 **rerun preflight after remediation**. Zero evaluated tables is not upgrade readiness.
+
+Blockers can contain the documented `correctiveAction` or a returned `error`
+with `errorCode` and `message`. Both are retained. An error-only blocker is a
+failed table finding, not an unsupported assessment; the app does not invent
+a corrective action. Open its details for the error code and supported
+remediation guidance. A multipart-checkpoint finding requires remediation in the
+managing runtime, followed by a new preflight.
+
+If a previous release recorded **Response not yet supported** for a preflight
+with a saved operation ID, update the app and select **Check assessment progress**
+to retrieve that result again. Do not submit another preflight merely to recover
+the result.
 
 ## 5. Carry out and validate the migration
 
@@ -138,6 +170,8 @@ Use the in-app **Migration guide** for preparation and supported remediation:
 4. Open **Review results**. Inspect the migration outcome and every table's
    version, errors, and last successful sync time. Endpoint V2 with V1 tables is
    partial, not complete. Missing or unknown table outcomes remain unresolved.
+   A recognized successful result shows **Upgrade complete > Review table
+   results > Validate endpoint**, not another upgrade action.
 5. For partial or failed upgrades, investigate, remediate, and rerun preflight.
    Only then retry; Fabric retries tables not already on V2. Never resubmit an
    active or uncertain request. If no operation reference was returned, investigate
@@ -153,10 +187,30 @@ self-certify external validation. Older manual evidence remains read-only and
 does not become proof of an app-executed upgrade.
 
 The app supports up to 5,000 returned table rows, with a 1 MB saved-record limit.
+Results render 25 rows per page by default; choose 50 or 100, or jump to the
+first or last page. Counts and outcome filters cover the full response, and
+search matches tables, findings, and details across every page. These controls
+only change the view: they do not rerun preflight or submit an upgrade.
+At 1,000 tables the default view has 40 pages, not 1,000 rendered rows.
 If saving results fails, preserve the displayed evidence and investigate the
 saved attempt; do not assume completion or submit again. Coordinate changes
 across users and tabs: private records are not a shared operation lock. The app
 also checks Fabric for an active migration immediately before submission.
+
+Fabric can return known migration outcomes with different casing, such as
+`succeeded`. The app preserves the returned value but recognizes its meaning
+consistently. Reloading an older saved successful result corrects the derived
+unknown operation state without another upgrade request. The version API also
+accepts the observed last-attempt fields `sourceVersion`, `targetVersion`,
+`status`, and `completedAt` alongside their documented names.
+Genuinely unknown outcomes remain unresolved and cannot authorize another
+submission.
+
+Preflight is paused only while an upgrade is active or its outcome is genuinely
+uncertain. **View upgrade progress** takes you directly to the saved operation;
+progress checks use GET rather than submitting another upgrade. A completed
+upgrade does not trigger this warning. Its earlier preflight remains readiness
+history, not proof of current synchronization or consumer validation.
 
 API references: [Check version](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/get-sql-endpoint-metadata-sync-migration-status),
 [Preflight](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/preflight-sql-endpoint-metadata-sync-upgrade),

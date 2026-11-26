@@ -93,8 +93,78 @@ describe('assessment status hierarchy', () => {
     expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('1248');
     expect(screen.getByRole('table')).toHaveTextContent('dbo.LegacyAudit');
     expect(screen.getByRole('table')).toHaveTextContent('sales.ArchivedOrders');
-    expect(screen.getByRole('button', { name: 'Ready: 0 tables' })).toBeVisible();
-    expect(screen.getByText(/No passing table rows have been inferred/)).toBeVisible();
+    expect(screen.queryByRole('group', { name: 'Result count filters' })).not.toBeInTheDocument();
+    expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
+    expect(screen.getByRole('columnheader', { name: 'Finding / corrective action' })).toBeVisible();
+    expect(screen.getByText(/No passing table rows have been inferred/)).not.toBeVisible();
+  });
+
+  it('presents successful preflight as one concise card while keeping technical evidence collapsed', () => {
+    const run = vi.fn();
+    const operationId = '00000000-0000-0000-0000-000000000003';
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={run} plan={{ ...initialPlan, workspaceId, endpointId,
+      preflightAttempt: { ...attempt, kind: 'preflight', state: 'Succeeded', httpStatus: 200, operationId },
+      preflightResult: { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] } }} />);
+    const summary = screen.getByRole('region', { name: 'Preflight summary' });
+    expect(summary).toHaveTextContent('All evaluated tables eligible');
+    expect(within(summary).getByRole('time')).toHaveAttribute('datetime', attempt.observedAt);
+    expect(summary).not.toHaveTextContent(/HTTP|No passing table|Result state/);
+    expect(screen.queryByRole('region', { name: 'Preflight action panel' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(within(summary).getByRole('button', { name: 'Rerun preflight' })).toBeEnabled();
+    const trace = screen.getByText('API trace details', { selector: 'summary' });
+    expect(trace.parentElement).not.toHaveAttribute('open');
+    fireEvent.click(trace);
+    expect(screen.getByText(`GET https://api.fabric.microsoft.com/v1/operations/${operationId}/result`)).toBeVisible();
+    expect(screen.getByText(/Eligibility is not upgrade or synchronization completion/)).toBeVisible();
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('never presents zero evaluated tables as eligible and explains automatic tracking limits', () => {
+    const plan = { ...initialPlan, workspaceId, endpointId,
+      preflightAttempt: { ...attempt, kind: 'preflight' as const, state: 'Succeeded' as const, httpStatus: 200 },
+      preflightResult: { evaluatedTableCount: 0, eligibleTableCount: 0, blockers: [] } };
+    const { rerender } = render(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()} plan={plan} />);
+    expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('No tables evaluated');
+    expect(screen.queryByText('All evaluated tables eligible')).not.toBeInTheDocument();
+    rerender(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()} polling={{ active: false, paused: 'limit' }}
+      plan={{ ...plan, preflightAttempt: { ...plan.preflightAttempt, state: 'Pending', operationId: '00000000-0000-0000-0000-000000000003' } }} />);
+    expect(screen.getByText(/Automatic checks paused after 10 minutes or 60 checks/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Check assessment progress' })).toBeEnabled();
+    expect(screen.queryByRole('region', { name: 'Preflight summary' })).not.toBeInTheDocument();
+  });
+
+  it('shows the observed blocker error and remediation guidance while retaining correctiveAction as the primary text when supplied', () => {
+    const onRemediation = vi.fn();
+    const error = { errorCode: 'InternalError',
+      message: "The SQL query failed while running. Message=<ccon>Can't access the table as the latest checkpoint is a multi-part checkpoint that isn't supported.</ccon>, Code=24795, State=3" };
+    const blocker = { schema: 'dbo', tableName: 'repro_multipart_9825124c', error };
+    const plan = { ...initialPlan, workspaceId, endpointId,
+      preflightAttempt: { ...attempt, kind: 'preflight' as const, state: 'Succeeded' as const, httpStatus: 200 },
+      preflightResult: { evaluatedTableCount: 8, eligibleTableCount: 7, blockers: [blocker] } };
+    const { rerender } = render(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()} onRemediation={onRemediation} plan={plan} />);
+    expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('Blockers need attention');
+    expect(screen.getByRole('table')).toHaveTextContent(blocker.tableName);
+    fireEvent.click(screen.getByLabelText(`Details for dbo.${blocker.tableName}`));
+    expect(screen.getByText(/Fabric error: InternalError. No corrective action was returned/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: `Review remediation guidance for dbo.${blocker.tableName}` }));
+    expect(onRemediation).toHaveBeenCalledWith('multipart-checkpoints');
+    const correctiveAction = 'Create a supported checkpoint, then rerun preflight.';
+    rerender(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()} onRemediation={onRemediation}
+      plan={{ ...plan, preflightResult: { ...plan.preflightResult, blockers: [{ ...blocker, correctiveAction }] } }} />);
+    expect(screen.getByLabelText(`Details for dbo.${blocker.tableName}`)).toHaveTextContent(correctiveAction);
+    expect(screen.getByText(`Fabric error: InternalError. ${error.message}`)).toBeVisible();
+    expect(screen.queryByText(/No corrective action was returned/)).not.toBeInTheDocument();
+  });
+
+  it('rechecks a saved unsupported preflight result with GET rather than offering another preflight submission', () => {
+    const run = vi.fn();
+    const operationId = '00000000-0000-0000-0000-000000000003';
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={run}
+      plan={{ ...initialPlan, workspaceId, endpointId, preflightAttempt: { ...attempt, kind: 'preflight', state: 'Unmapped', httpStatus: 200, operationId } }} />);
+    expect(screen.queryByRole('button', { name: 'Run preflight' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Check assessment progress' }));
+    expect(run).toHaveBeenCalledExactlyOnceWith('preflight', operationId);
   });
 
   it('disables preflight during an uncertain upgrade without hiding its investigation guidance', () => {
@@ -102,6 +172,30 @@ describe('assessment status hierarchy', () => {
     render(<MigrationAssessment kind="preflight" busy={false} onRun={run}
       plan={{ ...initialPlan, workspaceId, endpointId, operation: 'Unknown' }} />);
     expect(screen.getByRole('button', { name: 'Run preflight' })).toBeDisabled();
-    expect(screen.getByText(/Resolve the active or uncertain upgrade/)).toBeVisible();
+    expect(screen.getByText(/The last upgrade outcome has not been verified/)).toBeVisible();
+    expect(screen.getByText(/No saved operation ID is available/)).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Run preflight' })).not.toHaveAttribute('title', 'Resolve the failed save before continuing.');
+  });
+
+  it('offers a direct navigation action for an unresolved upgrade without submitting another request', () => {
+    const onUpgrade = vi.fn(), onRun = vi.fn();
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={onRun} onUpgrade={onUpgrade}
+      plan={{ ...initialPlan, workspaceId, endpointId, operation: 'Unknown',
+        upgradeAttempt: { ...attempt, kind: 'upgrade', state: 'Unknown', operationId: '00000000-0000-0000-0000-000000000003' } }} />);
+    fireEvent.click(screen.getByRole('button', { name: 'View upgrade progress' }));
+    expect(onUpgrade).toHaveBeenCalledOnce();
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('does not call a recognized completed upgrade uncertain or block a read-only preflight', () => {
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()}
+      plan={{ ...initialPlan, workspaceId, endpointId, operation: 'Unknown',
+        preflightAttempt: { ...attempt, kind: 'preflight', state: 'Succeeded' },
+        preflightResult: { evaluatedTableCount: 1, eligibleTableCount: 1, blockers: [] },
+        upgradeAttempt: { ...attempt, kind: 'upgrade', state: 'Succeeded' },
+        upgradeResult: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'succeeded', tableStatuses: [] } }} />);
+    expect(screen.queryByText(/New preflight is paused/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Rerun preflight' })).toBeEnabled();
+    expect(screen.getByText(/this preflight is earlier readiness evidence/)).toBeVisible();
   });
 });

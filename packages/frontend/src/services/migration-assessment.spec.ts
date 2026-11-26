@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyAssessment, runMigrationAssessment } from './migration-assessment';
 import { canUpgrade, initialPlan, migrationGates, newTable, parsePlan, updateTableInventory } from '@/lib/migration';
-import type { AssessmentResult } from '@rayfin-app/shared';
+import { metadataSyncBlockerFinding, type AssessmentResult } from '@rayfin-app/shared';
 
 const api = vi.hoisted(() => ({ version: vi.fn(), preflight: vi.fn(), upgrade: vi.fn() }));
 vi.mock('@/lib/rayfin-client', () => ({ getRayfinClient: async () => ({ functions: {
@@ -89,6 +89,25 @@ describe('migration assessment boundary', () => {
       preflightResult: { evaluatedTableCount: 1, eligibleTableCount: 1, blockers: [] } })).toBe(false);
   });
 
+  it('retains error-only blockers after client validation and reload without losing correctiveAction when supplied', async () => {
+    const error = { errorCode: 'InternalError',
+      message: "The SQL query failed while running. Message=<ccon>Can't access the table as the latest checkpoint is a multi-part checkpoint that isn't supported.</ccon>, Code=24795, State=3" };
+    const blocker = { schema: 'dbo', tableName: 'repro_multipart_9825124c', error };
+    const receipt = result('preflight');
+    receipt.preflight = { evaluatedTableCount: 8, eligibleTableCount: 7, blockers: [blocker] };
+    receipt.tables = [{ name: 'dbo.repro_multipart_9825124c', readiness: 'fail', finding: error.message }];
+    api.preflight.mockResolvedValueOnce(receipt);
+    const loaded = parsePlan(JSON.stringify(applyAssessment(plan, await runMigrationAssessment(plan, 'preflight'))));
+    expect(loaded.preflightResult).toEqual(receipt.preflight);
+    expect(loaded.preflightResult?.blockers[0]).not.toHaveProperty('correctiveAction');
+    expect(canUpgrade(loaded)).toBe(false);
+    const withAction = { ...blocker, correctiveAction: 'Create a supported checkpoint, then rerun preflight.' };
+    const both = parsePlan(JSON.stringify(applyAssessment(plan, { ...receipt, preflight: { ...receipt.preflight, blockers: [withAction] } })));
+    expect(both.preflightResult?.blockers[0]).toEqual(withAction);
+    expect(metadataSyncBlockerFinding(withAction)).toBe(withAction.correctiveAction);
+    expect(metadataSyncBlockerFinding({ ...blocker, error: { ...error, message: 'x'.repeat(1000) } })).toHaveLength(1000);
+  });
+
   it('dispatches upgrades and resumes only the saved operation, retaining its initial submission time', async () => {
     const receipt = result('upgrade');
     receipt.attempt.state = 'Pending';
@@ -148,6 +167,29 @@ describe('migration assessment boundary', () => {
     const next = applyAssessment(ready(), future);
     expect(next.operation).toBe('Unknown');
     expect(canUpgrade(next)).toBe(false);
+  });
+
+  it.each(['succeeded', 'SUCCEEDED', 'Succeeded'])('recognizes %s without rewriting Fabric evidence and repairs the prior derived state on reload', itemMigrationStatus => {
+    const receipt = upgradeResult();
+    receipt.upgrade = { syncArchitectureVersion: 'V2', itemMigrationStatus, tableStatuses: [receipt.upgrade!.tableStatuses[0]] };
+    const next = applyAssessment(ready(), receipt);
+    expect(next.operation).toBe('Succeeded');
+    expect(next.upgradeResult?.itemMigrationStatus).toBe(itemMigrationStatus);
+    expect(canUpgrade(next)).toBe(false);
+    const loaded = parsePlan(JSON.stringify({ ...next, operation: 'Unknown' }));
+    expect(loaded.operation).toBe('Succeeded');
+    expect(loaded.upgradeResult?.itemMigrationStatus).toBe(itemMigrationStatus);
+    const pending = parsePlan(JSON.stringify({ ...next, operation: 'Unknown',
+      upgradeAttempt: { ...receipt.attempt, state: 'Unknown' } }));
+    expect(pending.operation).toBe('Unknown');
+  });
+
+  it.each(['partiallySucceeded', 'failed'])('recognizes terminal %s without treating it as an active operation', itemMigrationStatus => {
+    const receipt = upgradeResult();
+    receipt.upgrade!.itemMigrationStatus = itemMigrationStatus;
+    const next = applyAssessment(ready(), receipt);
+    expect(next.operation).toBe('Failed');
+    expect(parsePlan(JSON.stringify({ ...next, operation: 'Unknown' })).operation).toBe('Failed');
   });
 
   it('retains the documented 1,250-table scale within the save limit without inferring freshness', () => {

@@ -1,11 +1,11 @@
-import { mapPreflight, mapUpgrade, mapVersion, metadataSyncTableName, type AssessmentKind, type AssessmentResult } from '@rayfin-app/shared';
+import { mapPreflight, mapUpgrade, mapVersion, metadataSyncBlockerFinding, metadataSyncTableName, type AssessmentKind, type AssessmentResult } from '@rayfin-app/shared';
 import { createFabricRequest, FabricFailure, fabricBaseUrl, fabricFailure, fabricId, type FabricResponse } from './fabric-request.js';
 
 function operationReference(response: FabricResponse): string {
   if (response.operationId) return fabricId(response.operationId);
   if (!response.location) throw fabricFailure('MissingOperation', 'Fabric accepted the assessment without an operation reference. Investigate before submitting another request.');
   const url = new URL(response.location, `${fabricBaseUrl}/`);
-  const match = /^\/v1\/operations\/([^/]+)\/?$/.exec(url.pathname);
+  const match = /^\/(?:v1\/)?operations\/([^/]+)\/?$/.exec(url.pathname);
   if (url.origin !== 'https://api.fabric.microsoft.com' || url.search || url.hash || !match) {
     throw fabricFailure('InvalidOperation', 'Fabric returned an unexpected operation location. Investigate before resubmitting.');
   }
@@ -50,14 +50,16 @@ export function createAssessment(
       Object.assign(result.attempt, { httpStatus: response.status, requestId: response.requestId, retryAfterSeconds: response.retryAfterSeconds });
       if (response.status === 202) {
         accepted = true;
-        result.attempt.operationId = operationReference(response);
+        const reference = tracked && !response.operationId && !response.location ? tracked : operationReference(response);
+        if (tracked && reference !== tracked) throw fabricFailure('InvalidOperation', 'Fabric returned a different operation reference. Retain the saved reference and investigate.');
+        result.attempt.operationId = reference;
         result.attempt.retryAfterSeconds ??= 10;
         result.attempt.state = 'Pending';
         result.attempt.message = `Fabric accepted the ${action}. Check progress with GET; do not submit another request.`;
         return result;
       }
-      if (tracked) {
-        const state = response.body && typeof response.body === 'object' && 'status' in response.body ? response.body.status : undefined;
+      if (tracked && response.body && typeof response.body === 'object' && 'status' in response.body) {
+        const state = response.body.status;
         if (state === 'NotStarted' || state === 'Running') {
           result.attempt.state = 'Pending';
           result.attempt.retryAfterSeconds ??= 10;
@@ -69,10 +71,7 @@ export function createAssessment(
           return result;
         }
         if (state !== 'Succeeded') throw fabricFailure('InvalidOperation', 'The assessment operation state is unknown. Investigate before resubmitting.');
-        const expected = `${fabricBaseUrl}/operations/${tracked}/result`;
-        if (response.location && new URL(response.location, `${fabricBaseUrl}/`).href !== expected) {
-          throw fabricFailure('InvalidOperation', 'Fabric returned an unexpected result location. Retain the operation reference and investigate.');
-        }
+        // Location can advertise a regional host; never follow it or forward the token there.
         response = await request(`/operations/${tracked}/result`, 'GET', deadline);
         Object.assign(result.attempt, { httpStatus: response.status, requestId: response.requestId, retryAfterSeconds: response.retryAfterSeconds });
         if (response.status === 202) {
@@ -90,7 +89,7 @@ export function createAssessment(
         } else if (kind === 'preflight') {
           result.preflight = mapPreflight(response.body);
           result.tables = result.preflight.blockers.map(blocker => ({
-            name: metadataSyncTableName(blocker), readiness: 'fail', finding: blocker.correctiveAction,
+            name: metadataSyncTableName(blocker), readiness: 'fail', finding: metadataSyncBlockerFinding(blocker),
           }));
         } else {
           result.upgrade = mapUpgrade(response.body);
