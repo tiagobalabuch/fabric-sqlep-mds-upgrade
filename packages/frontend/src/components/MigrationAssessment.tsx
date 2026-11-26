@@ -38,7 +38,7 @@ export function AssessmentAction({ plan, kind, busy, onRun, secondary = false, i
       title={blocked ? blockedReason || 'Resolve the failed save before continuing.' : !validIds ? 'Collect workspace and endpoint IDs in inventory first.' : undefined}
       onClick={() => onRun(kind, progress ? attempt?.operationId ?? undefined : undefined)}>
       {busy && !saving ? <LoaderCircle className="icon-size-200 animate-spin motion-reduce:animate-none" /> : progress ? <Clock3 className="icon-size-200" /> : <Play className="icon-size-200" />}
-      {busy && !saving ? kind === 'version' ? 'Checking version...' : kind === 'upgrade' ? 'Checking upgrade...' : 'Running preflight...' : progress ? kind === 'upgrade' ? 'Check upgrade progress' : 'Check assessment progress' : label || (kind === 'version' ? 'Check Version' : kind === 'upgrade' ? 'Upgrade endpoint' : attempt?.state === 'Succeeded' || secondary ? 'Rerun preflight' : 'Run preflight')}
+      {busy && !saving ? kind === 'version' ? 'Checking version...' : kind === 'upgrade' ? 'Checking upgrade...' : 'Running preflight...' : progress ? kind === 'upgrade' ? 'Check upgrade progress' : 'Check assessment progress' : label || (kind === 'version' ? 'Check version' : kind === 'upgrade' ? 'Upgrade endpoint' : attempt?.state === 'Succeeded' || secondary ? 'Rerun preflight' : 'Run preflight')}
     </button>
     {cooling && <p role="status" className="text-200 text-muted-foreground">Honoring Fabric's retry interval until {new Date(retryAt).toLocaleTimeString()}.</p>}
   </div>;

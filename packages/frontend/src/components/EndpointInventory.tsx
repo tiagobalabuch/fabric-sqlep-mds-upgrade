@@ -21,7 +21,7 @@ interface Props {
   onOpen(record: MigrationRecord): void;
   onWorkspace?(item: WorkspaceInventory): void;
   onCheckVersion?(row: InventoryEndpoint, operationId?: string): void;
-  onCheckVersions?(rows: InventoryEndpoint[]): void;
+  onCheckVersions?(rows: InventoryEndpoint[], uncheckedOnly?: boolean): void;
   discovery: DiscoveryController;
   onDiscovery?(): void;
   workspaceView?: string;
@@ -43,8 +43,9 @@ type Evidence = {
 };
 const input = 'min-h-control rounded-lg border border-border bg-card px-300 py-200 text-200';
 const link = 'inline-flex min-h-control items-center gap-100 rounded-lg px-200 text-200 font-medium text-primary hover:bg-accent disabled:opacity-50';
+const primaryAction = 'inline-flex min-h-control items-center justify-center gap-200 rounded-lg bg-primary px-300 py-200 text-200 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
 const cell = 'px-400 py-300 text-left align-middle text-200';
-const workspaceMenuItem = 'inline-flex min-h-control w-full items-center gap-200 rounded-lg px-200 py-200 text-left text-200 text-foreground focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:text-muted-foreground';
+const workspaceMenuItem = 'inline-flex min-h-control w-full items-center gap-200 rounded-lg px-200 py-200 text-left text-200 focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:text-muted-foreground';
 const workspaceSummaryTones: Partial<Record<string, StatusTone>> = {
   'upgrades failed': 'danger', 'checks failed': 'danger', 'check unavailable': 'warning',
   'follow-up required': 'warning', 'in progress': 'info',
@@ -80,7 +81,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   const evidenceCache = useRef(new Map<string, Evidence>());
   const reads = useRef(inventoryEvidenceReads);
   const [retry, setRetry] = useState(0);
-  const [batchTargets, setBatchTargets] = useState<{ scope: string; rows: InventoryEndpoint[] }>();
+  const [selection, setSelection] = useState<{ scope: string; keys: Set<string> }>({ scope: '', keys: new Set() });
+  const [batchTargets, setBatchTargets] = useState<{ scope: string; rows: InventoryEndpoint[]; selected: boolean; selectionKey: string }>();
   const error = discovery.error || actionError;
   const workspaces = useMemo(() => snapshot?.workspaces ?? [], [snapshot]);
   const index = useMemo(() => inventoryIndex(workspaces, records, runs), [workspaces, records, runs]);
@@ -293,6 +295,31 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   const batchScope = JSON.stringify([query, scope, statusFilter, assessmentFilter, capacityFilter, tagFilter, domainFilter]);
   const uncheckedEndpoints = visibleEndpoints.filter(row => isGuid(row.workspaceId) && isGuid(row.endpointId) && (!row.record
     || Boolean(evidenceFor(row) && !evidenceFor(row)?.error && !evidenceFor(row)?.attempt && evidenceFor(row)?.status.label === 'Not assessed')));
+  const selectionScope = JSON.stringify([batchScope, tab, workspaceView, snapshot?.startedAt]);
+  const selectableEndpoints = visibleEndpoints.filter(row => isGuid(row.workspaceId) && isGuid(row.endpointId)
+    && (!row.record || Boolean(evidenceFor(row) && !evidenceFor(row)?.error && evidenceFor(row)?.attempt?.state !== 'Pending')));
+  const selectedKeys = selection.scope === selectionScope ? selection.keys : new Set<string>();
+  const selectedEndpoints = selectableEndpoints.filter(row => selectedKeys.has(row.key));
+  const selectableKeys = new Set(selectableEndpoints.map(row => row.key));
+  if (selection.scope !== selectionScope) {
+    setSelection({ scope: selectionScope, keys: new Set() });
+    setBatchTargets(undefined);
+  } else if ([...selection.keys].some(key => !selectableKeys.has(key))) {
+    setSelection({ scope: selectionScope, keys: new Set([...selection.keys].filter(key => selectableKeys.has(key))) });
+    setBatchTargets(undefined);
+  }
+  const effectiveSelectedKeys = new Set(selectedEndpoints.map(row => row.key));
+  const pageSelectable = visibleEndpoints.slice(currentPage * pageSize, (currentPage + 1) * pageSize).filter(row => selectableKeys.has(row.key));
+  const selectionKey = JSON.stringify(selectedEndpoints.map(row => row.key).sort());
+  const selectionDisabled = busy || loading || evidenceLoading || summaryPending || !onCheckVersions;
+  function selectEndpoints(rows: InventoryEndpoint[], checked: boolean) {
+    setSelection(current => {
+      const keys = current.scope === selectionScope ? new Set(current.keys) : new Set<string>();
+      for (const row of rows) if (checked) keys.add(row.key); else keys.delete(row.key);
+      return { scope: selectionScope, keys };
+    });
+    setBatchTargets(undefined);
+  }
   const resetFilters = () => { setQuery(''); setScope('all'); setStatusFilter('all'); setAssessmentFilter('all'); setCapacityFilter('all'); setTagFilter('all'); setDomainFilter('all'); setPage(0); };
   async function discover(record?: MigrationRecord) {
     setActionError(''); resetFilters();
@@ -311,7 +338,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   const slice = <T,>(rows: T[]) => rows.slice(currentPage * pageSize, (currentPage + 1) * pageSize);
   function removeButton(target: InventoryRemovalTarget, text?: string) {
     const disabledReason = removalBlocked ? 'Wait for discovery and active operations to finish.' : busy ? 'Wait for the current action to finish.' : '';
-    return onRemove && <button className={`${text ? workspaceMenuItem : 'inline-flex min-h-control min-w-control items-center justify-center gap-100 rounded-lg px-200 text-200 text-muted-foreground disabled:opacity-50'} enabled:hover:bg-destructive/10 enabled:hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-2 focus-visible:outline-ring`} aria-label={`Remove ${target.name} from MD SyncLens`}
+    return onRemove && <button className={`${text ? `${workspaceMenuItem} text-destructive` : 'inline-flex min-h-control min-w-control items-center justify-center gap-100 rounded-lg px-200 text-200 text-muted-foreground disabled:opacity-50'} enabled:hover:bg-destructive/10 enabled:hover:text-destructive focus-visible:bg-destructive/10 focus-visible:text-destructive focus-visible:outline-2 focus-visible:outline-ring`} aria-label={`Remove ${target.name} from MD SyncLens`}
       title={disabledReason || (text ? undefined : target.kind === 'workspace' ? 'Remove workspace from app' : 'Remove SQL endpoint from app')}
       disabled={Boolean(disabledReason)} onClick={() => onRemove(target)}><Trash2 aria-hidden="true" className="icon-size-200 shrink-0" />
       {text && <span className="min-w-0"><span className="block">{text}</span>{disabledReason && <span className="mt-100 block text-200 font-normal text-muted-foreground">{disabledReason}</span>}</span>}
@@ -329,18 +356,33 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     const secondaryReasons = reasons.filter(reason => reason !== label && !label.endsWith(` - ${reason}`));
     const mixedOrigin = (groupOrigins.get(row.workspaceId)?.size ?? 0) > 1;
     return <tr key={row.key} aria-label={`SQL endpoint ${row.name}`} className="endpoint-grid endpoint-row border-t border-border/40 transition-colors hover:bg-muted/40">
-      <td className={`${cell} endpoint-name`}><div className={`flex items-start gap-200 ${grouped ? 'endpoint-child border-l border-border/70' : ''}`}><Database aria-hidden="true" className="mt-100 icon-size-200 shrink-0 text-primary/80" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-200"><button aria-label={`Review ${row.name}`} className="break-words text-300 font-medium text-left hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring" disabled={busy} onClick={() => openEndpoint(row)}>{row.name}</button>{(!grouped || mixedOrigin) && <ModeBadge record={row.record} />}
+      <td className={`${cell} endpoint-name`}><div className={`flex items-start gap-200 ${grouped ? 'endpoint-child border-l border-border/70' : ''}`}>
+        {onCheckVersions && <SelectionCheckbox label={`Select endpoint ${row.name} for version check`}
+          checked={effectiveSelectedKeys.has(row.key)} disabled={selectionDisabled || !selectableKeys.has(row.key)}
+          onChange={checked => selectEndpoints([row], checked)} />}
+        <Database aria-hidden="true" className="mt-100 icon-size-200 shrink-0 text-primary/80" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-200"><button aria-label={`Review ${row.name}`} className="break-words text-300 font-medium text-left hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring" disabled={busy} onClick={() => openEndpoint(row)}>{row.name}</button>{(!grouped || mixedOrigin) && <ModeBadge record={row.record} />}
       </div></div></div></td>
       {!grouped && !workspaceView && <td className={`${cell} endpoint-workspace`}><span className="endpoint-field-label">Workspace</span><button className="text-left hover:text-primary" disabled={busy || !row.item} onClick={() => { if (row.item) openWorkspace(row.item, index.workspaceRecords.get(row.workspaceId)); }}>{row.workspaceName}</button></td>}
       <td className={`${cell} endpoint-status`}><span className="endpoint-field-label">Sync status</span><StatusPill status={{ ...(info?.status ?? { version: null, verified: false, attention: false }), label }} failed={reasons.some(reason => /failed/i.test(reason))} />
         {secondaryReasons.length > 0 && <ul aria-label={`Attention reasons for ${row.name}`} className="mt-100 space-y-100 text-muted-foreground">{secondaryReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
         {info?.error && <div role="alert" className="mt-100 max-w-copy text-warning">{info.error}<button className={link} onClick={() => { if (row.record) { evidenceCache.current.delete(row.record.id); setEvidence(new Map(evidenceCache.current)); setRetry(value => value + 1); } }}>Retry evidence</button></div>}
       </td>
-      <td className={`${cell} endpoint-checked`}><span className="endpoint-field-label">Last attempt</span>{info?.checkedAt ? <RelativeTime value={info.checkedAt} /> : info?.error ? 'Evidence unavailable' : row.record && !info ? 'Loading...' : 'Not checked'}</td>
-      <td className={`${cell} endpoint-actions`}><div className="flex flex-wrap items-center gap-100"><AssessmentAction plan={{ ...initialPlan, workspaceId: row.workspaceId, endpointId: row.endpointId, versionAttempt: info?.attempt }} kind="version" busy={busy} saving={checking !== row.key} inventory blocked={!onCheckVersion}
+      <td className={`${cell} endpoint-checked`}><span className="endpoint-field-label">Last checked</span>{info?.checkedAt ? <RelativeTime value={info.checkedAt} /> : info?.error ? 'Evidence unavailable' : row.record && !info ? 'Loading...' : 'Not checked'}</td>
+      <td className={`${cell} endpoint-actions`}><div className="flex flex-nowrap items-center gap-100"><AssessmentAction plan={{ ...initialPlan, workspaceId: row.workspaceId, endpointId: row.endpointId, versionAttempt: info?.attempt }} kind="version" busy={busy} saving={checking !== row.key} inventory blocked={!onCheckVersion}
         onRun={(_, operationId) => onCheckVersion?.(row, operationId)} />
-        {row.record && (!row.workspaceId || !row.endpointId) && <button className={link} disabled={busy || running} onClick={() => void discover(row.record)}>Collect info</button>}
-        {removeButton({ kind: 'endpoint', name: row.name, workspaceId: row.workspaceId, endpointId: row.endpointId, recordId: row.record?.id })}</div></td>
+        <details className="endpoint-menu relative shrink-0" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+          onKeyDown={event => { if (event.key === 'Escape' && event.currentTarget.open) { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}>
+          <summary aria-label={`Actions for endpoint ${row.name}`} className="inline-flex min-h-control min-w-control cursor-pointer list-none items-center justify-center rounded-lg px-200 text-muted-foreground hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><Ellipsis aria-hidden="true" className="icon-size-200" /></summary>
+          <div className="workspace-menu absolute right-0 top-full z-20 flex flex-col rounded-xl border border-border bg-popover p-200-nudge shadow-lg" onClick={event => {
+            const action = event.target instanceof Element ? event.target.closest('button, a') : null;
+            if (action && !(action instanceof HTMLButtonElement && action.disabled)) { const menu = event.currentTarget.closest('details'); if (menu) { menu.open = false; menu.querySelector('summary')?.focus(); } }
+          }}>
+            <button className={`${workspaceMenuItem} enabled:hover:bg-muted`} disabled={busy} onClick={() => openEndpoint(row)}><Database aria-hidden="true" className="icon-size-200 shrink-0" />View endpoint details</button>
+            {row.record && (!row.workspaceId || !row.endpointId) && <button className={`${workspaceMenuItem} enabled:hover:bg-muted`} disabled={busy || running} onClick={() => void discover(row.record)}><Radar aria-hidden="true" className="icon-size-200 shrink-0" />Collect info</button>}
+            {onRemove && <div role="separator" className="my-100 border-t border-border" />}
+            {removeButton({ kind: 'endpoint', name: row.name, workspaceId: row.workspaceId, endpointId: row.endpointId, recordId: row.record?.id }, 'Remove endpoint from app')}
+          </div>
+        </details></div></td>
     </tr>;
   }
   const workspaceTotal = endpoints.filter(row => row.workspaceId === workspaceView).length;
@@ -359,7 +401,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     {!workspaceView && summaryRows.some(row => evidenceFor(row)?.error) && <p role="alert" className="text-200 text-warning">Some saved checks could not be read. Version counts exclude unverified results.
       <button className={link} onClick={() => { for (const row of summaryRows) if (row.record && evidenceFor(row)?.error) evidenceCache.current.delete(row.record.id); setEvidence(new Map(evidenceCache.current)); setRetry(value => value + 1); }}>Retry saved checks</button>
     </p>}
-    {!workspaceView && <div role="tablist" aria-label="Migration overview sections" className="flex max-w-full gap-100 overflow-x-auto border-b border-border sm:flex-wrap sm:overflow-visible">
+    <div className="inventory-surface min-w-0 rounded-xl border border-border bg-card">
+    {!workspaceView && <div role="tablist" aria-label="Migration overview sections" className="flex max-w-full gap-100 overflow-x-auto border-b border-border px-300 sm:flex-wrap sm:overflow-visible">
       {tabs.map((item, index) => <button key={item.id} id={`inventory-${item.id}-tab`} role="tab"
         aria-label={`${item.label} (${item.count})`} aria-selected={tab === item.id} aria-controls="inventory-panel" tabIndex={tab === item.id ? 0 : -1}
         onClick={() => selectTab(item.id)}
@@ -379,7 +422,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     {workspaceView && snapshot?.domainError && <div role="alert" className="rounded-xl border border-warning/25 bg-warning-background p-300 text-200 text-warning"><strong>Domain discovery unavailable</strong><p>{discoveryError(snapshot.domainError)}</p><p>Workspace and endpoint results remain available. Use Rediscover environment to retry domain enrichment.</p></div>}
     {error && <div role="alert" className="rounded-xl border border-warning/30 bg-warning-background p-300 text-200 text-warning"><strong>Discovery needs attention</strong><p>{error}</p>{snapshot && <p>Previously saved observations remain visible.</p>}<button className={link} onClick={() => void discovery.reload().catch(cause => setActionError(String(cause)))}>Reload saved discovery</button></div>}
     <div id={workspaceView ? undefined : 'inventory-panel'} role={workspaceView ? undefined : 'tabpanel'} aria-labelledby={workspaceView ? undefined : `inventory-${tab}-tab`} className="min-w-0 space-y-300">
-        {!empty && <div role="group" aria-label="Inventory filters" className="flex flex-wrap items-center gap-200 rounded-xl border border-border bg-card p-300">
+        {!empty && <div role="group" aria-label="Inventory filters" className="flex flex-wrap items-center gap-200 px-300 pt-300">
           <label className="relative min-w-[200px] flex-1 basis-[220px]"><Search className="pointer-events-none absolute left-300 top-200 icon-size-200 text-muted-foreground" /><input aria-label="Search discovered inventory" placeholder={workspaceView ? 'Search endpoints or IDs...' : 'Search endpoints, workspaces, domains, or IDs...'} className={`${input} w-full pl-800`} value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} /></label>
           {!workspaceView && tab !== 'domains' && tab !== 'capacities' && (domainOptions.length > 0 || domainFilter !== 'all') && <InventoryFilter compact label="Domain" allLabel="All" options={domainOptions} value={domainFilter} onChange={value => { setDomainFilter(value); setPage(0); }} />}
           {!workspaceView && tab !== 'domains' && tab !== 'capacities' && <InventoryFilter compact label="Workspace" allLabel="All" options={workspaceOptions} value={scope} onChange={value => { setScope(value); setPage(0); }} />}
@@ -401,12 +444,15 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
             <span className="min-w-0 [overflow-wrap:anywhere]">Preflight: {v1AssessmentLabels[assessmentFilter]}</span><X aria-hidden="true" className="icon-size-100 shrink-0" />
           </button>}
         </div>}
-        {!empty && !workspaceView && <div className="flex flex-wrap items-center justify-between gap-200 text-200">
+        {!empty && <div className="flex flex-wrap items-center justify-between gap-200 px-300 text-200">
           <p role="status" className="text-metadata-foreground">{tab === 'endpoints' && filterEvidence && pendingEvidence ? 'Calculating matching statuses...' : `${total.toLocaleString()} of ${(tab === 'endpoints' ? endpoints.filter(row => !workspaceView || row.workspaceId === workspaceView).length : tab === 'workspaces' ? workspaceRows.length : tab === 'domains' ? domains.length : capacities.length).toLocaleString()} ${tab === 'endpoints' ? 'endpoints' : tab} match`}</p>
-          {!workspaceView && tab === 'endpoints' && <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-200 text-200">
-            {onCheckVersions && <button className={`${link} border border-primary/20 bg-accent focus-visible:outline-2 focus-visible:outline-ring`} disabled={busy || loading || evidenceLoading || summaryPending || !uncheckedEndpoints.length}
-              title="Read-only version checks for matching unchecked endpoints across all pages. Unavailable and active checks are not retried."
-              onClick={() => setBatchTargets({ scope: batchScope, rows: uncheckedEndpoints })}>Check unchecked versions ({summaryPending ? '—' : uncheckedEndpoints.length})</button>}
+          {tab === 'endpoints' && <div className="flex min-w-0 max-w-full flex-wrap items-center justify-end gap-200 text-200">
+            {onCheckVersions && <button className={primaryAction} disabled={selectionDisabled || !(selectedEndpoints.length || uncheckedEndpoints.length)}
+              title={selectedEndpoints.length ? 'Review read-only checks for the selected endpoints, including previous checks. Active checks are excluded.'
+                : 'Read-only version checks for matching unchecked endpoints across all pages. Unavailable and active checks are not retried.'}
+              onClick={() => setBatchTargets({ scope: batchScope, rows: selectedEndpoints.length ? selectedEndpoints : uncheckedEndpoints, selected: Boolean(selectedEndpoints.length), selectionKey })}>
+              {selectedEndpoints.length ? `Check selected versions (${selectedEndpoints.length})` : `Check unchecked versions (${summaryPending ? '—' : uncheckedEndpoints.length})`}
+            </button>}
             {grouped && collapsed.size > 0 && <button className={link} onClick={() => setCollapsed(new Set())}>Expand all</button>}
             {grouped && [...pageGroups.keys()].some(id => !collapsed.has(id)) && <button className={link} onClick={() => setCollapsed(current => new Set([...current, ...pageGroups.keys()]))}>Collapse all</button>}
             <fieldset role="radiogroup" aria-label="Endpoint layout" className="inline-flex min-w-0 shrink-0 rounded-lg border border-border bg-card p-100-nudge">
@@ -416,24 +462,40 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               </label>)}
             </fieldset>
           </div>}
-          {batchTargets?.scope === batchScope && !workspaceView && tab === 'endpoints' && <section aria-label="Confirm scoped version checks" className="rounded-xl border border-border bg-card p-300 text-200">
-            <p className="font-medium">Check {batchTargets.rows.length} unchecked endpoints in this filter scope, across all pages?</p>
-            <p className="mt-100 text-metadata-foreground">Each read-only check is recorded separately. No upgrade is submitted. Unavailable and active checks are excluded.</p>
-            <div className="mt-200 flex flex-wrap gap-200"><button className={link} disabled={busy} onClick={() => { onCheckVersions?.(batchTargets.rows); setBatchTargets(undefined); }}>Start version checks</button><button className={link} disabled={busy} onClick={() => setBatchTargets(undefined)}>Cancel version checks</button></div>
+          {batchTargets?.scope === batchScope && batchTargets.selectionKey === selectionKey
+            && batchTargets.rows.every(target => (batchTargets.selected ? selectableEndpoints : uncheckedEndpoints).some(row => row.key === target.key))
+            && tab === 'endpoints' && <section aria-label="Confirm scoped version checks" className="w-full rounded-xl border border-border bg-background p-300 text-200">
+            <p className="font-medium">Check {batchTargets.rows.length} {batchTargets.selected ? 'selected' : 'unchecked'} endpoint{batchTargets.rows.length === 1 ? '' : 's'}{batchTargets.selected ? '' : ' in this filter scope'}, across all pages?</p>
+            <p className="mt-100 text-metadata-foreground">Each read-only check is recorded separately. No preflight or upgrade is submitted. {batchTargets.selected ? 'Selected endpoints with prior results will be checked again; active checks and unread evidence are excluded.' : 'Unavailable and active checks are excluded.'}</p>
+            <div className="mt-200 flex flex-wrap gap-200"><button className={primaryAction} disabled={selectionDisabled} onClick={() => {
+              if (batchTargets.selected) onCheckVersions?.(batchTargets.rows, false);
+              else onCheckVersions?.(batchTargets.rows);
+              setBatchTargets(undefined); setSelection({ scope: selectionScope, keys: new Set() });
+            }}>Start version checks</button><button className={link} disabled={busy} onClick={() => setBatchTargets(undefined)}>Cancel version checks</button></div>
           </section>}
+        </div>}
+        {!empty && tab === 'endpoints' && onCheckVersions && <div role="group" aria-label="Endpoint selection" className="flex flex-wrap items-center gap-200 px-300 text-200">
+          <SelectionCheckbox label="Select eligible endpoints on this page" text={`This page (${pageSelectable.length})`} disabled={selectionDisabled || !pageSelectable.length}
+            checked={pageSelectable.length > 0 && pageSelectable.every(row => selectedKeys.has(row.key))}
+            mixed={pageSelectable.some(row => selectedKeys.has(row.key)) && !pageSelectable.every(row => selectedKeys.has(row.key))}
+            onChange={checked => selectEndpoints(pageSelectable, checked)} />
+          <span>{selectedEndpoints.length} selected across this filter scope</span>
+          <button className={link} disabled={selectionDisabled || !selectableEndpoints.length} onClick={() => selectEndpoints(selectableEndpoints, true)}>Select all matching ({selectableEndpoints.length})</button>
+          {selectedEndpoints.length > 0 && <button className={link} disabled={busy} onClick={() => selectEndpoints(selectableEndpoints, false)}>Clear selection</button>}
+          <span className="text-metadata-foreground">Selection is for version checks only.</span>
         </div>}
         {domainFilter !== 'all' && !['unassigned', 'unknown'].includes(domainFilter) && <p className="text-200 text-muted-foreground">Domain filter includes subdomains. Assignments reflect saved discovery observations.</p>}
         {tab === 'domains' && <p className="text-200 text-metadata-foreground">Only distinct domains assigned to inventoried workspaces are counted, not the entire domain catalog. Workspace and endpoint totals include subdomains.</p>}
         {tab === 'endpoints' && pendingEvidence > 0 && <p role="status" className="text-200 text-muted-foreground">Reading saved status: {candidates.length - pendingEvidence}/{candidates.length} tracked endpoints.{filterEvidence && ' Filtered results are incomplete until this finishes.'}</p>}
         {empty && tab === 'endpoints' ? <div className="flex flex-wrap items-center justify-between gap-400 rounded-xl border border-border bg-card p-500">
           <div><h2 className="text-400 font-semibold">No SQL endpoints yet</h2><p className="mt-100 text-200 text-muted-foreground">Run Discovery or add an existing item.</p></div>
-          <button className="inline-flex min-h-control items-center gap-200 rounded-xl bg-primary px-400 py-200 font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" disabled={loading || (!onDiscovery && busy)} onClick={() => onDiscovery ? onDiscovery() : void discover()}><Radar aria-hidden="true" className="icon-size-200" />{onDiscovery ? 'Go to Discovery' : 'Discover my Fabric environment'}<ArrowRight aria-hidden="true" className="icon-size-200" /></button>
+          <button className="inline-flex min-h-control items-center gap-200 rounded-xl bg-primary px-400 py-200 font-semibold text-primary-foreground focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" disabled={loading || (!onDiscovery && busy)} onClick={() => onDiscovery ? onDiscovery() : void discover()}><Radar aria-hidden="true" className="icon-size-200" />{onDiscovery ? 'Go to discovery' : 'Discover my Fabric environment'}<ArrowRight aria-hidden="true" className="icon-size-200" /></button>
         </div> : !total ? <div className="rounded-xl border border-border bg-card p-600 text-center text-200 text-muted-foreground"><p>{noConfirmedV1 ? 'No confirmed V1 endpoints' : tab === 'domains' ? 'No assigned domains match this view.' : tab === 'capacities' ? 'No capacity assignments match this view.' : tab === 'workspaces' ? 'No workspaces match these filters.' : pendingEvidence ? 'Loading matching endpoint statuses...' : 'No SQL endpoints match this view.'}</p>{noConfirmedV1
           ? <button className={link} onClick={() => selectStatus('all')}>Show all endpoints</button>
           : filtersActive && <button className={link} onClick={resetFilters}>Clear filters</button>}</div> : <>
-          <div className={tab === 'endpoints' ? `endpoint-list ${workspaceView ? 'endpoint-scoped' : grouped ? 'endpoint-grouped' : 'endpoint-flat'} max-w-full rounded-2xl border border-border bg-card` : 'max-w-full overflow-x-auto rounded-xl border border-border bg-card'} tabIndex={0} role="region" aria-label={`${tabs.find(item => item.id === tab)?.label} table`}>
+          <div className={tab === 'endpoints' ? `endpoint-list ${workspaceView ? 'endpoint-scoped' : grouped ? 'endpoint-grouped' : 'endpoint-flat'} ${onCheckVersions ? 'endpoint-selectable' : ''} max-w-full border-t border-border bg-card` : 'max-w-full overflow-x-auto border-t border-border bg-card'} tabIndex={0} role="region" aria-label={`${tabs.find(item => item.id === tab)?.label} table`}>
             {tab === 'endpoints' && (grouped ? <div>
-              <div aria-hidden="true" className="endpoint-grid endpoint-headings sticky top-0 z-10 border-b border-border bg-card">{['SQL endpoint', 'Sync status', 'Last attempt', 'Actions'].map(header => <div key={header} title={header === 'Last attempt' ? 'Latest version check attempt, including failed or unavailable requests.' : undefined} className="whitespace-nowrap px-400 py-300 text-200 font-semibold text-metadata-foreground">{header}</div>)}</div>
+              <div aria-hidden="true" className="endpoint-grid endpoint-headings sticky top-0 z-10 border-b border-border bg-card">{['SQL endpoint', 'Sync status', 'Last checked', 'Actions'].map(header => <div key={header} title={header === 'Last checked' ? 'Latest version check attempt, including failed or unavailable requests.' : undefined} className="whitespace-nowrap px-400 py-300 text-200 font-semibold text-metadata-foreground">{header}</div>)}</div>
               {[...pageGroups.entries()].map(([workspaceId, rows]) => {
               const row = rows[0];
               const summary = groupProgress.get(workspaceId)!;
@@ -445,6 +507,14 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               return <article key={workspaceId} aria-label={`Workspace group ${row.workspaceName}`} className="min-w-0 border-b border-border/70 bg-card last:border-b-0">
                 <header className="workspace-header border-b border-border/40 bg-muted/25 px-400 py-200">
                   <div className="workspace-info">
+                  <div className="workspace-title flex min-w-0 items-center gap-200">
+                  {onCheckVersions && <SelectionCheckbox label={`Select matching endpoints in workspace ${row.workspaceName} for version checks`}
+                    disabled={selectionDisabled || !selectableEndpoints.some(endpoint => endpoint.workspaceId === workspaceId)}
+                    checked={selectableEndpoints.some(endpoint => endpoint.workspaceId === workspaceId)
+                      && selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId).every(endpoint => selectedKeys.has(endpoint.key))}
+                    mixed={selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId).some(endpoint => selectedKeys.has(endpoint.key))
+                      && !selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId).every(endpoint => selectedKeys.has(endpoint.key))}
+                    onChange={checked => selectEndpoints(selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId), checked)} />}
                   <button className="inline-flex min-h-600 min-w-0 items-center gap-200 rounded text-left text-300 font-semibold focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Toggle workspace ${row.workspaceName}`} aria-expanded={!collapsed.has(workspaceId)}
                     onClick={() => setCollapsed(current => { const next = new Set(current); if (next.has(workspaceId)) next.delete(workspaceId); else next.add(workspaceId); return next; })}>
                     <ChevronDown aria-hidden="true" className={`icon-size-200 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${collapsed.has(workspaceId) ? '-rotate-90' : ''}`} />
@@ -454,6 +524,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                       <span aria-hidden="true">· </span>{count.toLocaleString()}{incomplete ? '+' : ''} {filtersActive ? 'matching ' : ''}{count === 1 && !incomplete ? 'endpoint' : 'endpoints'}
                     </span>
                   </button>
+                  </div>
                   <div className="workspace-metadata text-200 text-muted-foreground">
                     {row.item && <CapacityDetails item={row.item} compact />}
                     <span className="inline-flex shrink-0 items-center gap-200-nudge">
@@ -466,7 +537,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                     </span>}
                   </div>
                   </div>
-                  {collapsed.has(workspaceId) && <div className="workspace-summary text-200 text-muted-foreground" aria-label={`Migration summary for ${row.workspaceName}`}
+                  <div className="workspace-summary text-200 text-muted-foreground" aria-label={`Migration summary for ${row.workspaceName}`}
                     title="Matching endpoints across all pages. These are endpoint check outcomes, not live synchronization monitoring. Unread evidence is not assessed.">
                     <span className="endpoint-field-label">Sync status</span>
                     <div className="flex flex-wrap items-center gap-200">
@@ -477,7 +548,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                       {summary.unread > 0 && <span>{summary.unread} evidence unread</span>}
                       {incomplete && <StatePill compact tone="warning">Inventory incomplete</StatePill>}
                     </div>
-                  </div>}
+                  </div>
                   <div className="workspace-actions flex items-center gap-200">
                     <details className="relative" onBlur={event => {
                       if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
@@ -509,10 +580,10 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                   </div>
                 </header>
                 {!collapsed.has(workspaceId) && <div className="max-w-full" role="region" aria-label={`${row.workspaceName} endpoints`}>
-                  <Table grouped endpoint label={`SQL endpoints in ${row.workspaceName}`} headers={['SQL endpoint', 'Sync status', 'Last attempt', 'Actions']}>{rows.map(endpointRow)}</Table>
+                  <Table grouped endpoint label={`SQL endpoints in ${row.workspaceName}`} headers={['SQL endpoint', 'Sync status', 'Last checked', 'Actions']}>{rows.map(endpointRow)}</Table>
                 </div>}
               </article>;
-            })}</div> : <Table endpoint label="SQL endpoints" headers={['SQL endpoint', ...(!workspaceView ? ['Workspace'] : []), 'Sync status', 'Last attempt', 'Actions']}>{slice(visibleEndpoints).map(endpointRow)}</Table>)}
+            })}</div> : <Table endpoint label="SQL endpoints" headers={['SQL endpoint', ...(!workspaceView ? ['Workspace'] : []), 'Sync status', 'Last checked', 'Actions']}>{slice(visibleEndpoints).map(endpointRow)}</Table>)}
             {tab === 'workspaces' && <Table label="Workspaces" headers={['Workspace', 'Domain', 'SQL endpoints', 'Capacity', 'Region', 'State', 'Actions']}>
               {slice(visibleWorkspaces).map(row => <tr key={row.key} aria-label={`Workspace ${row.name}`} className="border-t border-border">
                 <td className={cell}><p className="font-semibold">{row.name} <ModeBadge record={row.record} /></p></td><td className={cell}><DomainBadge item={row.item} /></td><td className={cell}>{row.count}{row.item && row.item.endpointState !== 'complete' ? '+' : ''}</td>
@@ -532,13 +603,26 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
             onPageSize={size => { setPageSize(size); setPage(0); }} />}
       </>}
     </div>
+    </div>
     {!workspaceView && <p className="text-200 text-muted-foreground">Discovery uses the Fabric app owner's access. Migration evidence is private to the signed-in user.</p>}
   </section>;
 }
 
+function SelectionCheckbox({ label, text, checked, mixed = false, disabled, onChange }: {
+  label: string; text?: string; checked: boolean; mixed?: boolean; disabled: boolean; onChange(checked: boolean): void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  useEffect(() => { if (input.current) input.current.indeterminate = mixed; }, [mixed]);
+  return <label className="inline-flex min-h-control shrink-0 cursor-pointer items-center justify-center gap-200 rounded-md px-100 has-disabled:cursor-not-allowed has-focus-visible:outline-2 has-focus-visible:outline-ring">
+    <input ref={input} type="checkbox" aria-label={label} aria-checked={mixed ? 'mixed' : checked} checked={checked} disabled={disabled}
+      className="icon-size-200 accent-primary disabled:opacity-50" onChange={event => onChange(event.target.checked)} />
+    {text && <span>{text}</span>}
+  </label>;
+}
+
 function Table({ label, headers, children, grouped = false, endpoint = false }: { label: string; headers: string[]; children: ReactNode; grouped?: boolean; endpoint?: boolean }) {
   return <table role="table" aria-label={label} className={`w-full border-collapse ${endpoint ? 'endpoint-table' : 'min-w-[760px]'}`}>
-    <thead className={grouped ? 'sr-only' : endpoint ? 'endpoint-headings bg-muted/50' : 'bg-muted/50'}><tr className={endpoint ? 'endpoint-grid' : undefined} aria-label={`${label} column headings`}>{headers.map(header => <th key={header} scope="col" title={header === 'Last attempt' ? 'Latest version check attempt, including failed or unavailable requests.' : undefined} className={`${cell} font-semibold text-metadata-foreground`}>{header}</th>)}</tr></thead><tbody>{children}</tbody>
+    <thead className={grouped ? 'sr-only' : endpoint ? 'endpoint-headings bg-muted/50' : 'bg-muted/50'}><tr className={endpoint ? 'endpoint-grid' : undefined} aria-label={`${label} column headings`}>{headers.map(header => <th key={header} scope="col" title={header === 'Last checked' ? 'Latest version check attempt, including failed or unavailable requests.' : undefined} className={`${cell} font-semibold text-metadata-foreground`}>{header}</th>)}</tr></thead><tbody>{children}</tbody>
   </table>;
 }
 function migrationReasons(plan: MigrationPlan) {

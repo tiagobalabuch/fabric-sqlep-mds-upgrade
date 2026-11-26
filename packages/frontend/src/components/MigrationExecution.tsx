@@ -34,7 +34,7 @@ export function MigrationExecution({ plan, stage, versionResult, onPreflight, on
         : table.syncArchitectureVersion === 'V2' ? 'pass' as const : 'unknown' as const,
       finding: table.error ? `${table.error.errorCode}: ${table.error.message}`
         : table.syncArchitectureVersion === 'V1' ? 'Still on legacy metadata sync (V1).'
-          : table.syncArchitectureVersion === 'Unknown' ? 'Table architecture was not recognized.' : '',
+          : table.syncArchitectureVersion === 'Unknown' ? 'Metadata Sync Version was not recognized.' : `Metadata Sync Version: ${table.syncArchitectureVersion}.`,
       details: table.lastSuccessfulSyncDateTime ? `Last successful sync: ${table.lastSuccessfulSyncDateTime}. This timestamp alone does not establish freshness.`
         : 'No successful synchronization timestamp returned.',
     })),
@@ -72,7 +72,7 @@ export function MigrationExecution({ plan, stage, versionResult, onPreflight, on
     </> : stage === 'results' ? <>
       <MigrationActionPanel label="Upgrade results" title={response ? outcomeTitle : results ? 'Upgrade response received' : 'No upgrade results yet'} compact={Boolean(results)}
         description={results ? undefined : 'Results will appear after the operation finishes and its result is retrieved. An accepted request is not completion.'} icon={<Table2 className="icon-size-500" />}>
-        {response && <p className="text-200">Endpoint architecture returned by upgrade: {response.syncArchitectureVersion}. Recheck current status in Validate.</p>}
+        {response && <p className="text-200">Metadata Sync Version returned by upgrade: {response.syncArchitectureVersion}. Recheck current status in Validate.</p>}
         {progress && <AssessmentAction kind="upgrade" plan={plan} busy={busy} saving={saving} blocked={blocked || !onRun} onRun={(kind, operationId) => onRun?.(kind, operationId)} />}
         {onValidate && outcome === 'Succeeded' && results?.complete && <button className="min-h-control rounded-xl bg-primary px-400 py-200 text-300 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring" onClick={onValidate}>Validate endpoint</button>}
         {onPreflight && outcome !== 'Succeeded' && <div role="group" aria-label="Step actions" className="flex justify-center">

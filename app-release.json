@@ -1,7 +1,10 @@
 {
-  "version": "2026.11.16-r28",
-  "releasedAt": "2026-11-21",
+  "version": "2026.11.23-r29",
+  "releasedAt": "2026-11-26",
   "notes": [
+    "Consolidated inventory into four parent summary cards with compact subfilters, a cohesive toolbar/table surface, persistent workspace rollups, clearer semantic colors and sentence-case actions.",
+    "Added explicit page, workspace and filtered-scope endpoint selection for confirmed read-only version checks; moved endpoint removal into overflow menus and improved desktop action alignment and overview width.",
+    "Renamed table architecture findings to Metadata Sync Version.",
     "Recognized migration outcome casing returned by Fabric, repaired previously derived unknown upgrade states on reload, and supported observed last-migration status field names without discarding provider outcomes.",
     "Directed completed upgrades to table review and validation, clarified genuine in-progress or uncertain upgrade warnings, and added 25/50/100-row result paging with first/last navigation and whole-result search.",
     "Supported preflight blockers containing structured Fabric errors without a correctiveAction, preserving diagnostics and allowing saved unsupported results to be retrieved again.",

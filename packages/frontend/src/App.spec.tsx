@@ -92,10 +92,10 @@ describe('migration cockpit', () => {
       }] };
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', expect.stringContaining('No findings need review.')));
-    expect(screen.getByRole('button', { name: 'Open Discovery' }).querySelector('.text-warning')).toBeNull();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open discovery' })).toHaveAttribute('title', expect.stringContaining('No findings need review.')));
+    expect(screen.getByRole('button', { name: 'Open discovery' }).querySelector('.text-warning')).toBeNull();
     expect(screen.queryByRole('button', { name: 'Endpoint list incomplete' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open discovery' }));
     expect(await screen.findByRole('heading', { name: 'Findings' })).toBeVisible();
     expect(discovery.enqueue).not.toHaveBeenCalled();
   });
@@ -110,7 +110,7 @@ describe('migration cockpit', () => {
     expect(screen.queryByRole('navigation', { name: 'Mobile navigation' })).not.toBeInTheDocument();
     expect(screen.queryByText('METADATA SYNC, IN FOCUS.')).not.toBeInTheDocument();
     expect(screen.queryByText(/Explore your SQL endpoints by workspace and domain/)).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Open Discovery' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open discovery' })).toBeVisible();
     fireEvent.click(screen.getByText('Add existing', { selector: 'summary' }));
     expect(screen.getByRole('button', { name: 'Add existing workspace' })).toBeVisible();
     fireEvent.keyDown(screen.getByText('Add existing', { selector: 'summary' }), { key: 'Escape' });
@@ -280,19 +280,19 @@ describe('migration cockpit', () => {
     }));
     vi.mocked(acknowledgeIssue).mockImplementation(async (_id, value) => { acknowledged = value; return finding; });
     render(<App />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', '1 finding needs review.'));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open discovery' })).toHaveAttribute('title', '1 finding needs review.'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open discovery' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Acknowledge' }));
     await screen.findByText(/Finding acknowledged/);
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' }).querySelector('.text-warning')).toBeNull());
-    expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', expect.stringContaining('acknowledged findings remain unresolved'));
-    fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open discovery' }).querySelector('.text-warning')).toBeNull());
+    expect(screen.getByRole('button', { name: 'Open discovery' })).toHaveAttribute('title', expect.stringContaining('acknowledged findings remain unresolved'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open discovery' }));
     fireEvent.change(screen.getByRole('combobox', { name: 'Issue review state' }), { target: { value: 'unresolved' } });
     fireEvent.click(await screen.findByRole('button', { name: 'Mark unreviewed' }));
     await screen.findByText('Finding returned to Needs review.');
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Open Discovery' })).toHaveAttribute('title', '1 finding needs review.'));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Open discovery' })).toHaveAttribute('title', '1 finding needs review.'));
   });
 
   it.each(['complete', 'cancel', 'save-failure'])('preserves queued version trace safety: %s', async mode => {
@@ -362,7 +362,7 @@ describe('migration cockpit', () => {
     fireEvent.change(search, { target: { value: 'TPCH' } });
     discovery.running = true;
     try {
-      fireEvent.click(screen.getByRole('button', { name: 'Open Discovery' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Open discovery' }));
       expect(await screen.findByRole('button', { name: 'Stop scan' })).toBeVisible();
       fireEvent.click(within(screen.getByRole('navigation', { name: 'Main navigation' })).getByRole('button', { name: 'Migration overview' }));
       expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('TPCH');
@@ -507,7 +507,7 @@ describe('migration cockpit', () => {
     await screen.findByRole('heading', { level: 1, name: 'Other endpoint' });
     fireEvent.click(screen.getByRole('button', { name: 'Back to overview' }));
     const row = screen.getByRole('row', { name: 'SQL endpoint Target endpoint' });
-    fireEvent.click(within(row).getByRole('button', { name: 'Check Version' }));
+    fireEvent.click(within(row).getByRole('button', { name: 'Check version' }));
     await screen.findByText('V1 - Upgrade required');
     expect(screen.getByRole('heading', { level: 1, name: 'Migration overview' })).toBeVisible();
     expect(runMigrationAssessment).toHaveBeenCalledWith(expect.objectContaining({ workspaceId, endpointId }), 'version', '');
@@ -520,6 +520,42 @@ describe('migration cockpit', () => {
     expect(discovery.enqueue).not.toHaveBeenCalled();
   });
 
+  it.each([false, true])('runs explicitly selected prior-version checks while respecting a saved retry interval (cooling=%s)', async cooling => {
+    const workspaceId = '00000000-0000-0000-0000-000000000001', endpointId = '00000000-0000-0000-0000-000000000100';
+    const at = new Date().toISOString();
+    const record: MigrationRecord = { id: 'selected-prior', name: 'Prior version', workspaceId, endpointId,
+      kind: 'endpoint', mode: 'manual', snapshotId: 'snapshot', chunkCount: 1, updatedAt: at, owner_id: 'owner' };
+    let document: Awaited<ReturnType<typeof loadMigration>> = {
+      plan: { ...initialPlan, name: record.name, workspaceId, endpointId, version: 'V1', versionCheckedAt: at,
+        versionEvidence: 'Prior version result', versionAttempt: { kind: 'version', workspaceId, endpointId,
+          requestedAt: at, observedAt: at, state: 'Succeeded', httpStatus: 200, requestId: null, operationId: null,
+          retryAfterSeconds: cooling ? 3600 : null, message: 'Prior successful check' } }, events: [],
+    };
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockImplementation(async () => document);
+    vi.mocked(saveMigration).mockImplementation(async next => { document = next; return { ...record, snapshotId: 'updated-snapshot' }; });
+    vi.mocked(runMigrationAssessment).mockResolvedValue({
+      attempt: { ...document.plan.versionAttempt!, retryAfterSeconds: null }, version: 'V2', tables: null,
+    });
+    render(<App />);
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select endpoint Prior version for version check' });
+    await waitFor(() => expect(checkbox).toBeEnabled());
+    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole('button', { name: 'Check selected versions (1)' }));
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Start version checks' }));
+    if (cooling) {
+      await screen.findByText("Fabric's retry interval is still active. This endpoint was not submitted.");
+      expect(runMigrationAssessment).not.toHaveBeenCalled();
+      expect(saveMigration).not.toHaveBeenCalled();
+    } else {
+      await waitFor(() => expect(runMigrationAssessment).toHaveBeenCalledOnce());
+      await waitFor(() => expect(document.plan.version).toBe('V2'));
+      expect(runMigrationAssessment).toHaveBeenCalledWith(expect.objectContaining({ version: 'V1', endpointId }), 'version', '');
+      expect(document.events.map(event => event.action)).toContain('Version check: Succeeded');
+    }
+  });
+
   it.each(['workspace', 'endpoint'] as const)('confirms app-only removal of a %s and refreshes the inventory only after success', async kind => {
     const record: MigrationRecord = { id: 'removal-record', kind, name: 'Remove fixture', workspaceId: null, endpointId: null,
       snapshotId: 'snapshot', chunkCount: 1, updatedAt: '', owner_id: 'owner' };
@@ -527,6 +563,8 @@ describe('migration cockpit', () => {
     render(<App />);
     if (kind === 'workspace') fireEvent.click(await screen.findByRole('tab', { name: /Workspaces \(/ }));
     const trigger = await screen.findByRole('button', { name: 'Remove Remove fixture from MD SyncLens' });
+    const focusTarget = kind === 'endpoint' ? screen.getByLabelText('Actions for endpoint Remove fixture') : trigger;
+    if (kind === 'endpoint') fireEvent.click(focusTarget);
     trigger.focus();
     fireEvent.click(trigger);
     const dialog = screen.getByRole('dialog');
@@ -539,11 +577,13 @@ describe('migration cockpit', () => {
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
     fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
     expect(removeInventoryItem).not.toHaveBeenCalled();
-    expect(trigger).toHaveFocus();
+    expect(focusTarget).toHaveFocus();
+    if (kind === 'endpoint') fireEvent.click(focusTarget);
     fireEvent.click(trigger);
     fireEvent(screen.getByRole('dialog'), new Event('cancel', { cancelable: true }));
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    expect(focusTarget).toHaveFocus();
+    if (kind === 'endpoint') fireEvent.click(focusTarget);
     fireEvent.click(trigger);
     let finish: (() => void) | undefined;
     vi.mocked(removeInventoryItem).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
@@ -832,7 +872,7 @@ describe('migration cockpit', () => {
     expect(screen.getByText('STEP 1 OF 5')).toBeVisible();
     expect(screen.getByText('0 of 5 steps verified')).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: /maintenance window, required tables/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Check Version' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Check version' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'View preflight' })).toBeEnabled();
     fireEvent.click(within(workflow).getByRole('button', { name: /Run preflight/ }));
     expect(screen.getByRole('region', { name: 'Preflight action panel' })).toHaveTextContent('Check table readiness');
@@ -956,7 +996,7 @@ describe('migration cockpit', () => {
     expect(context).toHaveTextContent('Name unavailable');
     expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument();
     const navigation = screen.getByRole('navigation', { name: 'Migration steps' });
-    for (const [title, action] of [['Check version', 'Check Version'], ['Run preflight', 'Run preflight'],
+    for (const [title, action] of [['Check version', 'Check version'], ['Run preflight', 'Run preflight'],
       ['Run upgrade', 'Upgrade endpoint'], ['Review results', 'Review preflight'], ['Validate', 'Recheck endpoint']]) {
       fireEvent.click(within(navigation).getByRole('button', { name: new RegExp(title) }));
       expect(screen.getByRole('region', { name: 'Migration context' })).toBe(context);
@@ -967,7 +1007,7 @@ describe('migration cockpit', () => {
       expect(screen.getByRole('group', { name: 'Step actions' })).toContainElement(screen.getByRole('button', { name: action }));
       expect(screen.queryByText('Execution safeguards')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Review common preflight blockers' })).not.toBeInTheDocument();
-      expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check Version' })).not.toBeInTheDocument();
+      expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check version' })).not.toBeInTheDocument();
       expect(within(screen.getByLabelText('Selected item header')).queryByRole('status', { name: 'Endpoint migration status' })).not.toBeInTheDocument();
       expect(screen.queryByRole('region', { name: 'Migration target' })).not.toBeInTheDocument();
       expect(screen.queryByText(/Scope:/)).not.toBeInTheDocument();
@@ -1038,12 +1078,12 @@ describe('migration cockpit', () => {
     fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
     const assessment = screen.getByRole('region', { name: 'Metadata sync assessment' });
     expect(within(assessment).getByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('Not assessed');
-    expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check Version' })).not.toBeInTheDocument();
+    expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check version' })).not.toBeInTheDocument();
     expect(screen.getAllByRole('heading', { name: 'Endpoint' })).toHaveLength(1);
     expect(screen.queryByRole('button', { name: 'Export' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('More item actions')).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: 'Check Version' })).toHaveLength(1);
-    await act(async () => fireEvent.click(within(assessment).getByRole('button', { name: 'Check Version' })));
+    expect(screen.getAllByRole('button', { name: 'Check version' })).toHaveLength(1);
+    await act(async () => fireEvent.click(within(assessment).getByRole('button', { name: 'Check version' })));
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');
     expect(within(assessment).getByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('Version API unavailable');
     expect(runMigrationAssessment).toHaveBeenCalledWith(expect.objectContaining({ owner: '', permissionsConfirmed: false }), 'version', '');
@@ -1086,7 +1126,7 @@ describe('migration cockpit', () => {
     const version: AssessmentResult = { ...fixture, attempt: { ...fixture.attempt, kind: 'version' }, tables: null, version: 'V2' };
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce(version);
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Check version/ }));
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check Version' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check version' })));
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
     expect(vi.mocked(saveMigration).mock.calls[3][0].plan.versionCheckedAt).toBe(version.attempt.observedAt);
   });
@@ -1096,13 +1136,13 @@ describe('migration cockpit', () => {
     fixture.version = 'V1';
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
     fireEvent.click(screen.getByRole('tab', { name: 'Item history' }));
-    await act(async () => fireEvent.click(within(screen.getByLabelText('Selected item header')).getByRole('button', { name: 'Check Version' })));
+    await act(async () => fireEvent.click(within(screen.getByLabelText('Selected item header')).getByRole('button', { name: 'Check version' })));
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version: V1');
     expect(screen.getByText('Legacy V1 detected')).toBeVisible();
     expect(within(screen.getByLabelText('Selected item header')).queryByRole('status')).not.toBeInTheDocument();
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...fixture, version: 'V2' });
     fireEvent.click(screen.getByRole('tab', { name: 'Overview' }));
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check Version' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check version' })));
     expect(screen.getByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('V2 - Validation required');
     expect(screen.getByRole('status', { name: 'Endpoint migration status' })).not.toHaveTextContent('V2 - Verified');
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');

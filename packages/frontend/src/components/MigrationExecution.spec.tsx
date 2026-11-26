@@ -64,6 +64,7 @@ describe('prepared endpoint execution', () => {
     expect(screen.getByText('All tables upgraded')).toBeVisible();
     expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upgraded: 36 tables' })).toBeVisible();
+    expect(screen.getByLabelText('Details for dbo.Table_0')).toHaveTextContent('Metadata Sync Version: V2.');
     fireEvent.click(screen.getByRole('button', { name: 'Validate endpoint' }));
     expect(onValidate).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();

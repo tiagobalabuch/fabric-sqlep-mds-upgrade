@@ -4,6 +4,16 @@ import { Identifier, RelativeTime, StatusPill } from './MetadataPresentation';
 import { endpointStatus, initialPlan } from '@/lib/migration';
 
 describe('metadata presentation', () => {
+  it('keeps V1 migration-needed amber and V2 informative, reserving green for verified acceptance', () => {
+    const status = { ...endpointStatus(initialPlan), version: 'V1' as const, label: 'V1 - Upgrade required' };
+    const view = render(<StatusPill status={status} />);
+    expect(screen.getByText('V1 - Upgrade required')).toHaveClass('text-warning');
+    view.rerender(<StatusPill status={{ ...status, version: 'V2', label: 'V2 - Validation pending' }} />);
+    expect(screen.getByText('V2 - Validation pending')).toHaveClass('text-primary');
+    expect(screen.getByText('V2 - Validation pending')).not.toHaveClass('text-success');
+    view.rerender(<StatusPill status={{ ...status, version: 'V2', label: 'V2 - Verified', verified: true }} />);
+    expect(screen.getByText('V2 - Verified')).toHaveClass('text-success');
+  });
   it('does not present API unavailability as a failed migration when other checks have failed', () => {
     render(<StatusPill status={{ ...endpointStatus(initialPlan), label: 'Version API unavailable' }} failed />);
     expect(screen.getByText('Version API unavailable')).toHaveClass('text-warning');

@@ -419,7 +419,7 @@ main [role="tab"][aria-selected="true"] {
   grid-column: 1;
   grid-row: 1;
 }
-.workspace-info > button {
+.workspace-title > button {
   max-width: 100%;
 }
 .workspace-metadata {
@@ -454,7 +454,7 @@ main [role="tab"][aria-selected="true"] {
 .workspace-menu {
   width: min(280px, calc(100vw - 32px));
 }
-.workspace-actions details[open] > summary {
+.workspace-actions details[open] > summary, .endpoint-menu[open] > summary {
   background-color: var(--color-muted);
   color: var(--color-foreground);
 }
@@ -464,10 +464,10 @@ main [role="tab"][aria-selected="true"] {
 .endpoint-list {
   container-type: inline-size;
   container-name: endpoints;
-  --endpoint-columns: minmax(0, 1.35fr) minmax(200px, .8fr) 128px 190px;
+  --endpoint-columns: minmax(0, 1.35fr) minmax(200px, .8fr) 128px 230px;
 }
 .endpoint-flat {
-  --endpoint-columns: minmax(0, 1.35fr) 160px minmax(200px, .8fr) 128px 190px;
+  --endpoint-columns: minmax(0, 1.35fr) 160px minmax(200px, .8fr) 128px 230px;
 }
 .endpoint-grid {
   display: grid;
@@ -594,7 +594,7 @@ main [role="tab"][aria-selected="true"] {
     text-align: left;
   }
   .endpoint-actions > div {
-    justify-content: flex-start;
+    justify-content: flex-end;
   }
   .endpoint-list div.endpoint-headings {
     display: grid;
@@ -615,4 +615,31 @@ main [role="tab"][aria-selected="true"] {
   .endpoint-flat .endpoint-headings th:first-child {
     padding-left: 40px;
   }
+  .endpoint-headings th:last-child {
+    text-align: right;
+  }
+  .endpoint-headings th {
+    white-space: nowrap;
+  }
+  .endpoint-selectable.endpoint-grouped div.endpoint-headings > :first-child {
+    padding-left: calc(var(--spacing-400) + var(--spacing-600) + var(--spacing-200) + var(--spacing-600) * 2);
+  }
+  .endpoint-selectable .workspace-metadata {
+    margin-left: calc(var(--spacing-600) + var(--spacing-200) + var(--spacing-600) * 2);
+  }
+}
+@media (min-width: 768px) {
+  .summary-subfilter {
+    min-height: var(--spacing-600);
+  }
+  main.inventory-layout {
+    max-width: 1680px;
+    padding-inline: var(--spacing-600);
+  }
+}
+.endpoint-actions button {
+  white-space: nowrap;
+}
+.endpoint-actions > div > div {
+  min-width: 0;
 }

@@ -459,6 +459,13 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       if (uncheckedOnly && (document.plan.versionAttempt || document.plan.version !== 'Unknown' || document.plan.versionEvidence.trim())) {
         return { ok: false, stop: false, message: 'This endpoint now has a recorded version or check attempt. It was not resubmitted.' };
       }
+      const previous = document.plan.versionAttempt;
+      if (!operationId && previous?.state === 'Pending') {
+        return { ok: false, stop: false, message: 'This endpoint has a pending version check. It was not resubmitted.' };
+      }
+      if (previous?.retryAfterSeconds && Date.parse(previous.observedAt) + previous.retryAfterSeconds * 1000 > Date.now()) {
+        return { ok: false, stop: false, message: "Fabric's retry interval is still active. This endpoint was not submitted." };
+      }
       writing.current = false;
       return await executeAssessment('version', operationId, { document, record: row.record });
     } catch (cause) {
@@ -469,13 +476,13 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       writing.current = false; setBusy(false); setInventoryChecking(undefined);
     }
   }
-  async function startVersionChecks(rows: InventoryEndpoint[]) {
+  async function startVersionChecks(rows: InventoryEndpoint[], uncheckedOnly = true) {
     if (busy || writing.current || versionController.current || saveState === 'failed') {
       setError('Version checks were not started. Finish the active operation or resolve the failed save first.'); return;
     }
     const controller = new AbortController();
     versionController.current = controller; setVersionActive(true); setError('');
-    try { await runVersionQueue(rows, row => checkInventoryVersion(row, '', true), setVersionItems, controller.signal); }
+    try { await runVersionQueue(rows, row => checkInventoryVersion(row, '', uncheckedOnly), setVersionItems, controller.signal); }
     finally { versionController.current = undefined; setVersionActive(false); }
   }
   const textField = (label: string, key: keyof MigrationPlan, placeholder = '', multiline = false) => <Field label={label}>
@@ -551,7 +558,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           </details>
         </div>
       </header>
-      <main className={`mx-auto ${page === 'guide' ? 'max-w-6xl' : page === 'detail' ? 'max-w-[1280px]' : 'max-w-content'} space-y-600 p-400 md:p-800 xl:p-hero-gutter`}>
+      <main className={`mx-auto ${page === 'guide' ? 'max-w-6xl' : page === 'detail' ? 'max-w-[1280px]' : 'max-w-content'} ${page === 'inventory' ? 'inventory-layout' : ''} space-y-600 p-400 md:p-800 xl:p-hero-gutter`}>
         <header aria-label={page === 'detail' ? 'Selected item header' : 'Page header'} className="flex flex-wrap items-center justify-between gap-400">
           <div className={`min-w-0 flex-1 ${page === 'inventory' || page === 'detail' || page === 'discovery' ? 'basis-[360px]' : ''}`}>
             {page === 'detail' && <nav aria-label="Item breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-muted-foreground"><button aria-label="Back to overview" className="min-h-control shrink-0 rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span className="truncate">{workspaceOnly ? 'Workspace' : itemContext?.workspace.displayName || 'SQL endpoint'}</span></nav>}
@@ -589,7 +596,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
 
         {page === 'guide' ? <MigrationGuide target={guideTarget} endpointName={!workspaceOnly && isGuid(plan.workspaceId) && isGuid(plan.endpointId) ? displayName : undefined}
           onAssessment={() => void openEndpointAssessment()} onChooseEndpoint={() => void navigate('inventory')} /> : <>
-          <div hidden={page !== 'inventory'} className="min-w-0 space-y-300"><VersionCheckBatch active={versionActive} items={versionItems} onCancel={() => versionController.current?.abort()} /><EndpointInventory discovery={discovery} evidenceLoading={loading} active={page === 'inventory'} onDiscovery={() => void navigate('discovery')} records={records} busy={busy || versionActive} checking={inventoryChecking} onCheckVersion={(row, operationId) => void checkInventoryVersion(row, operationId)} onCheckVersions={rows => void startVersionChecks(rows)} onSelect={selectDiscovered} onWorkspace={selectWorkspace} onOpen={record => void openRecord(record)}
+          <div hidden={page !== 'inventory'} className="min-w-0 space-y-300"><VersionCheckBatch active={versionActive} items={versionItems} onCancel={() => versionController.current?.abort()} /><EndpointInventory discovery={discovery} evidenceLoading={loading} active={page === 'inventory'} onDiscovery={() => void navigate('discovery')} records={records} busy={busy || versionActive} checking={inventoryChecking} onCheckVersion={(row, operationId) => void checkInventoryVersion(row, operationId)} onCheckVersions={(rows, uncheckedOnly) => void startVersionChecks(rows, uncheckedOnly)} onSelect={selectDiscovered} onWorkspace={selectWorkspace} onOpen={record => void openRecord(record)}
             onRemove={requestRemoval} removalBlocked={removalBlocked || loading} /></div>
           {page === 'discovery' && <DiscoveryPage discovery={discovery} review={review} records={records} focus={discoveryFocus} onWorkspace={selectWorkspace} onRecord={record => void openRecord(record)} onRun={id => void showDiscoveryRun(id)} />}
           {page === 'inventory' && loading && <p role="status" className="text-muted-foreground">Loading saved inventory...</p>}

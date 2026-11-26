@@ -15,7 +15,7 @@ export function OverviewActions({ review, busy, onDiscovery, onAdd }: {
     : review.pending ? 'Checking finding review state...' : review.error;
   return <div className="flex flex-wrap items-center gap-200">
     <button className={button} disabled={busy} onClick={onDiscovery} aria-describedby="overview-discovery-description"
-      title={description || 'Open discovery scans, issues, and run history.'}><Radar aria-hidden="true" className="icon-size-200" />Open Discovery
+      title={description || 'Open discovery scans, issues, and run history.'}><Radar aria-hidden="true" className="icon-size-200" />Open discovery
       {Boolean(review.summary?.unreviewed) && <CircleAlert aria-hidden="true" className="icon-size-200 text-warning" />}
       {!review.summary && <CircleHelp aria-hidden="true" className="icon-size-200 text-metadata-foreground" />}</button>
     <span id="overview-discovery-description" className="sr-only">{description || 'Open discovery scans, issues, and run history.'}</span>

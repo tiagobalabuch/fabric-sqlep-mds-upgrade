@@ -4,26 +4,28 @@ import type { endpointStatus } from '@/lib/migration';
 
 export type StatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
-function statusTone(status: ReturnType<typeof endpointStatus>, failed = false): StatusTone {
+function statusTone(status: ReturnType<typeof endpointStatus>, failed = false): StatusTone | 'version' {
   if (/failed/i.test(status.label)) return 'danger';
   if (/unavailable|unknown|not verified|not saved|partial|remediation|investigate/i.test(status.label)) return 'warning';
   if (/running|checking|in progress|loading/i.test(status.label)) return 'info';
   if (failed) return 'danger';
   if (status.verified) return 'success';
   if (status.attention) return 'warning';
-  return status.version ? 'info' : 'neutral';
+  if (status.version === 'V1') return 'warning';
+  return status.version === 'V2' ? 'version' : 'neutral';
 }
 
-const tones: Record<StatusTone, string> = {
+const tones: Record<StatusTone | 'version', string> = {
   neutral: 'bg-muted text-muted-foreground border-border',
   info: 'bg-info-background text-info border-info/20',
+  version: 'bg-accent text-primary border-primary/20',
   success: 'bg-success-background text-success border-success/20',
   warning: 'bg-warning-background text-warning border-warning/20',
   danger: 'bg-destructive/10 text-destructive border-destructive/20',
 };
 
 export function StatePill({ children, tone = 'neutral', title, compact = false }: {
-  children: ReactNode; tone?: StatusTone; title?: string; compact?: boolean;
+  children: ReactNode; tone?: StatusTone | 'version'; title?: string; compact?: boolean;
 }) {
   return <span title={title} className={`inline-flex max-w-full items-center gap-100 rounded-full border px-200 ${compact ? 'py-0 leading-200' : 'py-100'} text-200 font-medium ${tones[tone]}`}>{children}</span>;
 }

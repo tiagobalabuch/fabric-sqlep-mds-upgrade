@@ -16,7 +16,7 @@ Fabric requests use the app owner's access, not your viewing identity.
 
 ### Discover existing items
 
-1. Open **Discovery** from the top navigation, or **Open Discovery** from the overview.
+1. Open **Discovery** from the top navigation, or **Open discovery** from the overview.
 2. Select **Rediscover environment**.
 3. Review the scan summary, **Issues**, and **Run history**.
 4. Return to **Migration overview** to explore the saved items.
@@ -48,6 +48,34 @@ Follow the next action offered:
   This opens the workflow; it does not run a check or upgrade.
 
 ## 2. Understand what was found
+
+The overview has four summary cards. Select a card to filter endpoints; compact
+sub-counts are independently selectable. V1 preflight counts belong to **Legacy · V1**,
+and unchecked, unavailable/unverified, and in-progress counts belong to
+**Version not confirmed**. Counts cover the current inventory scope across all
+pages. V1 is amber; V2 is informational, not proof of validated migration.
+Workspace rollups remain visible whether a group is expanded or collapsed.
+
+### Check a targeted subset
+
+With no selection, **Check unchecked versions** previews matching unchecked
+endpoints across all pages; unavailable and active checks are not retried.
+For a specific subset, select endpoint checkboxes:
+
+- **This page** selects eligible endpoints on the displayed page only.
+- A workspace checkbox selects its matching eligible endpoints across all pages;
+  a mixed checkbox indicates partial selection.
+- **Select all matching** selects eligible endpoints in the entire filtered list.
+- **Check selected versions** previews exactly that selection, including explicit
+  rechecks of prior results. Select **Start version checks** to execute.
+
+Selecting rows does not run an API request. Filter changes and refreshed discovery
+clear selection; removed or newly ineligible targets are dropped. Pending checks,
+unread evidence, and invalid IDs cannot be selected. A batch rechecks saved state
+before submission and honors Fabric retry intervals. Each version check saves its
+own evidence. Selection does not run bulk preflight or submit any upgrade.
+Use the endpoint **Actions** menu for removal; the existing app-only removal
+confirmation still applies, and no Fabric item is deleted.
 
 In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
 **Domains**, and **Capacities**. Search and filter to find your targets.
@@ -105,7 +133,7 @@ freshness, observation, acceptance, and recovery criteria.
 
 Open the endpoint's **Migration workflow**:
 
-1. In **Check version**, select **Check Version**.
+1. In **Check version**, select **Check version**.
 2. In **Run preflight**, select **Run preflight**.
 3. Review the outcome and open **API trace** for request details or errors.
 
@@ -170,6 +198,7 @@ Use the in-app **Migration guide** for preparation and supported remediation:
 4. Open **Review results**. Inspect the migration outcome and every table's
    version, errors, and last successful sync time. Endpoint V2 with V1 tables is
    partial, not complete. Missing or unknown table outcomes remain unresolved.
+   Version labels use **Metadata Sync Version** for the endpoint and table results.
    A recognized successful result shows **Upgrade complete > Review table
    results > Validate endpoint**, not another upgrade action.
 5. For partial or failed upgrades, investigate, remediate, and rerun preflight.
