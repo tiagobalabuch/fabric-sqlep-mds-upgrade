@@ -6,7 +6,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses weekly date-based versions (`YYYY.MM.DD`), not Semantic Versioning.
 The date identifies Monday in UTC. Additional releases that week use `-r1`, `-r2`, and so on.
 
-## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r23...HEAD)
+## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.30...HEAD)
+
+## [2026.11.30](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r23...v2026.11.30) - 2026-11-30
+
+<!-- generated-commits:start -->
+### Added
+
+- Enhance README and deployment documentation for release tag handling and GitHub access.
+- Enhance migration assessment with improved error handling and polling mechanism.
+- Enhance migration assessment and execution components.
+- Enhance migration validation and API trace components.
+- Enhance migration components and logic.
+
+### Changed
+
+- Enhance migration status presentation and improve UI components.
+- Update migration validation and assessment logic.
+- Remove Welcome component and its tests; deduplicate workspace filter targets in EndpointInventory; update utility function for class name merging.
+- Add documentation for maintenance, overview, upgrade results, version checks, and preflight processes.
+<!-- generated-commits:end -->
 
 ## [2026.11.16-r23](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r17...v2026.11.16-r23) - 2026-11-18
 
