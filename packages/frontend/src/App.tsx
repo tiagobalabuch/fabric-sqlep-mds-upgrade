@@ -105,11 +105,11 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const heading = useRef<HTMLHeadingElement>(null);
   // Legacy self-attested records cannot complete the prepared API-owned steps.
   const migrationChecks = migrationGates(plan);
-  const reviewedUpgrade = Boolean(upgradeResultsComplete(plan) && plan.upgradeResult
+  const confirmedUpgrade = Boolean(upgradeResultsComplete(plan) && plan.upgradeResult
     && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Succeeded'
     && plan.tables.every(table => table.version === 'V2' && !table.finding));
   const gates = [Boolean(plan.versionAttempt?.state === 'Succeeded' && migrationChecks[0]),
-    Boolean(plan.preflightResult && migrationChecks[1]), reviewedUpgrade, reviewedUpgrade, reviewedUpgrade && migrationChecks[3]];
+    Boolean(plan.preflightResult && migrationChecks[1]), confirmedUpgrade, false, confirmedUpgrade && migrationChecks[3]];
   const workspaceOnly = plan.kind === 'workspace';
   const itemName = plan.name || (workspaceOnly ? plan.workspaceId : plan.endpointId) || (workspaceOnly ? 'New workspace' : 'New endpoint');
   const itemContext = useMemo(() => {
@@ -632,7 +632,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           {editing && (page === 'register' || (page === 'detail' && (details || detailTab === 'migration'))) && <section ref={editor} id="item-detail-panel" role={page === 'detail' ? 'tabpanel' : undefined} aria-labelledby={page === 'detail' ? `item-${detailTab}-tab` : undefined} className={card}>
             {!workspaceOnly && !details && <div className="z-20 rounded-t-2xl bg-card lg:sticky lg:top-0 lg:shadow-sm">
               <MigrationContext key={`${plan.workspaceId}/${plan.endpointId}`} workspaceName={workflowWorkspaceName} workspaceId={plan.workspaceId} endpointName={workflowEndpointName} endpointId={plan.endpointId} />
-              <nav aria-label="Migration steps" className="grid grid-cols-2 border-b border-border bg-background lg:grid-cols-5">{steps.map((item, index) => <button key={item.title} onClick={() => setStep(index)} aria-current={step === index ? 'step' : undefined} className={`flex items-center gap-200 border-b-2 p-400 text-left motion-safe:transition-colors motion-safe:duration-150 ${step === index ? 'border-primary bg-accent/50' : 'border-transparent hover:bg-muted'}`}><span className={`flex h-600 w-600 shrink-0 items-center justify-center rounded-full text-200 ${gates[index] ? 'bg-primary text-primary-foreground' : step === index ? 'border border-primary text-primary' : 'border border-border text-muted-foreground'}`}>{gates[index] ? <Check className="icon-size-100" /> : index + 1}</span><span className="text-200 font-medium">{item.title}</span></button>)}</nav>
+              <nav aria-label="Migration steps" className="grid grid-cols-2 border-b border-border bg-background lg:grid-cols-5">{steps.map((item, index) => <button key={item.title} onClick={() => setStep(index)} aria-current={step === index ? 'step' : undefined} className={`flex items-center gap-200 border-b-2 p-400 text-left motion-safe:transition-colors motion-safe:duration-150 ${step === index ? 'border-primary bg-accent/50' : 'border-transparent hover:bg-muted'}`}><span className={`flex h-600 w-600 shrink-0 items-center justify-center rounded-full text-200 ${gates[index] ? 'bg-primary text-primary-foreground' : step === index ? 'border border-primary text-primary' : 'border border-border text-muted-foreground'}`}>{gates[index] ? <Check aria-label="Evidence confirmed" className="icon-size-100" /> : index + 1}</span><span className="text-200 font-medium">{item.title}{index === 3 && plan.upgradeResult && <span className="block text-200 font-normal text-metadata-foreground">Results received</span>}</span></button>)}</nav>
             </div>}
             <fieldset disabled={busy} className="min-w-0 space-y-500 p-500 md:p-600"
               onBlur={event => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) requestAutoSave(); }}
@@ -661,13 +661,17 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 polling={preflightPolling}
                 onRemediation={id => void showRemediation(id)}
                 onUpgrade={() => setStep(2)}
+                onPreflight={() => setStep(1)} onResults={() => setStep(3)} onValidate={() => setStep(4)}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)} />}
               {!details && step >= 2 && <MigrationExecution plan={plan} stage={step === 2 ? 'upgrade' : step === 3 ? 'results' : 'validation'}
                 busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)}
                 onPreflight={() => setStep(1)}
+                onVersion={() => setStep(0)}
+                onUpgrade={() => setStep(2)}
                 onResults={() => setStep(3)} onValidate={() => setStep(4)}
                 versionResult={step === 4 ? <MigrationAssessment plan={plan} kind="version" busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'} actionLabel="Recheck endpoint"
+                  primaryAction={!plan.upgradeAttempt || plan.version !== 'V2' || !(Date.parse(plan.versionCheckedAt) >= Date.parse(plan.upgradeAttempt.observedAt))}
                   secondaryAction={<button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={() => setStep(3)}>Review upgrade results</button>}
                   onRun={(kind, operationId) => void executeAssessment(kind, operationId)} /> : undefined} />}
               </div>
@@ -699,10 +703,10 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
               {saveState === 'saving' ? <LoaderCircle className="icon-size-100 animate-spin" /> : !dirty && (selected || saveState === 'saved') ? <Check className="icon-size-100" /> : null}
               {saveState === 'saving' ? 'Saving...' : saveState === 'failed' ? 'Not saved - review the error above' : dirty ? 'Unsaved changes' : selected || saveState === 'saved' ? 'Saved' : 'Changes save automatically on blur'}
             </div>}
-            {!workspaceOnly && !details && <div className="flex flex-wrap items-center justify-between gap-300 rounded-b-2xl border-t border-border bg-background p-400"><div className="text-200 text-muted-foreground"><p title="Synchronization, freshness, and consumer checks require separate evidence.">{gates.filter(Boolean).length} of {steps.length} steps verified</p><p id="workflow-navigation-hint" className="sr-only">Navigation only; no API requests or verification.</p></div><div className="flex flex-wrap items-center gap-300">
+            {!workspaceOnly && !details && <div className="flex flex-wrap items-center justify-between gap-300 rounded-b-2xl border-t border-border bg-background p-400"><div className="text-200 text-muted-foreground"><p>{gates.slice(0, 3).filter(Boolean).length} of 3 API checkpoints confirmed</p><p className="mt-100">API results do not confirm human review or external validation.</p><p id="workflow-navigation-hint" className="sr-only">Navigation only; no API requests or verification.</p></div><div className="flex flex-wrap items-center gap-300">
               <button className={`${button} disabled:opacity-50`} aria-describedby="workflow-navigation-hint" onClick={() => setStep(current => Math.max(0, current - 1))} disabled={step === 0}><ArrowLeft className="icon-size-200" />Previous step</button>
-              <button className={`${button} disabled:cursor-not-allowed disabled:opacity-50`} aria-describedby="workflow-navigation-hint"
-                onClick={() => setStep(current => Math.min(current + 1, steps.length - 1))} disabled={step === steps.length - 1}>{['View preflight', 'View upgrade', 'View upgrade results', 'View validation', 'End of workflow'][step]} <ArrowRight className="icon-size-200" /></button>
+              {step < steps.length - 1 && <button className={`${button} disabled:cursor-not-allowed disabled:opacity-50`} aria-describedby="workflow-navigation-hint"
+                onClick={() => setStep(current => Math.min(current + 1, steps.length - 1))}>{['View preflight', 'View upgrade', 'View upgrade results', 'View validation'][step]} <ArrowRight className="icon-size-200" /></button>}
             </div></div>}
           </section>}
         </>}

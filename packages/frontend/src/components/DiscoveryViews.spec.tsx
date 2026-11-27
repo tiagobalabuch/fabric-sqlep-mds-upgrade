@@ -70,7 +70,11 @@ describe('paged discovery destinations', () => {
     await waitFor(() => expect(row).toHaveFocus());
     expect(screen.getByText('Archived', { selector: 'span' })).toBeVisible();
     expect(listDiscoveryPage).not.toHaveBeenCalled();
-    const all = screen.getByRole('button', { name: 'Show all runs' });
+    const all = screen.getByRole('button', { name: 'Clear source run filter' });
+    expect(screen.getByRole('combobox', { name: 'Discovery archive filter' })).toBeDisabled();
+    expect(screen.getByRole('combobox', { name: 'Discovery archive filter' })).toHaveValue('all');
+    expect(screen.getByRole('textbox', { name: 'Search discovery history' })).toBeDisabled();
+    expect(screen.getByRole('status', { name: 'History result count' })).toHaveTextContent('1 source run shown');
     all.focus();
     view.rerender(<DiscoveryHistory {...props} runs={[{ ...run, status: 'Partial' }]} />);
     await waitFor(() => expect(getDiscoveryRun).toHaveBeenCalledTimes(2));
@@ -78,6 +82,76 @@ describe('paged discovery destinations', () => {
     fireEvent.click(all);
     expect(await screen.findByText('No discovery runs match these filters.')).toBeVisible();
     expect(listDiscoveryPage).toHaveBeenCalledOnce();
+  });
+
+  it('labels real run and target IDs, resolves names from inventory, and restores suspended filters', async () => {
+    const workspaceId = '00000000-0000-0000-0000-000000000010', endpointId = '00000000-0000-0000-0000-000000000011';
+    const source = { ...run, scope: 'endpoint', target: endpointId, workspaceId, resolvedEndpointId: endpointId,
+      archivedAt: run.finishedAt, message: 'Resolved wrong_workspace / wrong_endpoint' };
+    vi.mocked(listDiscoveryPage).mockResolvedValue({ items: [run], hasNextPage: true, endCursor: 'next' });
+    vi.mocked(getDiscoveryRun).mockResolvedValue(source);
+    const props = { runs: [], records: [], onRetry: vi.fn(), totalCount: 12, workspaces: [{
+      workspace: { id: workspaceId, displayName: 'Verified workspace', description: '', type: 'Workspace', capacityId: null, capacityRegion: null, tags: [] },
+      endpoints: [{ id: endpointId, displayName: 'Verified endpoint', description: '', workspaceId, tags: [] }],
+      endpointState: 'complete' as const, endpointError: null, capacity: null, capacityError: null,
+    }] };
+    const view = render(<DiscoveryHistory {...props} />);
+    await screen.findByRole('listitem');
+    expect(screen.getByRole('status', { name: 'History result count' })).toHaveTextContent('1 run on this page · 12 saved runs (including archives)');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Discovery status' }), { target: { value: 'Failed' } });
+    await waitFor(() => expect(listDiscoveryPage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Failed' }), undefined));
+    view.rerender(<DiscoveryHistory {...props} focus={{ id: run.id, revision: 1 }} />);
+    const row = await screen.findByRole('listitem', { name: `Discovery run ${run.id}` });
+    expect(screen.getByRole('combobox', { name: 'Discovery status' })).toHaveValue('all');
+    expect(screen.getByRole('combobox', { name: 'Discovery status' })).toBeDisabled();
+    expect(screen.getByRole('status', { name: 'History result count' })).toHaveTextContent('1 source run shown · 12 saved runs');
+    expect(within(row).getByRole('button', { name: `Copy discovery run ID ${run.id}` })).toBeVisible();
+    expect(within(row).getByRole('button', { name: `Copy lookup target ${endpointId}` })).toBeVisible();
+    fireEvent.click(within(row).getByText('SQL endpoint lookup'));
+    expect(within(row).getByText('Verified workspace')).toBeVisible();
+    expect(within(row).getByText('Verified endpoint')).toBeVisible();
+    expect(within(row).getByText(source.message)).not.toBeVisible();
+    expect(screen.queryByText(/Correlation ID/)).not.toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Repeat lookup' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear source run filter' }));
+    await waitFor(() => expect(listDiscoveryPage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Failed', archive: 'current' }), undefined));
+    expect(screen.getByRole('combobox', { name: 'Discovery status' })).toHaveValue('Failed');
+    expect(screen.getByRole('combobox', { name: 'Discovery status' })).toBeEnabled();
+  });
+
+  it('restores an archived run through Undo even after the current-history row disappears', async () => {
+    let saved = run;
+    vi.mocked(listDiscoveryPage).mockImplementation(async () => ({ items: saved.archivedAt ? [] : [saved], hasNextPage: false }));
+    vi.mocked(archiveDiscoveryRun).mockImplementation(async (_id, archived) => {
+      saved = { ...saved, archivedAt: archived ? run.finishedAt : null }; return saved;
+    });
+    render(<DiscoveryHistory runs={[]} records={[]} onRetry={vi.fn()} />);
+    await screen.findByRole('listitem');
+    fireEvent.click(screen.getByText('Environment discovery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Archive run' }));
+    await waitFor(() => expect(screen.queryByRole('listitem')).not.toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
+    expect(await screen.findByRole('listitem')).toBeVisible();
+    expect(archiveDiscoveryRun).toHaveBeenLastCalledWith(run.id, false);
+    expect(screen.getByText('Run restored.')).toBeVisible();
+  });
+
+  it('clears the inclusive UTC range without clearing other filters and closes the date panel with Escape', async () => {
+    render(<DiscoveryHistory runs={[]} records={[]} onRetry={vi.fn()} />);
+    await screen.findByText('No discovery runs match these filters.');
+    fireEvent.change(screen.getByRole('combobox', { name: 'Discovery status' }), { target: { value: 'Failed' } });
+    const summary = screen.getByText('Date range · All', { selector: 'summary' });
+    fireEvent.click(summary);
+    const from = screen.getByLabelText('Discovery from date');
+    fireEvent.change(from, { target: { value: '2026-11-15' } });
+    fireEvent.change(screen.getByLabelText('Discovery through date'), { target: { value: '2026-11-16' } });
+    await waitFor(() => expect(listDiscoveryPage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Failed', from: '2026-11-15', to: '2026-11-16' }), undefined));
+    fireEvent.keyDown(from, { key: 'Escape' });
+    expect(summary.parentElement).not.toHaveAttribute('open');
+    expect(summary).toHaveFocus();
+    fireEvent.click(summary);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear dates' }));
+    await waitFor(() => expect(listDiscoveryPage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Failed', from: '', to: '' }), undefined));
   });
 
   it('surfaces failed review writes and preserves acknowledged issues under All unresolved', async () => {
@@ -248,7 +322,7 @@ describe('persistent discovery outcome', () => {
     const summary = screen.getByRole('region', { name: 'Last finished scan' });
     expect(within(summary).getByText('Workspace: Advisor')).toBeVisible();
     expect(within(summary).getByRole('button', { name: `Copy workspace ID ${workspaceId}` })).toBeVisible();
-    expect(summary).toHaveTextContent('1 endpoint found in this scan');
+    expect(summary).toHaveTextContent('1 Endpoints found');
     expect(summary).toHaveTextContent('Workspace checked');
     expect(within(summary).getByText('Discovery succeeded')).toHaveClass('text-success');
     expect(summary.querySelector('time')).toHaveAttribute('title', new Date(run.finishedAt).toISOString());
@@ -271,7 +345,7 @@ describe('persistent discovery outcome', () => {
     const summary = screen.getByRole('region', { name: 'Last finished scan' });
     expect(within(summary).getByText(label)).toBeVisible();
     expect(summary).toHaveTextContent(text);
-    expect(summary).toHaveTextContent('2 endpoints found in this scan');
+    expect(summary).toHaveTextContent('2 Endpoints found');
     await screen.findByText('No findings recorded for this scan.');
   });
 
@@ -283,12 +357,12 @@ describe('persistent discovery outcome', () => {
     const view = render(<DiscoveryPage {...props} discovery={controller([queued, finished])} />);
     const summary = screen.getByRole('region', { name: 'Last finished scan' });
     expect(summary).toHaveTextContent('Workspace lookup: Advisor');
-    expect(summary).toHaveTextContent('101 endpoints found in this scan');
+    expect(summary).toHaveTextContent('101 Endpoints found');
     expect(screen.getByRole('region', { name: 'Active discovery tasks' })).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'View run details' }));
     expect(onRun).toHaveBeenCalledWith(run.id);
     view.rerender(<DiscoveryPage {...props} discovery={controller([finished])} />);
-    expect(screen.getByRole('region', { name: 'Last finished scan' })).toHaveTextContent('101 endpoints');
+    expect(screen.getByRole('region', { name: 'Last finished scan' })).toHaveTextContent('101 Endpoints found');
     expect(screen.queryByRole('region', { name: 'Active discovery tasks' })).not.toBeInTheDocument();
     await screen.findByText('No findings recorded for this scan.');
   });

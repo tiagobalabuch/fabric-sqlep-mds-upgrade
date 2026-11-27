@@ -39,9 +39,8 @@ describe('prepared endpoint execution', () => {
 
   it('distinguishes version API references from SQL monitoring and does not offer self-certified completion', () => {
     render(<MigrationExecution plan={plan} stage="validation" />);
-    expect(screen.getByText('Upgrade results are required before validation can complete.')).toBeVisible();
-    expect(screen.getByText(/FROM sys.dm_db_external_tables_log_status/)).not.toBeVisible();
-    fireEvent.click(screen.getByText('Synchronization and consumer checks', { selector: 'summary' }));
+    expect(screen.getByText(/^Upgrade results are required before validation can complete/)).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Required validation checks' })).toHaveTextContent('External check required');
     expect(screen.getByText(/FROM sys.dm_db_external_tables_log_status/)).toBeVisible();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
@@ -65,7 +64,7 @@ describe('prepared endpoint execution', () => {
     expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upgraded: 36 tables' })).toBeVisible();
     expect(screen.getByLabelText('Details for dbo.Table_0')).toHaveTextContent('Metadata Sync Version: V2.');
-    fireEvent.click(screen.getByRole('button', { name: 'Validate endpoint' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to validation' }));
     expect(onValidate).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();
   });
@@ -77,5 +76,29 @@ describe('prepared endpoint execution', () => {
     expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' }));
     expect(onRun).toHaveBeenCalledExactlyOnceWith('upgrade', '00000000-0000-0000-0000-000000000003');
+  });
+
+  it('routes partial and incomplete results to the actual missing requirement without offering validation', () => {
+    const onRun = vi.fn(), onPreflight = vi.fn(), onUpgrade = vi.fn();
+    const partial = completedPlan('PartiallySucceeded');
+    partial.upgradeResult!.tableStatuses[0].syncArchitectureVersion = 'V1';
+    const view = render(<MigrationExecution plan={partial} stage="results" onRun={onRun} onPreflight={onPreflight} onUpgrade={onUpgrade} />);
+    expect(screen.queryByRole('button', { name: 'Continue to validation' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review preflight' }));
+    expect(onPreflight).toHaveBeenCalledOnce();
+    view.rerender(<MigrationExecution plan={{ ...completedPlan('Succeeded'), preflightResult: { evaluatedTableCount: 37, eligibleTableCount: 37, blockers: [] } }} stage="results" onRun={onRun} onUpgrade={onUpgrade} />);
+    expect(screen.queryByRole('button', { name: 'Continue to validation' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review upgrade status' }));
+    expect(onUpgrade).toHaveBeenCalledOnce();
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('directs missing version evidence back to the version step instead of a disabled upgrade', () => {
+    const onVersion = vi.fn(), onRun = vi.fn();
+    render(<MigrationExecution plan={plan} stage="upgrade" onVersion={onVersion} onRun={onRun} />);
+    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to version check' }));
+    expect(onVersion).toHaveBeenCalledOnce();
+    expect(onRun).not.toHaveBeenCalled();
   });
 });

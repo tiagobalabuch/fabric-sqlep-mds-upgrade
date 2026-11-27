@@ -125,6 +125,25 @@ acknowledged findings unresolved; use **View all unresolved** to see them.
 **No findings recorded for this scan** is different from **No findings match
 your filters**. Reset filters appears only after you change them.
 
+### Read and filter run history
+
+Run titles use **Environment discovery**, **Workspace lookup**, and **SQL endpoint
+lookup** consistently. **Lookup target** is the requested name or ID; **Run ID** is
+the saved discovery record ID, not a separate correlation ID. Header copy buttons
+do not expand the run. Expanded workspace and endpoint names come from resolved
+inventory IDs; the original technical message remains available separately.
+
+A dismissible **Source run** chip opens that exact saved run, including archives.
+Other filters are paused and show the source view's unrestricted values. Clearing
+the chip restores your previous filters. **Run history** counts all saved runs;
+the toolbar separately reports source runs shown or runs on the current page,
+not an invented filtered total.
+
+All filter labels are stacked. **Date range** includes both selected UTC dates;
+**Clear dates** preserves the other filters. **Archive run** is reversible, is
+separate from export/repeat actions, and offers **Undo** after a successful write.
+A scoped lookup cannot be repeated if its registration is unavailable.
+
 ## 4. Prepare and check an endpoint
 
 Before changing anything, identify required tables, concurrent writers,
@@ -136,6 +155,23 @@ Open the endpoint's **Migration workflow**:
 1. In **Check version**, select **Check version**.
 2. In **Run preflight**, select **Run preflight**.
 3. Review the outcome and open **API trace** for request details or errors.
+
+Use the prominent **Next step** action after receiving a result:
+
+- V1: **Continue to preflight**.
+- V2: **Review synchronization**, including unresolved tables; V2 is not acceptance.
+- Eligible preflight: **Continue to upgrade**, then review preparation and confirm
+  the change explicitly. Continuing submits nothing.
+- Blocked preflight: **Review blockers**, remediate outside the app, and rerun.
+- A recorded upgrade: **Review table results**, then **Continue to validation**
+  only when successful results and coverage are complete.
+  A saved pre-upgrade version check also points to these results, not a restarted
+  preflight; an active or uncertain upgrade points to operation progress.
+
+Successful rechecks are secondary actions. Steps remain freely browsable; neither
+navigation nor API receipt records human review. The stepper marks result review
+as **Results received**, not verified, and progress counts three API checkpoints
+instead of claiming all workflow activities are verified.
 
 | Result | What to do |
 | --- | --- |
@@ -200,7 +236,7 @@ Use the in-app **Migration guide** for preparation and supported remediation:
    partial, not complete. Missing or unknown table outcomes remain unresolved.
    Version labels use **Metadata Sync Version** for the endpoint and table results.
    A recognized successful result shows **Upgrade complete > Review table
-   results > Validate endpoint**, not another upgrade action.
+   results > Continue to validation**, not another upgrade action.
 5. For partial or failed upgrades, investigate, remediate, and rerun preflight.
    Only then retry; Fabric retries tables not already on V2. Never resubmit an
    active or uncertain request. If no operation reference was returned, investigate
@@ -208,6 +244,8 @@ Use the in-app **Migration guide** for preparation and supported remediation:
 6. In **Validate**, recheck the version. Outside the app, check synchronization,
    SQL schema visibility, agreed freshness, downstream reports, and pipelines
    over the observation period. Investigate failures and repeat checks.
+   **Required validation checks** and SQL monitoring guidance remain visible;
+   the app does not present an automatic end-of-workflow acceptance.
 
 **A V2 label alone is not migration completion.** A version recheck is not a SQL
 or consumer test. A sync timestamp alone does not establish freshness. The app

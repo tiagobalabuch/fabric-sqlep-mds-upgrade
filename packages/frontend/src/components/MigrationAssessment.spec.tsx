@@ -65,12 +65,55 @@ describe('assessment status hierarchy', () => {
   });
 
   it.each(['V1', 'V2'] as const)('presents verified %s without claiming readiness or migration completion', version => {
-    render(<MigrationAssessment kind="version" busy={false} onRun={vi.fn()}
+    const onRun = vi.fn(), onPreflight = vi.fn(), onValidate = vi.fn();
+    render(<MigrationAssessment kind="version" busy={false} onRun={onRun} onPreflight={onPreflight} onValidate={onValidate}
       plan={{ ...initialPlan, workspaceId, endpointId, version, versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 } }} />);
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent(`Version: ${version}`);
     expect(screen.getByText(version === 'V2' ? 'V2 detected' : 'Legacy V1 detected')).toBeVisible();
     expect(screen.getByRole('region', { name: 'Version action panel' })).toHaveTextContent(version === 'V2' ? 'Review table outcomes.' : 'Continue with preflight');
     expect(screen.queryByText(/No migration needed|Ready for Step 2/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Recheck version' })).not.toHaveClass('bg-primary');
+    fireEvent.click(screen.getByRole('button', { name: version === 'V1' ? 'Continue to preflight' : 'Review synchronization' }));
+    expect(version === 'V1' ? onPreflight : onValidate).toHaveBeenCalledOnce();
+    expect(version === 'V1' ? onValidate : onPreflight).not.toHaveBeenCalled();
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('promotes eligible preflight continuation while preserving explicit upgrade submission and blocker review', () => {
+    const at = new Date(Date.now() - 1000).toISOString();
+    const successful = { ...attempt, state: 'Succeeded' as const, httpStatus: 200, requestedAt: at, observedAt: at };
+    const plan = { ...initialPlan, workspaceId, endpointId, version: 'V1' as const, versionCheckedAt: at, versionEvidence: 'Version API',
+      versionAttempt: successful, preflightAttempt: { ...successful, kind: 'preflight' as const }, preflightAt: at, preflightEvidence: 'Preflight API',
+      preflightResult: { evaluatedTableCount: 16, eligibleTableCount: 16, blockers: [] } };
+    const onRun = vi.fn(), onUpgrade = vi.fn();
+    const view = render(<MigrationAssessment plan={plan} kind="preflight" busy={false} onRun={onRun} onUpgrade={onUpgrade} />);
+    expect(screen.getByRole('button', { name: 'Continue to upgrade' })).toHaveClass('bg-primary');
+    expect(screen.getByRole('button', { name: 'Rerun preflight' })).not.toHaveClass('bg-primary');
+    fireEvent.click(screen.getByRole('button', { name: 'Continue to upgrade' }));
+    expect(onUpgrade).toHaveBeenCalledOnce();
+    expect(onRun).not.toHaveBeenCalled();
+    HTMLElement.prototype.scrollIntoView = vi.fn();
+    view.rerender(<MigrationAssessment plan={{ ...plan, preflightResult: { evaluatedTableCount: 16, eligibleTableCount: 15,
+      blockers: [{ schema: 'dbo', tableName: 'Blocked', correctiveAction: 'Create a supported checkpoint.' }] } }} kind="preflight" busy={false} onRun={onRun} onUpgrade={onUpgrade} />);
+    expect(screen.queryByRole('button', { name: 'Continue to upgrade' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Review blockers' }));
+    expect(screen.getByLabelText('Preflight blockers')).toHaveFocus();
+    expect(onRun).not.toHaveBeenCalled();
+    expect(onUpgrade).toHaveBeenCalledOnce();
+  });
+
+  it('does not restart preflight from a saved pre-upgrade version check when an upgrade result already exists', () => {
+    const onRun = vi.fn(), onResults = vi.fn(), onPreflight = vi.fn();
+    render(<MigrationAssessment kind="version" busy={false} onRun={onRun} onResults={onResults} onPreflight={onPreflight}
+      plan={{ ...initialPlan, workspaceId, endpointId, version: 'V1', versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 },
+        upgradeResult: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'succeeded',
+          tableStatuses: [{ schema: 'dbo', tableName: 'Required', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: null, error: null }] } }} />);
+    expect(screen.queryByRole('button', { name: 'Continue to preflight' })).not.toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Version action panel' })).not.toHaveTextContent('Continue with preflight');
+    fireEvent.click(screen.getByRole('button', { name: 'Review table results' }));
+    expect(onResults).toHaveBeenCalledOnce();
+    expect(onPreflight).not.toHaveBeenCalled();
+    expect(onRun).not.toHaveBeenCalled();
   });
 
   it('retains older evidence as previous data rather than presenting it as an API-verified result', () => {

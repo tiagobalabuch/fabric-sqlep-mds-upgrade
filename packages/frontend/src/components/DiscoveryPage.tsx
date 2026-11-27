@@ -10,6 +10,7 @@ import { isGuid } from '@/lib/migration';
 import type { DiscoveryRun } from '@rayfin-app/shared';
 import { countDiscoveryRuns } from '@/services/discovery-store';
 import type { IssueSummary } from '@/services/discovery-issues';
+import { discoveryRunTitle } from '@/lib/discovery-issues';
 
 function runOutcome(run: DiscoveryRun) {
   if (run.status === 'Failed') return { label: 'Scan failed', description: 'Previously saved inventory remains available.', tone: 'danger' as const };
@@ -50,14 +51,15 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
       <div className="min-w-0">
         <div className="flex min-w-0 flex-wrap items-center gap-200"><h2 id="latest-scan-heading" className="text-300 font-semibold">Last finished scan</h2><StatePill tone={outcome.tone}>{outcome.label}</StatePill></div>
         {latest.scope === 'workspace' && workspaceId ? <div className="mt-100 flex min-w-0 flex-wrap items-center gap-200 text-200 text-metadata-foreground">
+          <span>{discoveryRunTitle(latest.scope)}</span>
           <span className="min-w-0 break-words">{workspace ? `Workspace: ${workspace.displayName}` : 'Workspace lookup:'}</span>
           <Identifier label="workspace ID" value={workspaceId} />
-        </div> : <p className="mt-100 break-words text-200 text-metadata-foreground">{latest.scope === 'environment' ? 'Environment discovery' : `${latest.scope === 'workspace' ? 'Workspace' : 'SQL endpoint'} lookup: ${latest.target}`}</p>}
+        </div> : <p className="mt-100 break-words text-200 text-metadata-foreground">{discoveryRunTitle(latest.scope)}{latest.target ? `: ${latest.target}` : ''}</p>}
         <p className="mt-100 text-200 text-metadata-foreground">{outcome.description}</p>
       </div>
       <div className="grid min-w-0 grid-cols-2 items-center gap-x-400 gap-y-200 border-t border-border pt-300 text-200 sm:grid-cols-3 lg:border-l lg:border-t-0 lg:pl-400 lg:pt-0">
         <p><strong className="block font-numeric text-400 font-semibold">{latest.scannedWorkspaces.toLocaleString()} / {latest.totalWorkspaces.toLocaleString()}</strong>{' '}<span className="text-metadata-foreground">{latest.totalWorkspaces === 1 ? 'Workspace' : 'Workspaces'} checked</span></p>
-        <p><strong className="block font-numeric text-400 font-semibold">{latest.endpointCount.toLocaleString()}</strong>{' '}<span className="text-metadata-foreground">{latest.endpointCount === 1 ? 'endpoint' : 'endpoints'} found in this scan</span></p>
+        <p><strong className="block font-numeric text-400 font-semibold">{latest.endpointCount.toLocaleString()}</strong>{' '}<span className="text-metadata-foreground">Endpoints found</span></p>
         <p><RelativeTime value={latest.finishedAt} metric /><span className="text-metadata-foreground">Finished</span></p>
         <button className="min-h-control justify-self-start rounded-lg px-200 text-200 font-medium text-primary hover:bg-accent sm:col-span-3 sm:justify-self-end" onClick={() => onRun(latest.id)}>View run details</button>
       </div>
@@ -79,7 +81,7 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
           event.preventDefault();
           const next = event.key === 'Home' ? 'issues' : event.key === 'End' ? 'history' : index === 0 ? 'history' : 'issues';
           setChoice({ tab: next, focus }); event.currentTarget.parentElement?.querySelector<HTMLButtonElement>(`#discovery-${next}-tab`)?.focus();
-        }}>{id === 'issues' ? 'Issues' : 'Run history'}{(id === 'history' || review) && <span className="rounded-full bg-muted px-200 py-100 font-numeric" aria-hidden="true">{id === 'issues' ? review?.summary?.unreviewed ?? '—' : historyCount.key === countKey ? historyCount.count ?? 'Unavailable' : '—'}</span>}<span id={`discovery-${id}-count`} className="sr-only">{id === 'issues' && review?.summary ? `${review.summary.unreviewed} need review; ${review.summary.unresolved} remain unresolved` : id === 'history' && historyCount.key === countKey && historyCount.count !== undefined ? `${historyCount.count} saved runs including archives` : 'Count not confirmed'}</span></button>)}
+        }}>{id === 'issues' ? 'Issues' : 'Run history'}{(id === 'history' || review) && <span className={`rounded-full px-200 py-100 font-numeric ${id === 'issues' && review?.summary?.unreviewed ? 'bg-warning-background font-semibold text-warning' : 'bg-muted'}`} aria-hidden="true">{id === 'issues' ? review?.summary?.unreviewed ?? '—' : historyCount.key === countKey ? historyCount.count ?? 'Unavailable' : '—'}</span>}<span id={`discovery-${id}-count`} className="sr-only">{id === 'issues' && review?.summary ? `${review.summary.unreviewed} need review; ${review.summary.unresolved} remain unresolved` : id === 'history' && historyCount.key === countKey && historyCount.count !== undefined ? `${historyCount.count} saved runs including archives` : 'Count not confirmed'}</span></button>)}
     </div>
     <details className="group min-w-0 max-w-full rounded-lg">
       <summary className="flex min-h-control cursor-pointer list-none items-center gap-200 rounded-lg px-200 text-200 text-primary hover:bg-accent [&::-webkit-details-marker]:hidden"><CircleHelp aria-hidden="true" className="icon-size-200" />Discovery help<ChevronDown aria-hidden="true" className="icon-size-100 transition-transform group-open:rotate-180" /></summary>
@@ -94,6 +96,7 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
     {historyCount.key === countKey && historyCount.error && <p role="alert" className="text-200 text-warning">{historyCount.error}<button className="ml-200 min-h-control rounded-lg text-primary hover:underline" onClick={() => setCountRevision(value => value + 1)}>Retry history count</button></p>}
     <div id="discovery-panel" role="tabpanel" aria-labelledby={`discovery-${tab}-tab`}>
       {tab === 'history' ? <DiscoveryHistory runs={discovery.runs} records={records} focus={focus} workspaces={discovery.snapshot?.workspaces}
+        totalCount={historyCount.key === countKey ? historyCount.count : undefined}
         onRetry={record => void discovery.enqueue(record).then(() => setError('')).catch(cause => setError(`Could not queue discovery. ${String(cause)}`))} />
         : <DiscoveryIssues latestRunId={latest?.id} revision={discovery.revision} workspaces={discovery.snapshot?.workspaces ?? []} records={records} onWorkspace={onWorkspace} onRecord={onRecord} onRun={onRun} onChanged={review?.refresh} />}
     </div>

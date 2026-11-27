@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { applyAssessment, runMigrationAssessment } from './migration-assessment';
-import { canUpgrade, initialPlan, migrationGates, newTable, parsePlan, updateTableInventory } from '@/lib/migration';
+import { canUpgrade, initialPlan, migrationGates, newTable, parsePlan, updateTableInventory, upgradeBlockers } from '@/lib/migration';
 import { metadataSyncBlockerFinding, type AssessmentResult } from '@rayfin-app/shared';
 
 const api = vi.hoisted(() => ({ version: vi.fn(), preflight: vi.fn(), upgrade: vi.fn() }));
@@ -83,10 +83,13 @@ describe('migration assessment boundary', () => {
     expect(next.inventoryReconciled).toBe(false);
     expect(migrationGates(next)[1]).toBe(true);
     expect(canUpgrade(next)).toBe(true);
+    expect(upgradeBlockers(next)).toEqual([]);
     for (const count of [0, 5001]) expect(canUpgrade({ ...next,
       preflightResult: { evaluatedTableCount: count, eligibleTableCount: count, blockers: [] } })).toBe(false);
     expect(canUpgrade({ ...next, tables: [newTable('dbo.First'), newTable('dbo.Second')],
       preflightResult: { evaluatedTableCount: 1, eligibleTableCount: 1, blockers: [] } })).toBe(false);
+    expect(upgradeBlockers({ ...next, preflightResult: { evaluatedTableCount: 0, eligibleTableCount: 0, blockers: [] } })).toContain('Preflight evaluated no tables; readiness is not established.');
+    expect(upgradeBlockers({ ...next, operation: 'Running' })).toContain('The saved upgrade is still in progress. Check its progress; do not resubmit.');
   });
 
   it('retains error-only blockers after client validation and reload without losing correctiveAction when supplied', async () => {

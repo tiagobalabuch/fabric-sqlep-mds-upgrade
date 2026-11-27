@@ -1,9 +1,10 @@
 export const metadataSyncDocumentation = 'https://learn.microsoft.com/fabric/data-engineering/sql-analytics-endpoint-metadata-sync';
+export const metadataSyncMonitoringDocumentation = 'https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-external-tables-log-status-transact-sql?view=fabric-sqldb';
 
 export const guideResources = [
   { label: 'Workspace enablement', category: 'Settings', description: 'Verify creation defaults before creating SQL endpoints.', url: `${metadataSyncDocumentation}#enable-new-metadata-sync` },
   { label: 'Metadata sync migration', category: 'Migration', description: 'Review current prerequisites and supported upgrade guidance.', url: metadataSyncDocumentation },
-  { label: 'Synchronization DMV', category: 'DMV', description: 'Inspect synchronization observations after upgrading.', url: 'https://learn.microsoft.com/en-us/sql/relational-databases/system-dynamic-management-objects/sys-dm-db-external-tables-log-status-transact-sql?view=fabric-sqldb' },
+  { label: 'Synchronization DMV', category: 'DMV', description: 'Inspect synchronization observations after upgrading.', url: metadataSyncMonitoringDocumentation },
   { label: 'Targeted metadata refresh', category: 'API', description: 'Confirm the current request schema when explicit refresh is still needed.', url: 'https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/refresh-sql-endpoint-metadata' },
   { label: 'Column mapping removal', category: 'Databricks', description: 'Review runtime-specific removal requirements and consequences.', url: 'https://learn.microsoft.com/azure/databricks/tables/features/column-mapping#remove-column-mapping' },
 ] as const;

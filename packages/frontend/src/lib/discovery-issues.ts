@@ -2,6 +2,11 @@ import type { DiscoveryError, DiscoveryIssue, DiscoveryRun } from '@rayfin-app/s
 import type { DiscoverySnapshot } from '@/services/fabric-discovery';
 import { discoveryError } from '@/services/fabric-discovery';
 
+export function discoveryRunTitle(scope: string) {
+  return scope === 'environment' ? 'Environment discovery' : scope === 'workspace' ? 'Workspace lookup'
+    : scope === 'endpoint' ? 'SQL endpoint lookup' : `Discovery (${scope})`;
+}
+
 export interface DiscoveryFinding {
   key: string; kind: string; resourceId: string; area: string; code: string; message: string;
   affected: { id: string; name: string }[]; observedAt: string; runId: string | null;

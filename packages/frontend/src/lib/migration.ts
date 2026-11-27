@@ -329,16 +329,28 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
 import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncMigrationOutcome, metadataSyncTableLimit, metadataSyncTableName, metadataSyncTableNameLimit,
   type AssessmentAttempt, type MetadataSyncStatus, type MetadataSyncPreflight, type MetadataSyncUpgrade } from '@rayfin-app/shared';
 
+export function upgradeBlockers(plan: MigrationPlan): string[] {
+  const reasons: string[] = [];
+  const gates = migrationGates(plan);
+  if (!gates[0] || plan.versionAttempt?.state !== 'Succeeded') reasons.push('Run a successful current version check.');
+  if (!gates[1] || plan.preflightAttempt?.state !== 'Succeeded' || !plan.preflightResult) {
+    reasons.push(plan.preflightResult?.blockers.length ? 'Resolve preflight blockers and rerun preflight.'
+      : plan.preflightResult?.evaluatedTableCount === 0 ? 'Preflight evaluated no tables; readiness is not established.'
+        : 'Run a successful preflight with all evaluated tables eligible.');
+  }
+  if (plan.preflightResult && plan.preflightResult.evaluatedTableCount > metadataSyncTableLimit) reasons.push("This endpoint exceeds the app's 5,000-table evidence limit. Use the supported external workflow.");
+  if (plan.preflightResult && plan.preflightResult.evaluatedTableCount < plan.tables.length) reasons.push('Preflight evaluated fewer tables than the saved inventory. Reconcile missing coverage.');
+  if (plan.migrationStatusResult?.itemMigrationDirection) reasons.push('Fabric reports an active migration. Track it before another submission.');
+  const operation = upgradeOperationState(plan);
+  if (operation === 'Running' || plan.upgradeAttempt?.state === 'Pending') reasons.push('The saved upgrade is still in progress. Check its progress; do not resubmit.');
+  if (operation === 'Unknown' || ['Unknown', 'Unmapped'].includes(plan.upgradeAttempt?.state ?? '')) reasons.push('The saved upgrade outcome is uncertain. Verify its result before another submission.');
+  if (plan.upgradeAttempt && !(Date.parse(plan.preflightAt) >= Date.parse(plan.upgradeAttempt.observedAt))) reasons.push('A new successful preflight is required after the last upgrade attempt.');
+  if (plan.upgradeResult && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Succeeded') reasons.push('A successful upgrade result is already recorded. Review table results and validate instead of resubmitting.');
+  if (plan.upgradeResult?.tableStatuses.some(table => table.syncArchitectureVersion === 'Unknown')) reasons.push('Some table migration outcomes are unresolved. Verify them before another submission.');
+  return reasons;
+}
+
 export function canUpgrade(plan: MigrationPlan) {
-  return Boolean(migrationGates(plan)[1] && plan.versionAttempt?.state === 'Succeeded' && plan.preflightAttempt?.state === 'Succeeded'
-    && plan.preflightResult && plan.preflightResult.evaluatedTableCount <= metadataSyncTableLimit
-    && plan.preflightResult.evaluatedTableCount >= plan.tables.length
-    && !plan.migrationStatusResult?.itemMigrationDirection
-    && upgradeOperationState(plan) !== 'Running' && upgradeOperationState(plan) !== 'Unknown'
-    && !['Pending', 'Unknown'].includes(plan.upgradeAttempt?.state ?? '')
-    && !(plan.upgradeAttempt?.state === 'Unmapped')
-    && (!plan.upgradeAttempt || Date.parse(plan.preflightAt) >= Date.parse(plan.upgradeAttempt.observedAt))
-    && (!plan.upgradeResult || metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) !== 'Succeeded')
-    && !plan.upgradeResult?.tableStatuses.some(table => table.syncArchitectureVersion === 'Unknown'));
+  return upgradeBlockers(plan).length === 0;
 }
 

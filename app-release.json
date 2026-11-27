@@ -1,7 +1,9 @@
 {
-  "version": "2026.11.23-r29",
+  "version": "2026.11.23-r30",
   "releasedAt": "2026-11-26",
   "notes": [
+    "Added outcome-aware migration next actions, secondary successful rechecks, precise upgrade blockers, honest API checkpoint progress, and visible external validation requirements without automatic submission or acceptance.",
+    "Clarified Discovery source-run filter precedence, page versus saved-history counts, aligned responsive filters and inclusive UTC date ranges, structured resource identifiers, shared lookup naming, and reversible archive actions.",
     "Consolidated inventory into four parent summary cards with compact subfilters, a cohesive toolbar/table surface, persistent workspace rollups, clearer semantic colors and sentence-case actions.",
     "Added explicit page, workspace and filtered-scope endpoint selection for confirmed read-only version checks; moved endpoint removal into overflow menus and improved desktop action alignment and overview width.",
     "Renamed table architecture findings to Metadata Sync Version.",
