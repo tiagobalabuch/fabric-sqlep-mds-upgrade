@@ -115,7 +115,13 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   }), [workspaces, index]);
   const tags = useMemo(() => [...new Map(workspaces.flatMap(item => item.workspace.tags ?? []).map(tag => [tag.id, tag.displayName])).entries()]
     .map(([id, name]) => ({ id, name })), [workspaces]);
-  const workspaceOptions = useMemo(() => workspaceRows.filter(row => row.id).map(row => ({ id: row.id, name: row.name })), [workspaceRows]);
+  const workspaceOptions = useMemo(() => {
+    const options = new Map<string, { id: string; name: string }>();
+    for (const { id, name } of workspaceRows) {
+      if (id && !options.has(id)) options.set(id, { id, name });
+    }
+    return [...options.values()];
+  }, [workspaceRows]);
   const domainOptions = useMemo(() => {
     const domains = new Map<string, string>();
     for (const item of workspaces) {

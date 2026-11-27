@@ -74,6 +74,29 @@ describe('compact endpoint-first inventory', () => {
     vi.mocked(loadMigration).mockImplementation(async row => ({ plan: plan(row), events: [] }));
   });
 
+  it('deduplicates workspace filter targets before discovery loads without removing registrations', () => {
+    const first = { ...record(), kind: 'workspace' as const, endpointId: null, name: 'Advisor' };
+    const duplicate = { ...first, id: 'duplicate-registration', name: 'Advisor alias' };
+    const distinct = { ...first, id: 'distinct-registration', workspaceId: id(2) };
+    const errors = vi.spyOn(console, 'error');
+    try {
+      const view = setup({ snapshot: null, records: [first, duplicate, distinct] });
+      const disclosure = screen.getByRole('textbox', { name: 'Search workspace options', hidden: true }).closest('details')!;
+      fireEvent.click(disclosure.querySelector('summary')!);
+      const options = within(disclosure).getByRole('list', { name: 'Workspace options' });
+      expect(within(options).getAllByRole('button')).toHaveLength(2);
+      expect(within(options).queryByRole('button', { name: `Advisor alias ${id(1)}` })).not.toBeInTheDocument();
+      fireEvent.click(within(options).getByRole('button', { name: `Advisor ${id(1)}` }));
+      chooseTab('Workspaces');
+      const table = screen.getByRole('table', { name: 'Workspaces' });
+      expect(within(table).getByRole('row', { name: 'Workspace Advisor' })).toBeVisible();
+      expect(within(table).getByRole('row', { name: 'Workspace Advisor alias' })).toBeVisible();
+      expect(within(table).getAllByRole('row')).toHaveLength(3);
+      expect(view.onRemove).not.toHaveBeenCalled();
+      expect(errors.mock.calls.some(([message]) => String(message).includes('same key'))).toBe(false);
+    } finally { errors.mockRestore(); }
+  });
+
   it('offers exact app-only removal targets for discovered endpoints and workspaces without creating registrations', () => {
     const view = setup();
     fireEvent.click(screen.getByLabelText('Actions for endpoint AdventureWorks'));

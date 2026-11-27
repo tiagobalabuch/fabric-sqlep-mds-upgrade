@@ -80,6 +80,8 @@ confirmation still applies, and no Fabric item is deleted.
 In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
 **Domains**, and **Capacities**. Search and filter to find your targets.
 
+- The **Workspace** filter lists each workspace ID once, even when multiple
+  saved registrations target it. Filtering does not merge or delete those records.
 - Select an endpoint to open its migration workflow. For workspace details,
   open the workspace's **...** menu and select **View workspace details**.
   The workspace heading expands or collapses its endpoint list. Use
