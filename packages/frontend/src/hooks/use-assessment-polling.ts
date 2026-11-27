@@ -5,6 +5,7 @@ import { isGuid } from '@/lib/migration';
 export interface AssessmentPolling {
   active: boolean;
   paused?: 'limit' | 'error';
+  nextCheckAt?: number;
 }
 
 export function useAssessmentPolling({ attempt, enabled, blocked, onPoll }: {
@@ -49,5 +50,7 @@ export function useAssessmentPolling({ attempt, enabled, blocked, onPoll }: {
     return () => { cancelled = true; clearTimeout(timer); };
   }, [enabled, blocked, pending, operationId, observedAt, retryAfterSeconds, key, paused]);
 
-  return { active: enabled && pending && !paused && !blocked, paused: enabled && pending ? paused : undefined };
+  const active = enabled && pending && !paused && !blocked;
+  return { active, paused: enabled && pending ? paused : undefined,
+    ...(active && observedAt ? { nextCheckAt: Date.parse(observedAt) + (retryAfterSeconds ?? 10) * 1000 } : {}) };
 }

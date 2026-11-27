@@ -2,6 +2,26 @@ export type Outcome = 'unknown' | 'pass' | 'fail';
 export type SyncVersion = 'Unknown' | 'V1' | 'V2';
 export type OperationState = 'Not submitted' | 'Running' | 'Unknown' | 'Failed' | 'Succeeded';
 
+export const operatorCheckIds = ['tables', 'synchronization', 'freshness', 'consumers', 'acceptance', 'pipelines'] as const;
+export type OperatorCheckId = typeof operatorCheckIds[number];
+export interface OperatorCheck {
+  id: OperatorCheckId;
+  confirmed: boolean;
+  evidence: string;
+  notes: string;
+  recordedAt: string;
+  recordedBy: string;
+}
+export interface ValidationEvidence {
+  workspaceId: string;
+  endpointId: string;
+  requestedAt: string;
+  observedAt: string;
+  operationId: string | null;
+  tableNames: string[];
+  checks: OperatorCheck[];
+}
+
 export interface TableEvidence {
   name: string;
   readiness: Outcome;
@@ -52,6 +72,7 @@ export interface MigrationPlan {
   pipelinesReviewed: boolean;
   pipelinesTested: boolean;
   acceptanceEvidence: string;
+  validationEvidence?: ValidationEvidence[];
 }
 
 export interface MigrationEvent {
@@ -305,6 +326,7 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
   if (object.migrationStatusResult !== undefined) mapVersion(object.migrationStatusResult);
   if (object.preflightResult !== undefined) mapPreflight(object.preflightResult);
   if (object.upgradeResult !== undefined) mapUpgrade(object.upgradeResult);
+  if (object.validationEvidence !== undefined) assertValidationEvidence(object.validationEvidence);
   if (!Array.isArray(object.tables) || object.tables.length > metadataSyncTableLimit) throw new Error('Invalid table inventory.');
   const outcomes = ['unknown', 'pass', 'fail'];
   const versions = ['Unknown', 'V1', 'V2'];
@@ -352,5 +374,85 @@ export function upgradeBlockers(plan: MigrationPlan): string[] {
 
 export function canUpgrade(plan: MigrationPlan) {
   return upgradeBlockers(plan).length === 0;
+}
+
+function assertValidationEvidence(value: unknown): asserts value is ValidationEvidence[] {
+  if (!Array.isArray(value) || value.length > 50) throw new Error('Invalid validation evidence history.');
+  for (const entry of value) {
+    if (!entry || typeof entry !== 'object') throw new Error('Invalid validation evidence scope.');
+    const scope = entry as Record<string, unknown>;
+    if (typeof scope.workspaceId !== 'string' || !isGuid(scope.workspaceId)
+      || typeof scope.endpointId !== 'string' || !isGuid(scope.endpointId)
+      || typeof scope.requestedAt !== 'string' || !validDate(scope.requestedAt)
+      || typeof scope.observedAt !== 'string' || !validDate(scope.observedAt)
+      || Date.parse(scope.observedAt) < Date.parse(scope.requestedAt)
+      || scope.operationId !== null && (typeof scope.operationId !== 'string' || !isGuid(scope.operationId))
+      || !Array.isArray(scope.tableNames) || !scope.tableNames.length || scope.tableNames.length > metadataSyncTableLimit
+      || scope.tableNames.some(name => typeof name !== 'string' || !name.trim() || name.length > metadataSyncTableNameLimit)
+      || new Set(scope.tableNames).size !== scope.tableNames.length
+      || !Array.isArray(scope.checks) || scope.checks.length > operatorCheckIds.length) throw new Error('Invalid validation evidence scope.');
+    const ids = new Set<string>();
+    for (const value of scope.checks) {
+      if (!value || typeof value !== 'object') throw new Error('Invalid operator confirmation.');
+      const check = value as Record<string, unknown>;
+      if (!operatorCheckIds.some(id => id === check.id) || typeof check.id !== 'string' || ids.has(check.id)
+        || typeof check.confirmed !== 'boolean' || typeof check.evidence !== 'string' || check.evidence.length > 2000
+        || check.confirmed && !check.evidence.trim()
+        || typeof check.notes !== 'string' || check.notes.length > 1000
+        || typeof check.recordedAt !== 'string' || !validDate(check.recordedAt)
+        || Date.parse(check.recordedAt) < Date.parse(scope.observedAt)
+        || Date.parse(check.recordedAt) > Date.now()
+        || typeof check.recordedBy !== 'string' || !check.recordedBy.trim() || check.recordedBy.length > 200) {
+        throw new Error('Invalid operator confirmation.');
+      }
+      ids.add(check.id);
+    }
+  }
+}
+
+export function validationState(plan: MigrationPlan, now = Date.now()) {
+  const attempt = plan.upgradeAttempt;
+  const names = new Set(plan.tables.map(table => table.name));
+  const scope = plan.validationEvidence?.slice().reverse().find(entry => Boolean(attempt
+    && entry.workspaceId.toLowerCase() === plan.workspaceId.toLowerCase()
+    && entry.endpointId.toLowerCase() === plan.endpointId.toLowerCase()
+    && entry.requestedAt === attempt.requestedAt && entry.observedAt === attempt.observedAt
+    && entry.operationId?.toLowerCase() === attempt.operationId?.toLowerCase()
+    && entry.tableNames.length === names.size && entry.tableNames.every(name => names.has(name))));
+  const complete = Boolean(upgradeResultsComplete(plan) && plan.upgradeResult
+    && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Succeeded'
+    && plan.upgradeResult.tableStatuses.every(table => table.syncArchitectureVersion === 'V2' && !table.error));
+  const versionConfirmed = Boolean(complete && attempt && plan.versionAttempt?.state === 'Succeeded' && plan.version === 'V2'
+    && validDate(plan.versionCheckedAt) && Date.parse(plan.versionCheckedAt) >= Date.parse(attempt.observedAt)
+    && Date.parse(plan.versionCheckedAt) <= now && !plan.migrationStatusResult?.itemMigrationDirection
+    && !plan.migrationStatusResult?.tableFailures.length);
+  const checks = scope?.checks ?? [];
+  const confirmed = (id: OperatorCheckId) => Boolean(complete && (id === 'tables' || versionConfirmed)
+    && checks.some(check => check.id === id && check.confirmed && Date.parse(check.recordedAt) <= now));
+  const manualCount = operatorCheckIds.slice(0, 4).filter(confirmed).length;
+  const acceptanceRecorded = versionConfirmed && manualCount === 4 && confirmed('acceptance');
+  return { complete, versionConfirmed, scope, checks, manualCount, acceptanceRecorded,
+    pipelineRecorded: acceptanceRecorded && confirmed('pipelines') };
+}
+
+export function recordOperatorValidation(plan: MigrationPlan, id: OperatorCheckId, confirmed: boolean,
+  evidence: string, notes: string, recordedBy: string, at = new Date().toISOString()): MigrationPlan {
+  const state = validationState(plan);
+  const attempt = plan.upgradeAttempt;
+  if (!attempt || !state.complete) throw new Error('Successful complete V2 table results are required before recording validation.');
+  if (confirmed && id !== 'tables' && !state.versionConfirmed) throw new Error('Recheck V2 after the upgrade before confirming this check.');
+  if (confirmed && id === 'acceptance' && state.manualCount !== 4) throw new Error('Complete all four operator checks before recording external acceptance.');
+  if (confirmed && id === 'pipelines' && !state.acceptanceRecorded) throw new Error('Record external acceptance before confirming pipeline work.');
+  const check: OperatorCheck = { id, confirmed, evidence: evidence.trim(), notes: notes.trim(), recordedBy, recordedAt: at };
+  // Changing prerequisites invalidates dependent endorsements, not the API evidence.
+  const checks = state.checks.filter(existing => existing.id !== id
+    && (id === 'pipelines' || existing.id !== 'pipelines')
+    && (id === 'acceptance' || id === 'pipelines' || existing.id !== 'acceptance'));
+  const scope: ValidationEvidence = { workspaceId: plan.workspaceId, endpointId: plan.endpointId,
+    requestedAt: attempt.requestedAt, observedAt: attempt.observedAt, operationId: attempt.operationId,
+    tableNames: plan.tables.map(table => table.name), checks: [...checks, check] };
+  const history = [...(plan.validationEvidence ?? []).filter(entry => entry !== state.scope), scope];
+  assertValidationEvidence(history);
+  return { ...plan, validationEvidence: history };
 }
 

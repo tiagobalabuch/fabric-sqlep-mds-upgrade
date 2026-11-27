@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { MigrationExecution } from './MigrationExecution';
 import { initialPlan, newTable, type MigrationPlan } from '@/lib/migration';
@@ -34,18 +34,20 @@ describe('prepared endpoint execution', () => {
     expect(screen.getByText('Previously retained evidence')).toBeVisible();
     fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
     expect(screen.getByText('No API attempt recorded.')).toBeVisible();
-    expect(screen.getByText('GET https://api.fabric.microsoft.com/v1/operations/{operationId}')).toBeVisible();
+    expect(screen.getByLabelText('GET https://api.fabric.microsoft.com/v1/operations/{operationId}')).toBeVisible();
   });
 
-  it('distinguishes version API references from SQL monitoring and does not offer self-certified completion', () => {
+  it('distinguishes version API references from SQL monitoring and blocks operator confirmation without upgrade evidence', () => {
     render(<MigrationExecution plan={plan} stage="validation" />);
     expect(screen.getByText(/^Upgrade results are required before validation can complete/)).toBeVisible();
     expect(screen.getByRole('region', { name: 'Required validation checks' })).toHaveTextContent('External check required');
-    expect(screen.getByText(/FROM sys.dm_db_external_tables_log_status/)).toBeVisible();
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByText('SQL monitoring tools', { selector: 'summary' }));
+    expect(screen.getByText('SELECT * FROM sys.dm_db_external_tables_log_status;')).toBeVisible();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Required table upgrade coverage' })).getByText(/Record evidence/, { selector: 'summary' }));
+    expect(within(screen.getByRole('region', { name: 'Required table upgrade coverage' })).getByRole('checkbox')).toBeDisabled();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
-    expect(screen.getByText(`GET https://api.fabric.microsoft.com/v1/workspaces/${plan.workspaceId}/sqlEndpoints/${plan.endpointId}/metadataSyncMigrationStatus`)).toBeVisible();
+    expect(screen.getByLabelText(`GET https://api.fabric.microsoft.com/v1/workspaces/${plan.workspaceId}/sqlEndpoints/${plan.endpointId}/metadataSyncMigrationStatus`)).toBeVisible();
     expect(screen.getByText('No API attempt recorded.')).toBeVisible();
   });
 
@@ -56,7 +58,9 @@ describe('prepared endpoint execution', () => {
     expect(screen.getByText('Upgrade complete')).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Review table results' }));
+    expect(screen.getByRole('region', { name: 'Upgrade action panel' })).toHaveClass('bg-success-background/40');
+    expect(screen.getByText('Endpoint: V2')).toHaveClass('text-success');
+    fireEvent.click(within(screen.getByRole('region', { name: 'Upgrade action panel' })).getByRole('button', { name: 'Review results' }));
     expect(onResults).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();
     rerender(<MigrationExecution plan={upgraded} stage="results" onRun={onRun} onValidate={onValidate} />);
@@ -64,7 +68,7 @@ describe('prepared endpoint execution', () => {
     expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upgraded: 36 tables' })).toBeVisible();
     expect(screen.getByLabelText('Details for dbo.Table_0')).toHaveTextContent('Metadata Sync Version: V2.');
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to validation' }));
+    fireEvent.click(within(screen.getByRole('region', { name: 'Upgrade results' })).getByRole('button', { name: 'Continue to validation' }));
     expect(onValidate).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();
   });
@@ -72,7 +76,7 @@ describe('prepared endpoint execution', () => {
   it('retains safe GET recovery for genuinely unrecognized completed migration outcomes', () => {
     const onRun = vi.fn();
     render(<MigrationExecution plan={completedPlan('FutureOutcome')} stage="upgrade" onRun={onRun} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('has not been verified');
+    expect(screen.getByText(/The last upgrade result has not been verified/)).toBeVisible();
     expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' }));
     expect(onRun).toHaveBeenCalledExactlyOnceWith('upgrade', '00000000-0000-0000-0000-000000000003');
@@ -87,6 +91,8 @@ describe('prepared endpoint execution', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review preflight' }));
     expect(onPreflight).toHaveBeenCalledOnce();
     view.rerender(<MigrationExecution plan={{ ...completedPlan('Succeeded'), preflightResult: { evaluatedTableCount: 37, eligibleTableCount: 37, blockers: [] } }} stage="results" onRun={onRun} onUpgrade={onUpgrade} />);
+    expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveClass('bg-warning-background/40');
+    expect(screen.queryByText('Upgrade complete')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Continue to validation' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Review upgrade status' }));
     expect(onUpgrade).toHaveBeenCalledOnce();
@@ -100,5 +106,27 @@ describe('prepared endpoint execution', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue to version check' }));
     expect(onVersion).toHaveBeenCalledOnce();
     expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('shows automatic retry countdown and keeps manual GET recovery secondary without permitting another submission', async () => {
+    vi.useFakeTimers();
+    const at = new Date().toISOString();
+    try {
+      const onRun = vi.fn();
+      const pending = { ...completedPlan('Succeeded'), upgradeResult: undefined, operation: 'Running' as const };
+      pending.upgradeAttempt = { ...pending.upgradeAttempt!, state: 'Pending', observedAt: at, retryAfterSeconds: 5 };
+      const view = render(<MigrationExecution plan={pending} stage="upgrade" onRun={onRun}
+        polling={{ active: true, nextCheckAt: Date.parse(at) + 5000 }} />);
+      expect(screen.getByText(/Checking automatically · Next check in 5s/)).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Check upgrade progress' })).not.toHaveClass('bg-primary');
+      expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(screen.getByText(/Next check in 3s/)).toBeVisible();
+      view.rerender(<MigrationExecution plan={pending} stage="upgrade" onRun={onRun} polling={{ active: false, paused: 'limit' }} />);
+      expect(screen.getByText(/Automatic checks paused after 10 minutes or 60 checks. The upgrade operation may still be running/)).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+      fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' }));
+      expect(onRun).toHaveBeenCalledExactlyOnceWith('upgrade', pending.upgradeAttempt.operationId);
+    } finally { vi.useRealTimers(); }
   });
 });

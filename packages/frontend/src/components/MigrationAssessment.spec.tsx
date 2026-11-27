@@ -11,7 +11,7 @@ const attempt: AssessmentAttempt = { kind: 'version', workspaceId, endpointId, r
   operationId: null, retryAfterSeconds: null, message: 'Full technical response retained in the trace.' };
 
 describe('assessment status hierarchy', () => {
-  it('distinguishes a failed attempt from never checked and opens the complete trace without another request', () => {
+  it('distinguishes a failed attempt from never checked and exposes one complete trace disclosure without another request', () => {
     const run = vi.fn();
     render(<MigrationAssessment kind="version" busy={false} onRun={run}
       plan={{ ...initialPlan, workspaceId, endpointId, versionAttempt: attempt, version: 'V2', versionCheckedAt: '2026-11-15T10:00:00Z' }} />);
@@ -23,14 +23,12 @@ describe('assessment status hierarchy', () => {
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version: Unknown');
     expect(screen.getByText(/Previous recorded version: V2/)).toBeVisible();
     expect(screen.getByText(attempt.message)).not.toBeVisible();
-    const shortcut = screen.getByRole('button', { name: 'View API trace' });
-    fireEvent.click(shortcut);
+    expect(screen.queryByRole('button', { name: 'View API trace' })).not.toBeInTheDocument();
     const summary = screen.getByText('API trace details', { selector: 'summary' });
-    expect(summary.parentElement).toHaveAttribute('id', shortcut.getAttribute('aria-controls'));
+    fireEvent.click(summary);
     expect(summary.parentElement).toHaveAttribute('open');
-    expect(summary).toHaveFocus();
     expect(screen.getByText(attempt.message)).toBeVisible();
-    expect(screen.getByText(`GET https://api.fabric.microsoft.com/v1/workspaces/${workspaceId}/sqlEndpoints/${endpointId}/metadataSyncMigrationStatus`)).toBeVisible();
+    expect(screen.getByLabelText(`GET https://api.fabric.microsoft.com/v1/workspaces/${workspaceId}/sqlEndpoints/${endpointId}/metadataSyncMigrationStatus`)).toBeVisible();
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -70,10 +68,16 @@ describe('assessment status hierarchy', () => {
       plan={{ ...initialPlan, workspaceId, endpointId, version, versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 } }} />);
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent(`Version: ${version}`);
     expect(screen.getByText(version === 'V2' ? 'V2 detected' : 'Legacy V1 detected')).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Version action panel' })).toHaveTextContent(version === 'V2' ? 'Review table outcomes.' : 'Continue with preflight');
+    const panel = screen.getByRole('region', { name: 'Version action panel' });
+    expect(panel).toHaveTextContent(version === 'V2' ? 'V2 alone is not migration acceptance.' : 'Preflight checks table readiness without changing the endpoint.');
+    const continuation = within(panel).getByRole('button', { name: version === 'V1' ? 'Continue to preflight' : 'Review synchronization' });
+    expect(continuation).toHaveClass('bg-primary');
+    expect(within(panel).getByRole('button', { name: 'Recheck version' })).toBeVisible();
+    expect(panel).toHaveClass(version === 'V1' ? 'bg-background' : 'bg-success-background/40');
+    expect(within(screen.getByRole('region', { name: 'Endpoint version result' })).getByText(`Version: ${version}`)).toHaveClass(version === 'V1' ? 'text-warning' : 'text-success');
     expect(screen.queryByText(/No migration needed|Ready for Step 2/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Recheck version' })).not.toHaveClass('bg-primary');
-    fireEvent.click(screen.getByRole('button', { name: version === 'V1' ? 'Continue to preflight' : 'Review synchronization' }));
+    fireEvent.click(continuation);
     expect(version === 'V1' ? onPreflight : onValidate).toHaveBeenCalledOnce();
     expect(version === 'V1' ? onValidate : onPreflight).not.toHaveBeenCalled();
     expect(onRun).not.toHaveBeenCalled();
@@ -87,7 +91,7 @@ describe('assessment status hierarchy', () => {
       preflightResult: { evaluatedTableCount: 16, eligibleTableCount: 16, blockers: [] } };
     const onRun = vi.fn(), onUpgrade = vi.fn();
     const view = render(<MigrationAssessment plan={plan} kind="preflight" busy={false} onRun={onRun} onUpgrade={onUpgrade} />);
-    expect(screen.getByRole('button', { name: 'Continue to upgrade' })).toHaveClass('bg-primary');
+    expect(within(screen.getByRole('region', { name: 'Preflight summary' })).getByRole('button', { name: 'Continue to upgrade' })).toHaveClass('bg-primary');
     expect(screen.getByRole('button', { name: 'Rerun preflight' })).not.toHaveClass('bg-primary');
     fireEvent.click(screen.getByRole('button', { name: 'Continue to upgrade' }));
     expect(onUpgrade).toHaveBeenCalledOnce();
@@ -110,10 +114,55 @@ describe('assessment status hierarchy', () => {
           tableStatuses: [{ schema: 'dbo', tableName: 'Required', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: null, error: null }] } }} />);
     expect(screen.queryByRole('button', { name: 'Continue to preflight' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Version action panel' })).not.toHaveTextContent('Continue with preflight');
-    fireEvent.click(screen.getByRole('button', { name: 'Review table results' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review results' }));
     expect(onResults).toHaveBeenCalledOnce();
     expect(onPreflight).not.toHaveBeenCalled();
     expect(onRun).not.toHaveBeenCalled();
+  });
+
+  it('hides empty migration metadata without treating an absent attempt as proof of no migration', () => {
+    render(<MigrationAssessment kind="version" busy={false} onRun={vi.fn()} onPreflight={vi.fn()}
+      plan={{ ...initialPlan, workspaceId, endpointId, version: 'V1', versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 },
+        migrationStatusResult: { syncArchitectureVersion: 'V1', itemMigrationDirection: null, lastMigrationAttempt: null, tableFailures: [] } }} />);
+    expect(screen.queryByLabelText('Migration status details')).not.toBeInTheDocument();
+    expect(screen.queryByText(/None reported|No attempt reported/)).not.toBeInTheDocument();
+    expect(screen.getAllByRole('button', { name: 'Continue to preflight' })).toHaveLength(1);
+  });
+
+  it.each(['Failed', 'PartiallySucceeded', 'FutureOutcome', 'Succeeded'])('retains %s attempt evidence, placing successful history in compact metadata', status => {
+    const lastMigrationAttempt = { sourceSyncArchitectureVersion: 'V1' as const, targetSyncArchitectureVersion: 'V2' as const,
+      itemMigrationStatus: status, completedDateTime: attempt.observedAt };
+    const view = render(<MigrationAssessment kind="version" busy={false} onRun={vi.fn()} plan={{ ...initialPlan, workspaceId, endpointId,
+      version: 'V2', versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 },
+      migrationStatusResult: { syncArchitectureVersion: 'V2', itemMigrationDirection: null, lastMigrationAttempt, tableFailures: [] } }} />);
+    if (status === 'Succeeded') {
+      expect(screen.queryByLabelText('Migration status details')).not.toBeInTheDocument();
+      expect(screen.getByRole('region', { name: 'Version action panel' })).toHaveTextContent('Upgrade Succeeded:');
+      expect(screen.queryByText('Last completed migration attempt', { selector: 'summary' })).not.toBeInTheDocument();
+    } else {
+      expect(screen.getByRole('status', { name: 'Migration status details' })).toHaveTextContent(status);
+    }
+    view.rerender(<MigrationAssessment kind="version" busy={false} onRun={vi.fn()} onUpgrade={vi.fn()} plan={{ ...initialPlan, workspaceId, endpointId,
+      version: 'V1', versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 },
+      migrationStatusResult: { syncArchitectureVersion: 'V1', itemMigrationDirection: 'V1ToV2', lastMigrationAttempt,
+        tableFailures: [{ schema: 'dbo', tableName: 'Blocked', error: { errorCode: 'InternalError', message: 'Checkpoint unsupported.' } }] } }} />);
+    expect(screen.getByRole('status', { name: 'Migration status details' })).toHaveTextContent('Do not submit another upgrade');
+    expect(screen.getByRole('status', { name: 'Migration status details' })).toHaveTextContent('dbo.Blocked: InternalError');
+    expect(screen.queryByRole('button', { name: 'Continue to preflight' })).not.toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Version action panel' })).getByRole('button', { name: 'Review upgrade status' })).toBeVisible();
+  });
+
+  it('blocks both result navigation and rechecks while a failed save is unresolved', () => {
+    const onRun = vi.fn(), onPreflight = vi.fn();
+    render(<MigrationAssessment kind="version" busy={false} blocked onRun={onRun} onPreflight={onPreflight}
+      plan={{ ...initialPlan, workspaceId, endpointId, version: 'V1', versionAttempt: { ...attempt, state: 'Succeeded', httpStatus: 200 } }} />);
+    for (const name of ['Continue to preflight', 'Recheck version']) {
+      const control = screen.getByRole('button', { name });
+      expect(control).toBeDisabled();
+      fireEvent.click(control);
+    }
+    expect(onRun).not.toHaveBeenCalled();
+    expect(onPreflight).not.toHaveBeenCalled();
   });
 
   it('retains older evidence as previous data rather than presenting it as an API-verified result', () => {
@@ -158,7 +207,8 @@ describe('assessment status hierarchy', () => {
     const trace = screen.getByText('API trace details', { selector: 'summary' });
     expect(trace.parentElement).not.toHaveAttribute('open');
     fireEvent.click(trace);
-    expect(screen.getByText(`GET https://api.fabric.microsoft.com/v1/operations/${operationId}/result`)).toBeVisible();
+    expect(screen.getByLabelText(`GET https://api.fabric.microsoft.com/v1/operations/${operationId}/result`)).toBeVisible();
+    fireEvent.click(screen.getByText('About this trace', { selector: 'summary' }));
     expect(screen.getByText(/Eligibility is not upgrade or synchronization completion/)).toBeVisible();
     expect(run).not.toHaveBeenCalled();
   });

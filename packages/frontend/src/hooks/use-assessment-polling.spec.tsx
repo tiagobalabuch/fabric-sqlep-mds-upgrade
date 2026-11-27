@@ -15,22 +15,23 @@ describe('automatic assessment tracking', () => {
   beforeEach(() => { vi.useFakeTimers(); vi.setSystemTime(attempt.observedAt); });
   afterEach(() => { vi.useRealTimers(); });
 
-  it('honors each retry interval, reuses the operation, and stops at completion even in Strict Mode', async () => {
+  it.each(['preflight', 'upgrade'] as const)('honors each %s retry interval, reuses the operation, and stops at completion even in Strict Mode', async kind => {
     const onPoll = vi.fn(async () => true);
     const { result, rerender } = renderHook(({ current }) => useAssessmentPolling({
       attempt: current, enabled: true, blocked: false, onPoll,
-    }), { initialProps: { current: attempt }, wrapper: StrictMode });
+    }), { initialProps: { current: { ...attempt, kind } }, wrapper: StrictMode });
     expect(result.current.active).toBe(true);
+    expect(result.current.nextCheckAt).toBe(Date.parse(attempt.observedAt) + 5000);
     await act(async () => { await vi.advanceTimersByTimeAsync(4999); });
     expect(onPoll).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(onPoll).toHaveBeenCalledExactlyOnceWith(attempt.operationId);
-    rerender({ current: { ...attempt, observedAt: new Date().toISOString(), retryAfterSeconds: 7 } });
+    rerender({ current: { ...attempt, kind, observedAt: new Date().toISOString(), retryAfterSeconds: 7 } });
     await act(async () => { await vi.advanceTimersByTimeAsync(6999); });
     expect(onPoll).toHaveBeenCalledTimes(1);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
     expect(onPoll).toHaveBeenCalledTimes(2);
-    rerender({ current: { ...attempt, state: 'Succeeded' } });
+    rerender({ current: { ...attempt, kind, state: 'Succeeded' } });
     await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
     expect(result.current.active).toBe(false);
     expect(onPoll).toHaveBeenCalledTimes(2);

@@ -1,7 +1,12 @@
 {
-  "version": "2026.11.23-r30",
-  "releasedAt": "2026-11-26",
+  "version": "2026.11.23-r33",
+  "releasedAt": "2026-11-27",
   "notes": [
+    "Made validation the final-step focal point, added durable attempt-scoped operator evidence with references and timestamps, and separated explicit external acceptance from post-acceptance pipeline records without promoting manual evidence to API verification.",
+    "Removed duplicate validation guidance and historical success accordions, refreshed post-upgrade V2 copy, added SQL query copying, kept diagnostics collapsed below validation, and improved stepper contrast.",
+    "Automatically tracked saved pending upgrades using Fabric retry intervals, bounded GET-only progress checks, retry countdowns and manual recovery, without automatic advancement or acceptance.",
+    "Added coverage-gated upgrade success styling, consistent Review results actions, compact copyable API diagnostics with optional telemetry and honest observed elapsed time, and saved-evidence stepper summaries.",
+    "Co-located contextual next actions with migration results, removed duplicate footer navigation and trace shortcuts, hid empty migration metadata while retaining actionable warnings, and clarified V1 styling and API-evidence progress.",
     "Added outcome-aware migration next actions, secondary successful rechecks, precise upgrade blockers, honest API checkpoint progress, and visible external validation requirements without automatic submission or acceptance.",
     "Clarified Discovery source-run filter precedence, page versus saved-history counts, aligned responsive filters and inclusive UTC date ranges, structured resource identifiers, shared lookup naming, and reversible archive actions.",
     "Consolidated inventory into four parent summary cards with compact subfilters, a cohesive toolbar/table surface, persistent workspace rollups, clearer semantic colors and sentence-case actions.",

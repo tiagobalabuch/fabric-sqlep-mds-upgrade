@@ -80,8 +80,8 @@ describe('migration runbook', () => {
       [kind === 'version' ? 'versionAttempt' : 'preflightAttempt']: attempt }} onRun={onRun} onRemediation={onRemediation} />);
     fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
     const route = kind === 'version' ? 'metadataSyncMigrationStatus' : 'preflightMetadataSyncUpgrade';
-    expect(screen.getByText(`${kind === 'version' ? 'GET' : 'POST'} https://api.fabric.microsoft.com/v1/workspaces/${workspaceId}/sqlEndpoints/${endpointId}/${route}`)).toBeVisible();
-    expect(screen.getByText(`GET https://api.fabric.microsoft.com/v1/operations/${operationId}`)).toBeVisible();
+    expect(screen.getByLabelText(`${kind === 'version' ? 'GET' : 'POST'} https://api.fabric.microsoft.com/v1/workspaces/${workspaceId}/sqlEndpoints/${endpointId}/${route}`)).toBeVisible();
+    expect(screen.getByLabelText(`GET https://api.fabric.microsoft.com/v1/operations/${operationId}`)).toBeVisible();
     expect(screen.getByText('request-reference')).toBeVisible();
     expect(screen.getByText('Retry-After (seconds)').nextElementSibling).toHaveTextContent('30');
     expect(screen.queryByText('Remediation guidance', { selector: 'summary' })).not.toBeInTheDocument();

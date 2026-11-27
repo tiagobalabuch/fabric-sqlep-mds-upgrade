@@ -1,39 +1,73 @@
 import type { AssessmentAttempt } from '@rayfin-app/shared';
 import type { MigrationPlan } from '@/lib/migration';
+import type { ReactNode, Ref } from 'react';
+import { Identifier, StatePill } from '@/components/MetadataPresentation';
 
-export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef }: {
+export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, contextVisible = false }: {
   plan: MigrationPlan; kind: 'version' | 'preflight' | 'upgrade'; attempt?: AssessmentAttempt;
-  id?: string; detailsRef?: Ref<HTMLDetailsElement>;
+  id?: string; detailsRef?: Ref<HTMLDetailsElement>; contextVisible?: boolean;
 }) {
   const method = kind === 'version' ? 'GET' : 'POST';
   const route = kind === 'version' ? 'metadataSyncMigrationStatus' : kind === 'preflight' ? 'preflightMetadataSyncUpgrade' : 'upgradeMetadataSync';
   const workspaceId = attempt?.workspaceId || plan.workspaceId || '{workspaceId}';
   const endpointId = attempt?.endpointId || plan.endpointId || '{sqlEndpointId}';
   const url = `https://api.fabric.microsoft.com/v1/workspaces/${workspaceId}/sqlEndpoints/${endpointId}/${route}`;
-  const fields = attempt ? [
-    ['Requested', formatUtc(attempt.requestedAt)], ['Last observed', formatUtc(attempt.observedAt)],
+  const elapsed = attempt ? elapsedTime(attempt.requestedAt, attempt.observedAt) : undefined;
+  const targetMismatch = Boolean(attempt && (workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()
+    || endpointId.toLowerCase() !== plan.endpointId.toLowerCase()));
+  const fields: [string, ReactNode][] = attempt ? [
+    ['Requested', <time dateTime={attempt.requestedAt}>{formatUtc(attempt.requestedAt)}</time>],
+    ['Last observed', <><time dateTime={attempt.observedAt}>{formatUtc(attempt.observedAt)}</time>
+      {elapsed && <span className="mt-100 block text-muted-foreground">{attempt.state === 'Succeeded' ? 'Result received after' : 'Observed elapsed'}: {elapsed}</span>}</>],
     ['HTTP status (last observation)', attempt.httpStatus ?? 'No response'],
-    ['Result state', attempt.state], ['Request ID (last observation)', attempt.requestId ?? 'Not returned'],
-    ['Operation ID', attempt.operationId ?? 'Not returned'], ['Retry-After (seconds)', attempt.retryAfterSeconds ?? 'Not returned'],
+    ['Result state', attempt.state],
     ['Result details', attempt.message],
   ] : [['Request status', 'No API attempt recorded.'],
     ['Response details', 'No HTTP status, request ID, operation ID, or timestamps recorded.']];
+  if (attempt?.requestId) fields.push(['Request ID (last observation)', <Identifier label="Request ID" value={attempt.requestId} full />]);
+  if (attempt?.operationId) fields.push(['Operation ID', <Identifier label="Operation ID" value={attempt.operationId} full />]);
+  else if (attempt && kind !== 'version' && ['Pending', 'Unknown', 'Unmapped'].includes(attempt.state)) {
+    fields.push(['Operation tracking', 'No operation ID returned. Automatic tracking is unavailable; investigate before another submission.']);
+  }
+  if (attempt?.retryAfterSeconds != null) fields.push(['Retry-After (seconds)', attempt.retryAfterSeconds]);
+  if (!contextVisible || workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()) fields.push(['Workspace ID', workspaceId]);
+  if (!contextVisible || endpointId.toLowerCase() !== plan.endpointId.toLowerCase()) fields.push(['Endpoint ID', endpointId]);
   return <details id={id} ref={detailsRef} className="rounded-xl border border-border p-400 text-200">
     <summary className="min-h-control cursor-pointer font-medium">API trace details</summary>
+    {targetMismatch && <p role="alert" className="mt-300 text-warning">The recorded request target differs from the current item. Review its identifiers before using this evidence.</p>}
     <dl className="mt-400 grid gap-300 md:grid-cols-2">
-      <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">{attempt ? 'Endpoint API' : 'Planned endpoint API'}</dt><dd className="mt-100 break-all"><code>{method} {url}</code></dd></div>
-      {(attempt?.operationId || kind === 'upgrade') && <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">{attempt?.operationId ? 'Operation status API' : 'Operation status API (when returned)'}</dt><dd className="mt-100 break-all"><code>GET https://api.fabric.microsoft.com/v1/operations/{attempt?.operationId || '{operationId}'}</code></dd></div>}
-      {attempt?.operationId && <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">Operation result API</dt><dd className="mt-100 break-all"><code>GET https://api.fabric.microsoft.com/v1/operations/{attempt.operationId}/result</code></dd></div>}
-      {[...fields, ['Workspace ID', workspaceId], ['Endpoint ID', endpointId]].map(([label, value]) =>
-        <div key={label} className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="mt-100 break-all">{value}</dd></div>)}
+      <ApiRoute label={attempt ? 'Endpoint API' : 'Planned endpoint API'} method={method} url={url} />
+      {(attempt?.operationId || kind === 'upgrade') && <ApiRoute label={attempt?.operationId ? 'Operation status API' : 'Operation status API (when returned)'}
+        method="GET" url={`https://api.fabric.microsoft.com/v1/operations/${attempt?.operationId || '{operationId}'}`} />}
+      {attempt?.operationId && <ApiRoute label="Operation result API" method="GET" url={`https://api.fabric.microsoft.com/v1/operations/${attempt.operationId}/result`} />}
+      {fields.map(([label, value]) =>
+        <div key={label} className="min-w-0"><dt className="text-muted-foreground">{label}</dt><dd className="mt-100 whitespace-pre-wrap break-words">{value}</dd></div>)}
     </dl>
+    <details className="mt-300 text-muted-foreground">
+      <summary className="min-h-control cursor-pointer font-medium">About this trace</summary>
     <p className="mt-300 text-muted-foreground">{attempt ? 'HTTP status and request ID describe the last observation, not every request in the operation history.' : 'Planned URLs are references, not evidence that a request ran.'} Credentials and authorization headers are not displayed.</p>
     {kind === 'preflight' && <p className="mt-200 text-muted-foreground">Fabric returns eligibility counts and blockers, not individual eligible table names. No passing table rows have been inferred. Eligibility is not upgrade or synchronization completion.</p>}
     {kind === 'upgrade' && <p className="mt-200 text-muted-foreground">For a tracked operation, results are read with GET /operations/{'{operationId}'}/result after it succeeds. An accepted request is not upgrade completion.</p>}
+    <p className="mt-200">Elapsed time measures submission to the last observation, including polling and response delays; it is not server execution duration.</p>
+    </details>
   </details>;
+}
+
+function ApiRoute({ label, method, url }: { label: string; method: 'GET' | 'POST'; url: string }) {
+  return <div className="min-w-0 md:col-span-2"><dt className="text-muted-foreground">{label}</dt>
+    <dd className="mt-100 flex items-start gap-200 rounded-lg bg-muted/50 p-200">
+      <span className="mt-100 shrink-0 font-monospace"><StatePill tone={method === 'GET' ? 'info' : 'neutral'}>{method}</StatePill></span>
+      <code aria-label={`${method} ${url}`} className="min-w-0 flex-1"><Identifier label={`${label} URL`} value={url} full /></code>
+    </dd>
+  </div>;
+}
+
+function elapsedTime(requestedAt: string, observedAt: string) {
+  const seconds = Math.floor((Date.parse(observedAt) - Date.parse(requestedAt)) / 1000);
+  if (!Number.isFinite(seconds) || seconds < 0) return undefined;
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
 function formatUtc(value: string) {
   return new Date(value).toLocaleString(undefined, { timeZone: 'UTC' }) + ' UTC';
 }
-import type { Ref } from 'react';

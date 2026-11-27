@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canRegister, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, type MigrationPlan } from './migration';
+import { canRegister, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, recordOperatorValidation, validationState, type MigrationPlan } from './migration';
 
 const now = Date.parse('2026-11-13T20:00:00Z');
 
@@ -22,6 +22,62 @@ function complete(): MigrationPlan {
 }
 
 describe('migration acceptance', () => {
+  function apiCompleted(): MigrationPlan {
+    const plan = complete();
+    const attempt = { workspaceId: plan.workspaceId, endpointId: plan.endpointId, requestedAt: '2026-11-13T17:00:00Z',
+      observedAt: '2026-11-13T17:30:00Z', state: 'Succeeded' as const, httpStatus: 200, operationId: plan.operationId,
+      requestId: null, retryAfterSeconds: null, message: 'Verified API result' };
+    return { ...plan, upgradeAttempt: { ...attempt, kind: 'upgrade' },
+      versionAttempt: { ...attempt, kind: 'version', operationId: null, requestedAt: plan.versionCheckedAt, observedAt: plan.versionCheckedAt },
+      upgradeResult: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'succeeded',
+        tableStatuses: [{ schema: 'dbo', tableName: 'required', syncArchitectureVersion: 'V2', error: null, lastSuccessfulSyncDateTime: null }] },
+      tables: [{ ...newTable('dbo.required'), version: 'V2' }] };
+  }
+
+  it('round-trips operator evidence without promoting it to API-verified table validation', () => {
+    let plan = apiCompleted();
+    for (const id of ['tables', 'synchronization', 'freshness', 'consumers'] as const) {
+      plan = recordOperatorValidation(plan, id, true, ' Change record / required scope ', 'Reviewed', 'operator', '2026-11-13T18:30:00Z');
+    }
+    const reloaded = parsePlan(JSON.stringify(plan));
+    expect(validationState(reloaded, now)).toMatchObject({ versionConfirmed: true, manualCount: 4, acceptanceRecorded: false });
+    expect(reloaded.validationEvidence?.[0].checks[0].evidence).toBe('Change record / required scope');
+    expect(migrationGates(reloaded, now)[3]).toBe(false);
+    expect(reloaded.tables[0].synchronization).toBe('unknown');
+  });
+
+  it('retains but excludes evidence belonging to an earlier operation result or table inventory', () => {
+    const plan = recordOperatorValidation(apiCompleted(), 'tables', true, 'Reviewed names', '', 'operator', '2026-11-13T18:30:00Z');
+    const changedResult = { ...plan, upgradeAttempt: { ...plan.upgradeAttempt!, observedAt: '2026-11-13T18:00:01Z' } };
+    expect(validationState(changedResult, now).manualCount).toBe(0);
+    expect(changedResult.validationEvidence).toHaveLength(1);
+    const changedInventory = { ...plan, tables: [newTable('dbo.other')] };
+    expect(validationState(changedInventory, now).scope).toBeUndefined();
+    const rechecked = { ...plan, versionCheckedAt: '2026-11-13T19:00:00Z' };
+    expect(validationState(rechecked, now).manualCount).toBe(1);
+  });
+
+  it('requires explicit acceptance before pipeline confirmation and resets endorsements when a prerequisite changes', () => {
+    let plan = apiCompleted();
+    expect(() => recordOperatorValidation(plan, 'acceptance', true, 'Approval', '', 'operator', '2026-11-13T18:30:00Z')).toThrow('all four operator checks');
+    expect(() => recordOperatorValidation(plan, 'pipelines', true, 'Pipeline tests', '', 'operator', '2026-11-13T18:30:00Z')).toThrow('external acceptance');
+    for (const id of ['tables', 'synchronization', 'freshness', 'consumers', 'acceptance', 'pipelines'] as const) {
+      plan = recordOperatorValidation(plan, id, true, 'Scope-specific evidence', '', 'operator', '2026-11-13T18:30:00Z');
+    }
+    expect(validationState(plan, now)).toMatchObject({ acceptanceRecorded: true, pipelineRecorded: true });
+    plan = recordOperatorValidation(plan, 'freshness', false, 'Repeat freshness checks', 'Failure investigated', 'operator', '2026-11-13T19:00:00Z');
+    expect(validationState(plan, now)).toMatchObject({ manualCount: 3, acceptanceRecorded: false, pipelineRecorded: false });
+  });
+
+  it('rejects empty evidence, invalid imported confirmations, and confirmation without a post-upgrade V2 check', () => {
+    const plan = apiCompleted();
+    expect(() => recordOperatorValidation(plan, 'tables', true, ' ', '', 'operator', '2026-11-13T18:30:00Z')).toThrow('operator confirmation');
+    expect(() => recordOperatorValidation({ ...plan, versionCheckedAt: '2026-11-13T17:00:00Z' }, 'freshness', true, 'Results', '', 'operator')).toThrow('Recheck V2');
+    const saved = recordOperatorValidation(plan, 'tables', true, 'Review', '', 'operator', '2026-11-13T18:30:00Z');
+    saved.validationEvidence![0].checks[0].recordedBy = '';
+    expect(() => parsePlan(JSON.stringify(saved))).toThrow('operator confirmation');
+  });
+
   it('allows minimal registrations without weakening endpoint migration acceptance', () => {
     expect(canRegister({ ...initialPlan, name: 'Named endpoint' })).toBe(true);
     expect(canRegister({ ...initialPlan, endpointId: complete().endpointId })).toBe(true);

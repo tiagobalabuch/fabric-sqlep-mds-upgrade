@@ -156,22 +156,47 @@ Open the endpoint's **Migration workflow**:
 2. In **Run preflight**, select **Run preflight**.
 3. Review the outcome and open **API trace** for request details or errors.
 
-Use the prominent **Next step** action after receiving a result:
+Use the prominent next action inside the result card after receiving a result:
 
 - V1: **Continue to preflight**.
 - V2: **Review synchronization**, including unresolved tables; V2 is not acceptance.
 - Eligible preflight: **Continue to upgrade**, then review preparation and confirm
   the change explicitly. Continuing submits nothing.
 - Blocked preflight: **Review blockers**, remediate outside the app, and rerun.
-- A recorded upgrade: **Review table results**, then **Continue to validation**
+- A recorded upgrade: **Review results**, then **Continue to validation**
   only when successful results and coverage are complete.
   A saved pre-upgrade version check also points to these results, not a restarted
   preflight; an active or uncertain upgrade points to operation progress.
 
-Successful rechecks are secondary actions. Steps remain freely browsable; neither
+Successful rechecks sit beside the primary next action as secondary actions.
+The stepper provides direct navigation without duplicate footer buttons.
+Empty migration-status metadata is hidden; active migrations, failed or uncertain
+attempts, and table failures remain visible. Successful historical attempts appear
+as compact result metadata and are not evidence of current acceptance. Legacy V1 uses a neutral
+result surface and amber version badge, not a migration-success signal.
+Use the single collapsed **API trace details** disclosure for diagnostics.
+Steps remain freely browsable; neither
 navigation nor API receipt records human review. The stepper marks result review
 as **Results received**, not verified, and progress counts three API checkpoints
-instead of claiming all workflow activities are verified.
+instead of claiming all workflow activities are verified. The footer labels this
+as **API evidence** and reminds you that table review and external validation
+are still required.
+
+Completed steps summarize saved evidence: the version at its last check,
+eligible/evaluated preflight counts (marked as before upgrade when applicable),
+complete V2 table-result counts, and results received rather than human-reviewed.
+Only a successful upgrade with complete required table coverage receives green
+upgrade-success styling. Partial, missing, and unknown outcomes remain attention
+states even when the endpoint reports V2.
+
+API diagnostics omit absent optional request IDs and retry intervals, retaining
+an explicitly returned zero. Matching target IDs are not repeated below the
+persistent context; different request targets remain visible with a warning.
+API method labels, full URLs, and operation IDs have copy controls. Missing
+operation references remain explicit when tracking is needed.
+**Observed elapsed** and **Result received after** measure submission to the last
+observation, including polling delays, not server execution duration.
+Static explanations live in the collapsed **About this trace** disclosure.
 
 | Result | What to do |
 | --- | --- |
@@ -179,15 +204,21 @@ instead of claiming all workflow activities are verified.
 | API not available / 404 | Check workspace and endpoint IDs, owner access, and API availability for the target. |
 | Response not yet supported | The response does not match the supported contract. Investigate; it is not passing evidence. |
 | Failed or access denied | Review the trace and ask your administrator to check access or the reported error. |
-| Pending | Keep the endpoint open. The app checks the saved preflight operation automatically after Fabric's retry interval, saves each observation, and displays the result when complete. No additional preflight is submitted. |
-| Uncertain or automatic checks paused | Review the error or trace, then use **Check assessment progress** for the saved operation. Do not submit another preflight while its outcome is unresolved. |
+| Pending | Keep the endpoint open. The app checks the saved preflight or upgrade operation automatically after Fabric's retry interval, saves each observation, and displays the result when complete. No additional submission is made. |
+| Uncertain or automatic checks paused | Review the error or trace, then use **Check assessment progress** or **Check upgrade progress** for the saved operation. Do not submit again while its outcome is unresolved. |
 
-Automatic preflight tracking runs while that endpoint is open, including its
+Automatic preflight and upgrade tracking run while that endpoint is open, including its
 other tabs and workflow steps. It pauses during edits, saves, or other operations
 and stops when you leave the endpoint, receive an error or terminal result, or
 reach 10 minutes or 60 automatic checks in the tracking session. Reopening a
 saved pending endpoint resumes tracking; after a session limit, manual progress
 checks remain available. Tracking never submits a new preflight or upgrade.
+The countdown honors the last returned **Retry-After** value; when absent, the
+app uses a 10-second fallback, with a minimum one-second scheduling delay.
+Only saved pending operations with valid operation IDs are automatically polled.
+Uncertain outcomes require investigation or a manual GET progress check.
+Automatic completion displays and saves results without advancing the stepper,
+confirming human review, or accepting external validation.
 
 Completed preflight results show one outcome card with **Evaluated**, **Eligible**,
 and **Blockers**. Blocking tables show their corrective actions separately.
@@ -228,23 +259,26 @@ Use the in-app **Migration guide** for preparation and supported remediation:
    acknowledge the maintenance window and recovery plan, and select **Confirm
    upgrade**. This changes the **entire endpoint**, using the app owner's permissions.
    Merely opening a step or its confirmation dialog submits nothing.
-3. If accepted asynchronously, use **Check upgrade progress** after Fabric's
-   retry interval. Reloading retains the operation reference; progress checks
-   retrieve it rather than submitting another upgrade.
+3. If accepted asynchronously, progress is checked automatically after Fabric's
+   retry interval while the endpoint remains open. Reloading retains the operation
+   reference and resumes known pending tracking. **Check upgrade progress** remains
+   available for manual recovery; progress checks retrieve the saved operation
+   rather than submitting another upgrade.
 4. Open **Review results**. Inspect the migration outcome and every table's
    version, errors, and last successful sync time. Endpoint V2 with V1 tables is
    partial, not complete. Missing or unknown table outcomes remain unresolved.
    Version labels use **Metadata Sync Version** for the endpoint and table results.
-   A recognized successful result shows **Upgrade complete > Review table
-   results > Continue to validation**, not another upgrade action.
+   A recognized successful result with complete required table coverage shows
+   **Upgrade complete > Review results > Continue to validation**, not another
+   upgrade action.
 5. For partial or failed upgrades, investigate, remediate, and rerun preflight.
    Only then retry; Fabric retries tables not already on V2. Never resubmit an
    active or uncertain request. If no operation reference was returned, investigate
    through Fabric/support; the app deliberately blocks another submission.
 6. In **Validate**, recheck the version. Outside the app, check synchronization,
-   SQL schema visibility, agreed freshness, downstream reports, and pipelines
+   SQL schema visibility, agreed freshness, and downstream reports
    over the observation period. Investigate failures and repeat checks.
-   **Required validation checks** and SQL monitoring guidance remain visible;
+   **Required validation checks** sits above collapsed SQL tools and API diagnostics;
    the app does not present an automatic end-of-workflow acceptance.
 
 **A V2 label alone is not migration completion.** A version recheck is not a SQL
@@ -252,6 +286,43 @@ or consumer test. A sync timestamp alone does not establish freshness. The app
 does not run remediation notebooks or update pipelines, and does not
 self-certify external validation. Older manual evidence remains read-only and
 does not become proof of an app-executed upgrade.
+
+### Record operator validation evidence
+
+The endpoint recheck is an API observation. The four operator checks are
+**Required table upgrade coverage**, **Synchronization and schema visibility**,
+**Freshness and observation period**, and **Reports, queries, and downstream
+consumers**. Receiving table results or opening their review does not confirm them.
+Use **Review results** to inspect the tables, then **Record evidence** on each
+check. Supply a reference covering every required table or consumer, optional
+notes, and explicit operator confirmation; select **Save evidence**.
+
+The app saves the signed-in operator ID and UTC timestamp in the existing private
+migration snapshot and records the change in item history. A saved manual check is
+**Operator-confirmed**, never API-verified. Save failures retain form entries,
+show an error, and pause writes; reload and review saved evidence before retrying
+an uncertain write. You can edit evidence or clear confirmation to reopen a check.
+
+Confirmation requires successful, complete V2 table results; external checks
+also require a successful V2 status read after the upgrade result. Evidence is
+bound to the endpoint, request/operation reference, result observation, and exact
+table inventory. Earlier scopes remain retained but do not count. A further
+healthy version recheck alone does not invalidate the matching evidence.
+Changing any of the four checks resets dependent acceptance and pipeline
+confirmations; item history retains the change records.
+
+**After acceptance** is separate from the required validation checklist. Record
+your organization's external acceptance reference only after the API recheck and
+all four operator checks. Record pipeline review and end-to-end tests only after
+that external acceptance is recorded. If no pipelines apply, retain evidence
+explaining why. These records do not execute acceptance, cutover, SQL checks, or
+pipeline changes and do not change API-derived verification or table statuses.
+Retain up to 50 result/inventory scopes within the existing 1 MB record limit.
+
+**SQL monitoring tools** stays collapsed initially and provides **Copy query** for
+`SELECT * FROM sys.dm_db_external_tables_log_status;`. The guidance link is
+secondary. A successful recheck does not force diagnostics open; the current V2
+result directs you to the checklist instead of repeating stale recheck instructions.
 
 The app supports up to 5,000 returned table rows, with a 1 MB saved-record limit.
 Results render 25 rows per page by default; choose 50 or 100, or jump to the

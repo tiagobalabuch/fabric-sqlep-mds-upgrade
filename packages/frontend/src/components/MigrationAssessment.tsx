@@ -1,7 +1,7 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Clock3, Database, LoaderCircle, Play, ShieldAlert } from 'lucide-react';
 import type { AssessmentKind } from '@rayfin-app/shared';
-import { canUpgrade, isGuid, upgradeBlockers, upgradeOperationState, type MigrationPlan, type TableEvidence } from '@/lib/migration';
+import { canUpgrade, isGuid, upgradeBlockers, upgradeOperationState, validationState, type MigrationPlan, type TableEvidence } from '@/lib/migration';
 import { metadataSyncBlockerFinding, metadataSyncMigrationOutcome, metadataSyncTableName } from '@rayfin-app/shared';
 import { MigrationApiTrace } from '@/components/MigrationApiTrace';
 import { MigrationActionPanel } from '@/components/MigrationActionPanel';
@@ -45,7 +45,24 @@ export function AssessmentAction({ plan, kind, busy, onRun, secondary = false, i
   </div>;
 }
 
-export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, onUpgrade, onPreflight, onResults, onValidate, showAction = true, primaryAction = false, blocked = false, saving = false, actionLabel, secondaryAction, polling }: {
+export function AssessmentPollingStatus({ polling, kind }: { polling: AssessmentPolling; kind: 'preflight' | 'upgrade' }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!polling.active || polling.nextCheckAt === undefined) return;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [polling.active, polling.nextCheckAt]);
+  if (polling.paused) return <p role="status" className="rounded-lg bg-warning-background p-300 text-200 text-warning">
+    {polling.paused === 'limit' ? `Automatic checks paused after 10 minutes or 60 checks. The ${kind} operation may still be running.`
+      : 'Automatic checks paused because progress could not be checked.'} Check {kind === 'upgrade' ? 'upgrade' : 'assessment'} progress manually; do not submit another {kind}.
+  </p>;
+  if (!polling.active) return null;
+  return <p role="status" className="text-200 text-muted-foreground">Checking automatically
+    {polling.nextCheckAt !== undefined && ` · Next check in ${Math.max(1, Math.ceil((polling.nextCheckAt - now) / 1000))}s`}.
+  </p>;
+}
+
+export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, onUpgrade, onPreflight, onResults, onValidate, showAction = true, primaryAction = false, blocked = false, saving = false, actionLabel, secondaryAction, polling, validation = false }: {
   plan: MigrationPlan; kind: Exclude<AssessmentKind, 'upgrade'>; busy: boolean;
   onRun(kind: AssessmentKind, operationId?: string): void;
   showAction?: boolean; primaryAction?: boolean; blocked?: boolean; saving?: boolean; actionLabel?: string; secondaryAction?: ReactNode;
@@ -53,10 +70,9 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
   onUpgrade?(): void;
   onPreflight?(): void; onResults?(): void; onValidate?(): void;
   polling?: AssessmentPolling;
+  validation?: boolean;
 }) {
   const attempt = kind === 'version' ? plan.versionAttempt : plan.preflightAttempt;
-  const trace = useRef<HTMLDetailsElement>(null);
-  const traceId = useId();
   const blockers = useRef<HTMLDivElement>(null);
   const validIds = isGuid(plan.workspaceId) && isGuid(plan.endpointId);
   const currentResults = attempt?.state === 'Succeeded';
@@ -69,6 +85,22 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
   const missing = currentResults ? plan.tables.filter(previousTableMissing) : [];
   const returnedTables = currentResults ? plan.tables.filter(table => !previousTableMissing(table)) : [];
   const issue = !checking && attempt && ['Unknown', 'Failed', 'Unavailable', 'Unmapped'].includes(attempt.state);
+  const freshV2 = validationState(plan).versionConfirmed;
+  const versionNext = kind === 'version' && currentResults && !checking && (plan.version === 'V1' || plan.version === 'V2') ? {
+    description: upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? 'A migration is active or uncertain. Review its saved operation before any further submission.'
+      : freshV2 ? 'V2 confirmed after upgrade. Review required table outcomes and complete synchronization, freshness, and consumer checks.'
+      : plan.upgradeResult ? 'An upgrade result is already recorded. Review table outcomes, then recheck the current endpoint version and synchronization instead of starting again from this saved version check.'
+      : plan.version === 'V1' ? 'Preflight checks table readiness without changing the endpoint. Continue opens the preflight step; it does not run an API request.'
+        : 'V2 is confirmed, but synchronization and unresolved tables still need review. V2 alone is not migration acceptance.',
+    label: upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? 'Review upgrade status'
+      : plan.upgradeResult ? 'Review results' : plan.version === 'V1' ? 'Continue to preflight' : 'Review synchronization',
+    onContinue: upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? onUpgrade
+      : plan.upgradeResult ? onResults : plan.version === 'V1' ? onPreflight : onValidate,
+  } : undefined;
+  const migrationStatus = kind === 'version' && currentResults && !checking ? plan.migrationStatusResult : undefined;
+  const lastAttempt = migrationStatus?.lastMigrationAttempt;
+  const migrationNeedsAttention = Boolean(migrationStatus?.itemMigrationDirection || migrationStatus?.tableFailures.length
+    || lastAttempt && metadataSyncMigrationOutcome(lastAttempt.itemMigrationStatus) !== 'Succeeded');
   const title = checking ? kind === 'version' ? 'Checking sync version...' : attempt?.operationId ? 'Checking assessment progress...' : 'Running preflight...'
     : attempt?.state === 'Pending' ? kind === 'version' ? 'Version check in progress' : 'Preflight in progress'
     : attempt?.state === 'Unavailable' ? kind === 'version' ? 'Version check unavailable' : 'Preflight API unavailable'
@@ -104,38 +136,31 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
     : kind === 'version' ? 'Identify legacy V1 or new V2 metadata sync.' : 'Identify readiness findings before upgrading.';
   return <div className="space-y-400">
     {!validIds && <p role="status" className="rounded-lg bg-warning-background p-300 text-warning">Workspace or endpoint IDs are missing. Collect item information in inventory before running this check.</p>}
-    {!completedPreflight && <MigrationActionPanel label={kind === 'version' ? 'Version action panel' : 'Preflight action panel'} title={title} description={description}
-      compact={currentResults && !checking} alert={Boolean(issue)} info={currentResults && kind === 'version' && !checking}
+    {!completedPreflight && <MigrationActionPanel label={kind === 'version' ? 'Version action panel' : 'Preflight action panel'} title={title} description={versionNext?.description || description}
+      compact={currentResults && !checking} alert={Boolean(issue)}
+      success={kind === 'version' && currentResults && !checking && plan.version === 'V2' && !upgradeUnresolved && !migrationNeedsAttention}
       metadata={<div className="flex flex-wrap justify-center gap-x-300 gap-y-100">
         {!checking && attempt?.httpStatus != null && <span>HTTP {attempt.httpStatus}</span>}
-        <span>Last attempt: {attempt ? <time dateTime={attempt.requestedAt} title={attempt.requestedAt}>{formatUtc(attempt.requestedAt)}</time> : 'Never'}</span>
+        <span>{freshV2 ? 'Verified V2' : 'Last attempt'}: {attempt ? <time dateTime={freshV2 ? attempt.observedAt : attempt.requestedAt}>{formatUtc(freshV2 ? attempt.observedAt : attempt.requestedAt)}</time> : 'Never'}</span>
+        {!migrationNeedsAttention && lastAttempt && <span>Upgrade {lastAttempt.itemMigrationStatus}: <time dateTime={lastAttempt.completedDateTime}>{formatUtc(lastAttempt.completedDateTime)}</time></span>}
       </div>}
       icon={checking || attempt?.state === 'Pending' ? <LoaderCircle className="icon-size-500 animate-spin motion-reduce:animate-none" /> : issue ? <ShieldAlert className="icon-size-500" /> : <Database className="icon-size-500" />}>
       <div className="flex min-w-0 flex-wrap items-center justify-center gap-200">
       {kind === 'version' && <section aria-label="Endpoint version result">
-      <StatePill tone={currentResults && !checking ? 'info' : 'neutral'}>Version: {currentResults && !checking ? plan.version : 'Unknown'}</StatePill>
+      <StatePill tone={currentResults && !checking ? plan.version === 'V1' ? 'warning' : 'success' : 'neutral'}>Version: {currentResults && !checking ? plan.version : 'Unknown'}</StatePill>
       </section>}
-      <button className="min-h-control rounded-lg px-200 text-200 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" aria-controls={traceId}
-        onClick={() => {
-          if (trace.current) {
-            trace.current.open = true;
-            trace.current.querySelector('summary')?.focus();
-          }
-        }}>View API trace</button>
       </div>
       {kind === 'version' && !currentResults && plan.version !== 'Unknown' && <p className="text-200 text-muted-foreground">Previous recorded version: {plan.version} ({formatUtc(plan.versionCheckedAt)}). It is not the result of this attempt.</p>}
-      {showAction && <div role="group" aria-label="Step actions" className="flex flex-wrap justify-center gap-300">
+      {validation && freshV2 && <MigrationNextAction label="Complete validation checklist" onContinue={onValidate} disabled={busy || blocked || saving} />}
+      {!validation && showAction && <MigrationNextAction label={versionNext?.label} onContinue={versionNext?.onContinue} disabled={busy || blocked || saving} secondaryAction={<>
         <AssessmentAction plan={plan} kind={kind} busy={busy} onRun={onRun}
           blocked={blocked || kind === 'preflight' && upgradeUnresolved} saving={saving} label={actionLabel || (currentResults && kind === 'version' ? 'Recheck version' : undefined)}
           blockedReason={kind === 'preflight' && upgradeUnresolved ? 'Wait for the upgrade to finish or verify its saved result before a new preflight.' : undefined}
           secondary={!primaryAction && currentResults || kind === 'preflight' && Boolean(polling?.active)} />
         {secondaryAction}
-      </div>}
+      </>} />}
+      {kind === 'preflight' && polling && <AssessmentPollingStatus key={polling.nextCheckAt ?? polling.paused} polling={polling} kind="preflight" />}
     </MigrationActionPanel>}
-    {kind === 'preflight' && polling?.paused && <p role="status" className="rounded-lg bg-warning-background p-300 text-200 text-warning">
-      {polling.paused === 'limit' ? 'Automatic checks paused after 10 minutes or 60 checks. The Fabric operation may still be running.'
-        : 'Automatic checks paused because progress could not be checked.'} Check assessment progress manually; do not submit another preflight.
-    </p>}
     {kind === 'preflight' && upgradeUnresolved && <div role="status" className="rounded-xl bg-warning-background p-300 text-200 text-warning">
       <p>{operation === 'Running' ? 'An upgrade is in progress.' : 'The last upgrade outcome has not been verified.'} New preflight is paused to avoid overlapping migration requests.</p>
       {onUpgrade && <button className="mt-200 min-h-control rounded-lg px-200 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" onClick={onUpgrade}>
@@ -143,11 +168,10 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
       </button>}
       {!plan.upgradeAttempt?.operationId && <p className="mt-100">No saved operation ID is available. Investigate the last submission in Fabric before starting another request.</p>}
     </div>}
-    {kind === 'version' && currentResults && plan.migrationStatusResult && <section aria-label="Migration status details" className="space-y-200 rounded-xl border border-border p-400 text-200">
-      <p>Active migration: {plan.migrationStatusResult.itemMigrationDirection || 'None reported'}</p>
-      <p>Last completed attempt: {plan.migrationStatusResult.lastMigrationAttempt
-        ? `${plan.migrationStatusResult.lastMigrationAttempt.itemMigrationStatus} at ${formatUtc(plan.migrationStatusResult.lastMigrationAttempt.completedDateTime)}` : 'No attempt reported'}</p>
-      {plan.migrationStatusResult.tableFailures.length > 0 && <ul className="list-disc space-y-100 pl-400">{plan.migrationStatusResult.tableFailures.map(table =>
+    {migrationNeedsAttention && migrationStatus && <section role="status" aria-label="Migration status details" className="space-y-200 rounded-xl bg-warning-background p-400 text-200 text-warning">
+      {migrationStatus.itemMigrationDirection && <p>Active migration: {migrationStatus.itemMigrationDirection}. Do not submit another upgrade while it is in progress.</p>}
+      {lastAttempt && <p>Last completed attempt: {lastAttempt.itemMigrationStatus} at {formatUtc(lastAttempt.completedDateTime)}.</p>}
+      {migrationStatus.tableFailures.length > 0 && <ul className="list-disc space-y-100 pl-400">{migrationStatus.tableFailures.map(table =>
         <li key={metadataSyncTableName(table)} className="break-words">{metadataSyncTableName(table)}: {table.error.errorCode} - {table.error.message}</li>)}</ul>}
     </section>}
     {completedPreflight && <section aria-label="Preflight summary" className="overflow-hidden rounded-xl border border-border bg-card">
@@ -163,12 +187,6 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
             {attempt && <p className="mt-100 text-200 text-metadata-foreground">Checked <time dateTime={attempt.observedAt}>{formatUtc(attempt.observedAt)}</time></p>}
           </div>
         </div>
-        {showAction && <div role="group" aria-label="Step actions">
-          <AssessmentAction plan={plan} kind="preflight" busy={busy} onRun={onRun} secondary
-            blocked={blocked || upgradeUnresolved} saving={saving} label={actionLabel}
-            blockedReason={upgradeUnresolved ? 'Wait for the upgrade to finish or verify its saved result before a new preflight.' : undefined} />
-          {secondaryAction}
-        </div>}
       </header>
       <dl className="grid grid-cols-3 divide-x divide-border py-400 text-200">
         {[['Evaluated', completedPreflight.evaluatedTableCount], ['Eligible', completedPreflight.eligibleTableCount],
@@ -177,27 +195,21 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
             <dd className={`mt-100 font-numeric text-600 font-semibold ${label === 'Eligible' && allEligible ? 'text-success' : label === 'Blockers' && count ? 'text-warning' : 'text-foreground'}`}>{count}</dd>
           </div>)}
       </dl>
-      <p className="border-t border-border px-400 py-300 text-200 text-metadata-foreground">{!completedPreflight.evaluatedTableCount ? 'Readiness is not established.'
+      <div className="border-t border-border p-400"><MigrationNextAction
+      description={upgradeUnresolved ? 'Review the active or uncertain upgrade before running another preflight.'
         : operation === 'Succeeded' ? 'Upgrade completed. Review saved table results, then validate; this preflight is earlier readiness evidence.'
-          : allEligible ? 'Review preparation before upgrading.' : 'Resolve findings and rerun preflight.'}</p>
-    </section>}
-    {kind === 'version' && currentResults && (plan.version === 'V1' || plan.version === 'V2') && !checking && (onPreflight || onValidate || onUpgrade || onResults) && <MigrationNextAction
-      description={upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? 'A migration is active or uncertain. Review its saved operation before any further submission.'
-        : plan.upgradeResult ? 'An upgrade result is already recorded. Review table outcomes, then recheck the current endpoint version and synchronization instead of starting again from this saved version check.'
-        : plan.version === 'V1' ? 'Legacy metadata sync confirmed. Check table readiness next; continuing does not run an API request.'
-          : 'V2 is confirmed, but synchronization and unresolved tables still need review. V2 alone is not migration acceptance.'}
-      label={upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? 'Review upgrade status' : plan.upgradeResult ? 'Review table results' : plan.version === 'V1' ? 'Continue to preflight' : 'Review synchronization'}
-      onContinue={upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? onUpgrade : plan.upgradeResult ? onResults : plan.version === 'V1' ? onPreflight : onValidate}
-      disabled={busy || blocked || saving} />}
-    {completedPreflight && !upgradeUnresolved && <MigrationNextAction
-      description={operation === 'Succeeded' ? 'The upgrade is already recorded. Review its table results before validation.'
         : canUpgrade(plan) ? `${completedPreflight.eligibleTableCount} of ${completedPreflight.evaluatedTableCount} evaluated tables are eligible. Review preparation and the upgrade confirmation next; no upgrade is submitted by continuing.`
           : upgradeBlockers(plan).join(' ')}
-      label={operation === 'Succeeded' ? 'Review table results' : canUpgrade(plan) ? 'Continue to upgrade'
+      label={upgradeUnresolved ? undefined : operation === 'Succeeded' ? 'Review results' : canUpgrade(plan) ? 'Continue to upgrade'
         : completedPreflight.blockers.length ? 'Review blockers' : 'Review upgrade requirements'}
       onContinue={operation === 'Succeeded' ? onResults : canUpgrade(plan) ? onUpgrade : completedPreflight.blockers.length
         ? () => { blockers.current?.scrollIntoView({ block: 'start' }); blockers.current?.focus(); } : onUpgrade}
-      disabled={busy || blocked || saving} />}
+      disabled={busy || blocked || saving}
+      secondaryAction={showAction && <><AssessmentAction plan={plan} kind="preflight" busy={busy} onRun={onRun} secondary
+        blocked={blocked || upgradeUnresolved} saving={saving} label={actionLabel}
+        blockedReason={upgradeUnresolved ? 'Wait for the upgrade to finish or verify its saved result before a new preflight.' : undefined} />{secondaryAction}</>} />
+      </div>
+    </section>}
     {completedPreflight && completedPreflight.blockers.length > 0 && <div ref={blockers} tabIndex={-1} aria-label="Preflight blockers" className="rounded-lg focus-visible:outline-2 focus-visible:outline-ring"><MigrationTableResults kind="preflight" complete={false} blockersOnly
       rows={completedPreflight.blockers.map(table => ({ name: metadataSyncTableName(table), outcome: 'fail', finding: metadataSyncBlockerFinding(table),
         details: table.error ? `Fabric error: ${table.error.errorCode}. ${table.correctiveAction ? table.error.message : 'No corrective action was returned by Fabric. Review supported remediation guidance.'}` : undefined }))}
@@ -211,7 +223,7 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
       <ul className="mt-200 list-disc pl-400">{missing.map(table => <li key={table.name} className="break-all">{table.name}</li>)}</ul>
     </details>}
     {kind === 'preflight' && !attempt && plan.preflightEvidence && <p className="text-200 text-muted-foreground">Previous readiness evidence is retained in the migration record. It is not a completed API assessment.</p>}
-    <MigrationApiTrace id={traceId} detailsRef={trace} plan={plan} kind={kind} attempt={attempt} />
+    {!validation && <MigrationApiTrace plan={plan} kind={kind} attempt={attempt} contextVisible />}
   </div>;
 }
 

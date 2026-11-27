@@ -28,8 +28,9 @@ import { getDiscoveryRun, InventoryRemovalError, removeInventoryItem, resolvedRe
 import { RemoveInventoryItem } from '@/components/RemoveInventoryItem';
 import {
   canRegister, canUpgrade, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps, upgradeOperationState, upgradeResultsComplete,
-  type MigrationEvent, type MigrationPlan,
+  recordOperatorValidation, validationState, type MigrationEvent, type MigrationPlan, type OperatorCheckId,
 } from '@/lib/migration';
+import { getRayfinClient } from '@/lib/rayfin-client';
 import { listMigrations, loadMigration, saveMigration, type MigrationDocument } from '@/services/migration-store';
 import type { InventoryEndpoint } from '@/lib/inventory';
 import { applyAssessment, runMigrationAssessment } from '@/services/migration-assessment';
@@ -110,6 +111,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     && plan.tables.every(table => table.version === 'V2' && !table.finding));
   const gates = [Boolean(plan.versionAttempt?.state === 'Succeeded' && migrationChecks[0]),
     Boolean(plan.preflightResult && migrationChecks[1]), confirmedUpgrade, false, confirmedUpgrade && migrationChecks[3]];
+  const validation = validationState(plan);
   const workspaceOnly = plan.kind === 'workspace';
   const itemName = plan.name || (workspaceOnly ? plan.workspaceId : plan.endpointId) || (workspaceOnly ? 'New workspace' : 'New endpoint');
   const itemContext = useMemo(() => {
@@ -328,6 +330,36 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     } finally { writing.current = false; setBusy(false); }
   }, [saveState, plan, events, selected, details, step, activityNote, discovery, page]);
 
+  async function recordValidation(id: OperatorCheckId, confirmed: boolean, evidence: string, notes: string) {
+    if (busy || writing.current || dirty || saveState === 'failed') {
+      setError('Validation evidence was not saved. Finish the active operation or resolve unsaved edits before continuing.');
+      return false;
+    }
+    writing.current = true;
+    setAutoSaveRequested(false); setBusy(true); setError(''); setNotice('');
+    let savingEvidence = false;
+    try {
+      const client = await getRayfinClient();
+      const session = client.auth.getSession();
+      if (!session.isAuthenticated || !session.user) throw new Error('Sign in before recording operator evidence.');
+      const at = new Date().toISOString();
+      const nextPlan = recordOperatorValidation(plan, id, confirmed, evidence, notes, session.user.id, at);
+      const nextEvents = [...events, { at, action: confirmed ? 'Operator validation recorded' : 'Operator validation reopened',
+        detail: `${id}; operator ${session.user.id}; upgrade result ${plan.upgradeAttempt?.observedAt}; evidence: ${evidence.trim()}; notes: ${notes.trim()}. Operator-reported, not API verification. Changes to prerequisites reset dependent acceptance and pipeline confirmations.` }];
+      setSaveState('saving'); savingEvidence = true;
+      const saved = await saveMigration({ plan: nextPlan, events: nextEvents }, selected);
+      setPlan(nextPlan); setEvents(nextEvents); setSelected(saved);
+      setRecords(current => [saved, ...current.filter(record => record.id !== saved.id)]);
+      setDirty(false); setSaveState('saved');
+      setNotice('Operator evidence saved. API verification and external acceptance are not performed by this action.');
+      return true;
+    } catch (cause) {
+      if (savingEvidence) setSaveState('failed');
+      setError(`Validation evidence was not confirmed as saved${savingEvidence ? ' or its outcome is uncertain' : ''}. ${message(cause)} ${savingEvidence ? 'Your form entries are retained. Reload inventory and review saved evidence before continuing.' : 'Review the prerequisites and retry.'}`);
+      return false;
+    } finally { writing.current = false; setBusy(false); }
+  }
+
   async function continueRegistration() {
     if (!canRegister(plan) || busy || writing.current || saveState === 'failed') return;
     const destination = registrationDestination;
@@ -440,6 +472,28 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     blocked: busy || dirty || saveState === 'failed' || Boolean(removalTarget) || versionActive || ['Running', 'Unknown'].includes(plan.operation),
     onPoll: async operationId => (await executeAssessment('preflight', operationId)).ok,
   });
+  const upgradePolling = useAssessmentPolling({
+    attempt: plan.upgradeAttempt,
+    enabled: page === 'detail' && !workspaceOnly && Boolean(selected),
+    blocked: busy || dirty || saveState === 'failed' || Boolean(removalTarget) || versionActive,
+    onPoll: async operationId => (await executeAssessment('upgrade', operationId)).ok,
+  });
+  const stepEvidence = [
+    gates[0] ? `${plan.version} at last check` : undefined,
+    plan.preflightAttempt?.state === 'Succeeded' && plan.preflightResult
+      ? plan.preflightResult.evaluatedTableCount === 0 ? 'No tables evaluated'
+        : `${plan.preflightResult.eligibleTableCount}/${plan.preflightResult.evaluatedTableCount} eligible${plan.upgradeAttempt && Date.parse(plan.preflightAt) <= Date.parse(plan.upgradeAttempt.requestedAt) ? ' · Before upgrade' : ''}`
+      : undefined,
+    confirmedUpgrade && plan.upgradeResult ? `${plan.upgradeResult.tableStatuses.length}/${plan.upgradeResult.tableStatuses.length} V2 results`
+      : plan.upgradeAttempt?.state === 'Pending' ? 'In progress'
+        : plan.upgradeResult && plan.upgradeAttempt?.state === 'Succeeded'
+          ? metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'PartiallySucceeded' ? 'Partial results received'
+            : metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Failed' ? 'Failed' : 'Coverage unresolved'
+          : plan.upgradeAttempt ? 'Outcome unresolved' : undefined,
+    validation.complete && validation.checks.some(check => check.id === 'tables' && check.confirmed) ? 'Operator review recorded'
+      : plan.upgradeResult ? plan.upgradeAttempt?.state === 'Succeeded' ? 'Results received' : 'Earlier results retained' : undefined,
+    validation.manualCount ? `${validation.manualCount}/4 operator checks recorded` : 'External checks required',
+  ];
   async function checkInventoryVersion(row: InventoryEndpoint, operationId = '', uncheckedOnly = false): Promise<VersionCheckOutcome> {
     if (busy || writing.current || saveState === 'failed') return { ok: false, stop: true, message: 'Another operation is active or a failed save requires review.' };
     writing.current = true; setBusy(true); setInventoryChecking(row.key); setError('');
@@ -632,7 +686,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           {editing && (page === 'register' || (page === 'detail' && (details || detailTab === 'migration'))) && <section ref={editor} id="item-detail-panel" role={page === 'detail' ? 'tabpanel' : undefined} aria-labelledby={page === 'detail' ? `item-${detailTab}-tab` : undefined} className={card}>
             {!workspaceOnly && !details && <div className="z-20 rounded-t-2xl bg-card lg:sticky lg:top-0 lg:shadow-sm">
               <MigrationContext key={`${plan.workspaceId}/${plan.endpointId}`} workspaceName={workflowWorkspaceName} workspaceId={plan.workspaceId} endpointName={workflowEndpointName} endpointId={plan.endpointId} />
-              <nav aria-label="Migration steps" className="grid grid-cols-2 border-b border-border bg-background lg:grid-cols-5">{steps.map((item, index) => <button key={item.title} onClick={() => setStep(index)} aria-current={step === index ? 'step' : undefined} className={`flex items-center gap-200 border-b-2 p-400 text-left motion-safe:transition-colors motion-safe:duration-150 ${step === index ? 'border-primary bg-accent/50' : 'border-transparent hover:bg-muted'}`}><span className={`flex h-600 w-600 shrink-0 items-center justify-center rounded-full text-200 ${gates[index] ? 'bg-primary text-primary-foreground' : step === index ? 'border border-primary text-primary' : 'border border-border text-muted-foreground'}`}>{gates[index] ? <Check aria-label="Evidence confirmed" className="icon-size-100" /> : index + 1}</span><span className="text-200 font-medium">{item.title}{index === 3 && plan.upgradeResult && <span className="block text-200 font-normal text-metadata-foreground">Results received</span>}</span></button>)}</nav>
+              <nav aria-label="Migration steps" className="grid grid-cols-2 border-b border-border bg-background lg:grid-cols-5">{steps.map((item, index) => <button key={item.title} onClick={() => setStep(index)} aria-current={step === index ? 'step' : undefined} className={`flex items-center gap-200 border-b-2 p-400 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:outline-ring ${step === index ? 'border-primary bg-accent/50' : 'border-transparent hover:bg-muted'}`}><span className={`flex h-600 w-600 shrink-0 items-center justify-center rounded-full text-200 ${gates[index] ? 'bg-primary text-primary-foreground' : step === index ? 'border border-primary text-primary' : 'border border-input bg-card text-foreground'}`}>{gates[index] ? <Check aria-label="Evidence confirmed" className="icon-size-100" /> : index + 1}</span><span className="min-w-0 text-200 font-medium">{item.title}{stepEvidence[index] && <span className="block text-200 font-normal text-metadata-foreground">{stepEvidence[index]}</span>}</span></button>)}</nav>
             </div>}
             <fieldset disabled={busy} className="min-w-0 space-y-500 p-500 md:p-600"
               onBlur={event => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) requestAutoSave(); }}
@@ -664,15 +718,16 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 onPreflight={() => setStep(1)} onResults={() => setStep(3)} onValidate={() => setStep(4)}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)} />}
               {!details && step >= 2 && <MigrationExecution plan={plan} stage={step === 2 ? 'upgrade' : step === 3 ? 'results' : 'validation'}
-                busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'}
+                busy={busy} blocked={saveState === 'failed' || dirty} saving={saveState === 'saving'}
+                polling={upgradePolling}
+                onRecordValidation={recordValidation}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId)}
                 onPreflight={() => setStep(1)}
                 onVersion={() => setStep(0)}
                 onUpgrade={() => setStep(2)}
                 onResults={() => setStep(3)} onValidate={() => setStep(4)}
-                versionResult={step === 4 ? <MigrationAssessment plan={plan} kind="version" busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'} actionLabel="Recheck endpoint"
-                  primaryAction={!plan.upgradeAttempt || plan.version !== 'V2' || !(Date.parse(plan.versionCheckedAt) >= Date.parse(plan.upgradeAttempt.observedAt))}
-                  secondaryAction={<button className="min-h-control rounded-lg px-300 text-200 font-medium text-primary hover:bg-accent" onClick={() => setStep(3)}>Review upgrade results</button>}
+                versionResult={step === 4 ? <MigrationAssessment plan={plan} kind="version" busy={busy} blocked={saveState === 'failed'} saving={saveState === 'saving'} validation
+                  onValidate={() => { const checklist = document.getElementById('required-validation-checks'); checklist?.focus(); checklist?.scrollIntoView({ block: 'start' }); }}
                   onRun={(kind, operationId) => void executeAssessment(kind, operationId)} /> : undefined} />}
               </div>
             </fieldset>
@@ -703,11 +758,10 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
               {saveState === 'saving' ? <LoaderCircle className="icon-size-100 animate-spin" /> : !dirty && (selected || saveState === 'saved') ? <Check className="icon-size-100" /> : null}
               {saveState === 'saving' ? 'Saving...' : saveState === 'failed' ? 'Not saved - review the error above' : dirty ? 'Unsaved changes' : selected || saveState === 'saved' ? 'Saved' : 'Changes save automatically on blur'}
             </div>}
-            {!workspaceOnly && !details && <div className="flex flex-wrap items-center justify-between gap-300 rounded-b-2xl border-t border-border bg-background p-400"><div className="text-200 text-muted-foreground"><p>{gates.slice(0, 3).filter(Boolean).length} of 3 API checkpoints confirmed</p><p className="mt-100">API results do not confirm human review or external validation.</p><p id="workflow-navigation-hint" className="sr-only">Navigation only; no API requests or verification.</p></div><div className="flex flex-wrap items-center gap-300">
-              <button className={`${button} disabled:opacity-50`} aria-describedby="workflow-navigation-hint" onClick={() => setStep(current => Math.max(0, current - 1))} disabled={step === 0}><ArrowLeft className="icon-size-200" />Previous step</button>
-              {step < steps.length - 1 && <button className={`${button} disabled:cursor-not-allowed disabled:opacity-50`} aria-describedby="workflow-navigation-hint"
-                onClick={() => setStep(current => Math.min(current + 1, steps.length - 1))}>{['View preflight', 'View upgrade', 'View upgrade results', 'View validation'][step]} <ArrowRight className="icon-size-200" /></button>}
-            </div></div>}
+            {!workspaceOnly && !details && <div className="rounded-b-2xl border-t border-border bg-background p-400 text-200 text-muted-foreground">
+              <p>API evidence: {gates.slice(0, 3).filter(Boolean).length} of 3 checkpoints confirmed.</p>
+              <p className="mt-100">{validation.manualCount === 4 ? 'Operator checks recorded. External acceptance and pipeline changes are not automated.' : 'Table review and external validation are still required.'}</p>
+            </div>}
           </section>}
         </>}
       </main>
