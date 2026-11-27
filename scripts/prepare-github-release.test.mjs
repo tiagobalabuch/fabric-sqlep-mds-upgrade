@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { run } from './deploy.mjs';
 import { prepareGitHubRelease } from './prepare-github-release.mjs';
 
-const version = '2026.11.16-r12';
+const version = '2026.11.30';
 const tag = `v${version}`;
 
 async function fixture(t) {
@@ -14,8 +14,8 @@ async function fixture(t) {
   t.after(() => rm(cwd, { recursive: true, force: true }));
   for (const directory of ['scripts', 'rayfin']) await mkdir(path.join(cwd, directory));
   const files = {
-    'app-release.json': JSON.stringify({ version, releasedAt: '2026-11-17', notes: ['Simplified installation.'] }),
-    'CHANGELOG.md': `# Changelog\n\n## [Unreleased]\n\n- Future work.\n\n## [${version}](https://github.com/example/md-synclens/compare/v2026.11.16-r11...${tag}) - 2026-11-17\n\n### Added\n\n- Generated installation changes.\n\n### Deployment notes\n\nReview schema changes.\n\n## [2026.11.16-r11] - 2026-11-16\n\n### Fixed\n\n- Older changes.\n`,
+    'app-release.json': JSON.stringify({ version, releasedAt: '2026-11-30', notes: ['Simplified installation.'] }),
+    'CHANGELOG.md': `# Changelog\n\n## [Unreleased]\n\n- Future work.\n\n## [${version}](https://github.com/example/md-synclens/compare/v2026.11.16-r11...${tag}) - 2026-11-30\n\n### Added\n\n- Generated installation changes.\n\n### Deployment notes\n\nReview schema changes.\n\n## [2026.11.16-r11] - 2026-11-16\n\n### Fixed\n\n- Older changes.\n`,
     'package.json': '{}',
     'package-lock.json': JSON.stringify({ packages: { 'node_modules/@microsoft/rayfin-cli': { version: '1.36.2' } } }),
     'rayfin-template.yml': 'apiVersion: v1\nentries:\n  - path: .\n',

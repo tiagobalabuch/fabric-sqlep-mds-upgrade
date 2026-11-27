@@ -3,7 +3,8 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-This project uses date-based versions (`YYYY.MM.DD-rN`), not Semantic Versioning.
+This project uses weekly date-based versions (`YYYY.MM.DD`), not Semantic Versioning.
+The date identifies Monday in UTC. Additional releases that week use `-r1`, `-r2`, and so on.
 
 ## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.16-r23...HEAD)
 

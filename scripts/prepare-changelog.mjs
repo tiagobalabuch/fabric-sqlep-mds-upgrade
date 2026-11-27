@@ -4,7 +4,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const releaseTag = /^v\d{4}\.\d{2}\.\d{2}-r[1-9]\d*$/;
+const releaseTag = /^v\d{4}\.\d{2}\.\d{2}(?:-r[1-9]\d*)?$/;
 const heading = /^## \[([^\]\r\n]+)\][^\r\n]*$/gm;
 const generatedStart = '<!-- generated-commits:start -->';
 const generatedEnd = '<!-- generated-commits:end -->';
@@ -14,7 +14,8 @@ const introduction = `# Changelog
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-This project uses date-based versions (\`YYYY.MM.DD-rN\`), not Semantic Versioning.
+This project uses weekly date-based versions (\`YYYY.MM.DD\`), not Semantic Versioning.
+The date identifies Monday in UTC. Additional releases that week use \`-r1\`, \`-r2\`, and so on.
 `;
 
 export function changelogEntry(source, version) {
@@ -63,7 +64,7 @@ export async function prepareChangelog({ cwd = root } = {}) {
   const release = JSON.parse(await readFile(path.join(cwd, 'app-release.json'), 'utf8'));
   if (!releaseTag.test(`v${release.version}`) ||
       !/^\d{4}-\d{2}-\d{2}$/.test(release.releasedAt ?? '')) {
-    throw new Error('Expected release version YYYY.MM.DD-rN and releasedAt YYYY-MM-DD.');
+    throw new Error('Expected release version YYYY.MM.DD with an optional -rN revision and releasedAt YYYY-MM-DD.');
   }
   if ((await git(['rev-parse', '--is-shallow-repository'])).trim() === 'true') {
     throw new Error('Changelog generation requires full history. Run git fetch --unshallow --tags first.');

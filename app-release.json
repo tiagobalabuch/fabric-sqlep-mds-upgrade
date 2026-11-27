@@ -1,7 +1,9 @@
 {
-  "version": "2026.11.23-r35",
-  "releasedAt": "2026-11-27",
+  "version": "2026.11.30",
+  "releasedAt": "2026-11-30",
   "notes": [
+    "Separated technical migration completion from optional operational acceptance: post-upgrade version and expected table outcomes automatically determine complete, partial, failed, or unconfirmed status, with Results, Operational follow-up, SQL monitoring, and API details tabs.",
+    "Deduplicated workspace filter targets without changing saved registrations, removed unused starter screens and component-generator scaffolding, and pruned unused frontend dependencies.",
     "Tightened migration cards into compact state-and-action panels, moved successful HTTP/timestamp telemetry into collapsed traces, made saved-preflight navigation contextual, and removed repeated success summaries and footer disclaimers while retaining actionable failures, retry countdowns, and save errors.",
     "Sharpened whole-endpoint upgrade consent with explicit preflight/permissions/window/recovery confirmation, copyable target details, and a Start upgrade action; kept automated readiness checks, required-table coverage gates, and external acceptance unchanged.",
     "Simplified migration to four steps with chained read-only readiness checks, automatic saved post-upgrade version verification, bounded retry-aware tracking, and a combined results/operational follow-up screen that preserves explicit upgrade confirmation and external acceptance.",

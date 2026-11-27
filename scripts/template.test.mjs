@@ -114,7 +114,7 @@ test('Git-backed template scaffolds a new identity without copying local state o
     assert.match(ignore, /local\.settings\.json/);
     if (!externalTemplate) {
       const release = JSON.parse(await readFile(path.join(source, 'app-release.json'), 'utf8'));
-      const nextVersion = release.version.replace(/-r(\d+)$/, (_, revision) => `-r${Number(revision) + 1}`);
+      const nextVersion = release.version.replace(/(?:-r(\d+))?$/, (_, revision) => `-r${Number(revision ?? 0) + 1}`);
       await git(['-c', 'tag.gpgsign=false', 'tag', `v${release.version}`]);
       await writeFile(path.join(source, 'app-release.json'), JSON.stringify({ ...release, version: nextVersion }));
       await git(['add', 'app-release.json']);

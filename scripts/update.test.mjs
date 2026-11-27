@@ -17,7 +17,9 @@ const target = {
 const config = 'id: md-synclens\nname: md-synclens\nservices:\n  data:\n    enabled: true\n' +
   '    dialect: mssql\n  auth:\n    allowedRedirectUris:\n      - http://localhost:5173\n';
 
-async function fixture(t, changes = {}, legacy = false) {
+async function fixture(t, changes = {}, legacy = false, {
+  from = '2026.11.16-r13', to = '2026.11.16-r14',
+} = {}) {
   const temp = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-update-test-'));
   t.after(() => rm(temp, { recursive: true, force: true }));
   const source = path.join(temp, 'source');
@@ -26,7 +28,7 @@ async function fixture(t, changes = {}, legacy = false) {
   const files = {
     'package.json': JSON.stringify({ name: 'md-synclens', scripts: legacy ? {} : { update: 'node scripts/update.mjs' } }),
     'package-lock.json': '{"packages":{}}',
-    'app-release.json': JSON.stringify({ version: '2026.11.16-r13', notes: ['Old release'] }),
+    'app-release.json': JSON.stringify({ version: from, notes: ['Old release'] }),
     'rayfin/rayfin.yml': config,
     'packages/data/src/Record.ts': '@role("owner") class Record {}',
     'packages/shared/src/index.ts': 'export {};',
@@ -52,7 +54,7 @@ async function fixture(t, changes = {}, legacy = false) {
   await git(['init']);
   await git(['add', '.']);
   await commit();
-  await git(['-c', 'tag.gpgsign=false', 'tag', 'v2026.11.16-r13']);
+  await git(['-c', 'tag.gpgsign=false', 'tag', `v${from}`]);
   await cp(source, cwd, { recursive: true, filter: file => path.basename(file) !== '.git' });
   await symlink(path.join(root, 'node_modules'), path.join(cwd, 'node_modules'), 'junction');
   const customerConfig = config.replaceAll('md-synclens', 'customer-project')
@@ -66,7 +68,7 @@ async function fixture(t, changes = {}, legacy = false) {
   await writeFile(path.join(cwd, 'rayfin', '.env.secrets'), 'PRIVATE=fixture-only');
   await writeFile(path.join(cwd, '.npmrc'), 'registry=https://registry.npmjs.org');
   await writeFile(path.join(source, 'app-release.json'),
-    JSON.stringify({ version: '2026.11.16-r14', notes: ['A new frontend.'] }));
+    JSON.stringify({ version: to, notes: ['A new frontend.'] }));
   await writeFile(path.join(source, 'packages', 'frontend', 'src', 'App.tsx'), 'new frontend');
   if (legacy) {
     await writeFile(path.join(source, 'scripts', 'update.mjs'), 'new updater');
@@ -80,8 +82,8 @@ async function fixture(t, changes = {}, legacy = false) {
   }
   await git(['add', '.']);
   await commit();
-  await git(['-c', 'tag.gpgsign=false', 'tag', 'v2026.11.16-r14']);
-  const options = { cwd, tag: 'v2026.11.16-r14', repositoryUrl: pathToFileURL(source).href, log: () => {} };
+  await git(['-c', 'tag.gpgsign=false', 'tag', `v${to}`]);
+  const options = { cwd, tag: `v${to}`, repositoryUrl: pathToFileURL(source).href, log: () => {} };
   return { temp, cwd, options, customerConfig };
 }
 
@@ -163,7 +165,7 @@ test('prepares clean release separately and preserves identity, settings, and or
     },
   });
   assert.deepEqual(questions, [
-    'Release tag to install (vYYYY.MM.DD-rN): ', 'Update this existing app? [y/N]: ',
+    'Release tag to install (vYYYY.MM.DD or vYYYY.MM.DD-rN): ', 'Update this existing app? [y/N]: ',
     'Existing data and access checks passed? [y/N]: ',
   ]);
   assert.equal(writes, 1);
@@ -171,6 +173,33 @@ test('prepares clean release separately and preserves identity, settings, and or
   assert.equal(verification.verification, 'operator-confirmed');
   assert.equal(verification.version, '2026.11.16-r14');
   assert.equal(await readFile(path.join(h.cwd, 'packages', 'frontend', 'src', 'App.tsx'), 'utf8'), 'old frontend');
+});
+
+test('orders weekly base releases and revisions while retaining legacy update support', async (t) => {
+  for (const [from, to] of [
+    ['2026.11.23-r36', '2026.11.30'],
+    ['2026.11.30', '2026.11.30-r1'],
+    ['2026.11.30-r1', '2026.11.30-r2'],
+    ['2026.11.30-r2', '2026.12.07'],
+  ]) {
+    const h = await fixture(t, {}, false, { from, to });
+    const result = await prepareUpdate(h.options);
+    assert.equal(result.version, to);
+    assert.deepEqual(result.target, target);
+    assert.equal(JSON.parse(await readFile(path.join(h.cwd, 'app-release.json'))).version, from);
+    await assert.rejects(prepareUpdate({ ...h.options, tag: `v${from}` }), /newer release/);
+  }
+});
+
+test('rejects malformed revisions, invalid weeks, and revision-to-base downgrades before cloning', async (t) => {
+  const h = await fixture(t, {}, false, { from: '2026.11.30-r1', to: '2026.12.07' });
+  const options = { ...h.options, execute: async () => assert.fail('Invalid version must not clone source') };
+  for (const tag of ['v2026.11.30-r0', 'v2026.11.30-r', 'v2026.12.01', 'v2026.02.30']) {
+    await assert.rejects(prepareUpdate({ ...options, tag }), /Expected a release version/);
+  }
+  for (const tag of ['v2026.11.30', 'v2026.11.23-r999']) {
+    await assert.rejects(prepareUpdate({ ...options, tag }), /newer release/);
+  }
 });
 
 test('blocks local customizations, missing deployment identity, and downgrades before preparing output', async (t) => {

@@ -31,14 +31,15 @@ test('release config removes deployed origins and preserves local redirects and 
   assert.throws(() => cleanRedirects('services: {}'), /Cannot locate/);
 });
 
-test('source archive uses committed files only, sanitizes configuration, and has a matching checksum', async () => {
+for (const version of ['2026.11.16-r11', '2026.11.30']) test(
+  `source archive for ${version} uses committed files, sanitizes configuration, and has a matching checksum`, async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-package-test-'));
   const output = path.join(cwd, 'output');
   const git = (args) => run('git', args, { cwd, capture: true });
   try {
     await mkdir(path.join(cwd, 'rayfin'));
     await mkdir(path.join(cwd, 'scripts'));
-    await writeFile(path.join(cwd, 'app-release.json'), JSON.stringify({ version: '2026.11.16-r11' }));
+    await writeFile(path.join(cwd, 'app-release.json'), JSON.stringify({ version }));
     await writeFile(path.join(cwd, 'package.json'), '{}');
     await writeFile(path.join(cwd, 'CHANGELOG.md'), '# Committed release history\n');
     await writeFile(path.join(cwd, 'package-lock.json'), '{}');
@@ -53,14 +54,14 @@ test('source archive uses committed files only, sanitizes configuration, and has
     await git(['-c', 'user.name=Release Test', '-c', 'user.email=test@example.test',
       '-c', 'commit.gpgsign=false', 'commit', '-m', 'fixture']);
     await writeFile(path.join(cwd, 'scripts', 'deploy.mjs'), 'uncommitted change');
-    await assert.rejects(packageRelease({ cwd, output, tag: 'v2026.11.16-r12' }), /Release tag must match/);
-    const archive = await packageRelease({ cwd, output });
+    await assert.rejects(packageRelease({ cwd, output, tag: 'v2026.12.07' }), /Release tag must match/);
+    const archive = await packageRelease({ cwd, output, tag: `v${version}` });
     const checksum = await readFile(`${archive}.sha256`, 'utf8');
     assert.equal(checksum.split(' ')[0], createHash('sha256').update(await readFile(archive)).digest('hex'));
     const extracted = path.join(cwd, 'extracted');
     await mkdir(extracted);
     await run('tar', ['-xzf', archive, '-C', extracted], { cwd });
-    const source = path.join(extracted, 'MD-SyncLens-2026.11.16-r11');
+    const source = path.join(extracted, `MD-SyncLens-${version}`);
     assert.equal(await readFile(path.join(source, 'scripts', 'deploy.mjs'), 'utf8'), 'committed installer');
     assert.equal((await readFile(path.join(source, 'CHANGELOG.md'), 'utf8')).trim(), '# Committed release history');
     assert.doesNotMatch(await readFile(path.join(source, 'rayfin', 'rayfin.yml'), 'utf8'), /source.fabricapps.net/);

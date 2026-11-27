@@ -4,18 +4,18 @@ One authorized person deploys the app to a Fabric workspace and shares its link.
 Everyone else opens that link and signs in; they do not install a separate copy.
 
 **Starting from scratch?** The [README](../README.md#install-the-app) contains
-the complete download, installation, and update commands. This page is the
-operator's checklist once the app folder is on your computer.
+the recommended release installation steps and release update entry point.
+This page is the operator's checklist once the app folder is on your computer.
 
 ## Before you deploy
 
-- Use **Node.js 24 LTS** with npm, Git, and an interactive terminal.
+- Use **Node.js 24 LTS** with npm and an interactive terminal.
+  Git is needed for cloning and automatic updates, not release-archive installation.
   Windows users can use PowerShell; macOS users can use the built-in Terminal.
   PowerShell is not required on macOS.
 - Have your tenant ID and hosting workspace ID ready.
 - Confirm the hosting workspace has assigned Fabric capacity, you have
   Contributor/Admin access, and **Fabric Apps (preview)** is enabled.
-- Confirm approved access to the repository and dependency feed.
 - Sign in as the intended owner. **Fabric requests, including upgrades, use that
   owner's identity, not each viewer's.** Share only with users authorized to use
   that access.
@@ -132,18 +132,19 @@ The hosting workspace does not limit discovery to that workspace.
 | --- | --- |
 | Unsupported Node version or command not found | Install Node.js 24 LTS with npm and Git, then reopen the terminal. |
 | npm cannot find the app | Open the folder containing `package.json`. Run the installer in an interactive terminal. |
-| Release lookup returns 404 or template download fails | Use the [authenticated GitHub access steps](../README.md#github-access-and-release-lookup). Private repositories return 404 to anonymous API requests; check account/repository access before concluding that no release exists. Do not substitute an untested branch. |
-| Package download returns 401, 403, or 404 | Ask your platform administrator for [package-feed access](#package-feed-access). |
+| Release lookup returns 404 or source download fails | Check the repository URL and exact published tag. Use a published release for normal installation; [cloning main](../README.md#alternative-clone-or-fork) is a development option. |
+| Package download fails | Inspect npm's error and the reported download URL; see [dependency download errors](#dependency-download-errors). |
 | Fabric sign-in or deployment is denied | Check the tenant/account, workspace role, assigned capacity, and Fabric Apps enablement. |
 | Discovery reports permission findings | Review [permissions](#permissions). Acknowledging a finding does not fix access. |
 | A check or deployment fails | Keep the printed error and diagnostic log privately. Fix the cause before retrying; do not skip checks. |
 
-### Package-feed access
+### Dependency download errors
 
-Dependencies include locked downloads from `ms-feed-25.pkgs.visualstudio.com`.
-Changing the default npm registry does not redirect those URLs. Ask your
-package/platform administrator for an approved access procedure.
-Never put tokens in commands, chat, or committed files, or change versions to bypass access.
+The installer uses `npm ci`, which downloads the versions and URLs recorded in
+`package-lock.json`. If a download fails, check the reported URL, package
+availability, and network/proxy settings. A download error alone does not
+establish that private feed access is required. Keep credentials out of commands,
+chat, and committed files.
 
 ## Optional setup routes
 

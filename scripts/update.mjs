@@ -25,13 +25,13 @@ const normalizedFunctionMetadata = value => JSON.parse(value.toString('utf8'), (
       key === 'scriptFile' ? entry.replaceAll('\\', '/') : entry);
 
 function versionOrder(version) {
-  const match = /^(\d{4})\.(\d{2})\.(\d{2})-r([1-9]\d*)$/.exec(version ?? '');
+  const match = /^(\d{4})\.(\d{2})\.(\d{2})(?:-r([1-9]\d*))?$/.exec(version ?? '');
   const date = match && new Date(`${match[1]}-${match[2]}-${match[3]}T00:00:00Z`);
   if (!match || !Number.isFinite(date.getTime()) || date.getUTCDay() !== 1 ||
       date.toISOString().slice(0, 10) !== version.slice(0, 10).replaceAll('.', '-')) {
-    throw new Error('Expected a release version YYYY.MM.DD-rN with a valid Monday date.');
+    throw new Error('Expected a release version YYYY.MM.DD with an optional -rN revision and a valid Monday date.');
   }
-  return [date.getTime(), Number(match[4])];
+  return [date.getTime(), Number(match[4] ?? 0)];
 }
 
 async function sourceFiles(directory, prefix = '') {
@@ -66,7 +66,7 @@ export async function prepareUpdate({
 } = {}) {
   const current = await json(cwd, 'app-release.json');
   const from = versionOrder(current.version);
-  if (typeof tag !== 'string' || !tag.startsWith('v')) throw new Error('Copy the exact vYYYY.MM.DD-rN tag from a release.');
+  if (typeof tag !== 'string' || !tag.startsWith('v')) throw new Error('Copy the exact vYYYY.MM.DD tag, with an optional -rN revision, from a release.');
   const to = versionOrder(tag.slice(1));
   if (to[0] < from[0] || (to[0] === from[0] && to[1] <= from[1])) {
     throw new Error('Select a newer release. Downgrades and same-version updates are blocked.');
@@ -198,7 +198,7 @@ export async function update({
     throw new Error('Updates require Node.js 24 LTS. Use npm exec --yes --package=node@24 -- node scripts/update.mjs');
   }
   log('Choose a release from https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest');
-  const tag = (await ask('Release tag to install (vYYYY.MM.DD-rN): ')).trim();
+  const tag = (await ask('Release tag to install (vYYYY.MM.DD or vYYYY.MM.DD-rN): ')).trim();
   const prepared = await prepare({ cwd, tag, execute, log });
   log(`Prepared private update folder: ${prepared.destination}\nOriginal installation is unchanged.`);
   log(`Existing workspace: ${prepared.target.fabricWorkspaceId}\nExisting app: ${prepared.target.rayfinItemId}`);

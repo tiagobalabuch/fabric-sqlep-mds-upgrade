@@ -37,8 +37,8 @@ export function cleanRedirects(source) {
 
 export async function readRelease(cwd = root) {
   const release = JSON.parse(await run('git', ['show', 'HEAD:app-release.json'], { cwd, capture: true }));
-  if (typeof release.version !== 'string' || !/^[0-9]{4}\.[0-9]{2}\.[0-9]{2}-r[1-9][0-9]*$/.test(release.version)) {
-    throw new Error('Expected app-release.json version YYYY.MM.DD-rN.');
+  if (typeof release.version !== 'string' || !/^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(?:-r[1-9][0-9]*)?$/.test(release.version)) {
+    throw new Error('Expected app-release.json version YYYY.MM.DD with an optional -rN revision.');
   }
   return release;
 }

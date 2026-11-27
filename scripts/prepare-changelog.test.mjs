@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
 import { changelogEntry, commitReleaseChangelog, prepareChangelog } from './prepare-changelog.mjs';
 
-async function fixture(t) {
+async function fixture(t, version = '2026.11.16-r15', releasedAt = '2026-11-17') {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-changelog-test-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const git = (args) => run('git', args, { cwd, capture: true });
@@ -20,7 +20,7 @@ async function fixture(t) {
     await git(['commit', '--allow-empty', '-m', subject]);
   };
   await writeFile(path.join(cwd, 'app-release.json'), JSON.stringify({
-    version: '2026.11.16-r15', releasedAt: '2026-11-17', notes: ['App summary stays unchanged.'],
+    version, releasedAt, notes: ['App summary stays unchanged.'],
   }));
   await commit('Initial implementation');
   return { cwd, git, commit, file: path.join(cwd, 'CHANGELOG.md') };
@@ -58,6 +58,28 @@ test('uses all commits since the nearest release tag, preserves history and manu
   assert.match(source, /Preserve interrupted cleanup/);
   assert.ok(source.includes(history));
   assert.equal(await readFile(path.join(h.cwd, 'app-release.json'), 'utf8'), metadata);
+});
+
+test('generates an unsuffixed release and recognizes its tag as the previous release for r1', async (t) => {
+  const h = await fixture(t, '2026.11.30', '2026-11-30');
+  const initial = await prepareChangelog({ cwd: h.cwd });
+  assert.equal(initial.version, '2026.11.30');
+  assert.equal(initial.previous, undefined);
+  const entry = changelogEntry(await readFile(h.file, 'utf8'), '2026.11.30').text;
+  assert.match(entry, /releases\/tag\/v2026\.11\.30/);
+  await h.commit('chore: prepare weekly release');
+  await h.git(['tag', 'v2026.11.30']);
+  await assert.rejects(prepareChangelog({ cwd: h.cwd }), /already has a release tag/);
+  await writeFile(path.join(h.cwd, 'app-release.json'), JSON.stringify({
+    version: '2026.11.30-r1', releasedAt: '2026-11-30', notes: ['First additional release.'],
+  }));
+  await h.commit('fix: preserve weekly release history');
+  const revision = await prepareChangelog({ cwd: h.cwd });
+  assert.equal(revision.previous, 'v2026.11.30');
+  assert.equal(revision.count, 1);
+  const source = await readFile(h.file, 'utf8');
+  assert.match(source, /compare\/v2026\.11\.30\.\.\.v2026\.11\.30-r1/);
+  assert.equal(changelogEntry(source, '2026.11.30').text, entry);
 });
 
 test('groups notable commits, removes routine noise and duplicates, and highlights breaking changes', async (t) => {
