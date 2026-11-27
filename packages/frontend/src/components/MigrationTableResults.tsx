@@ -112,6 +112,6 @@ export function MigrationTableResults({ kind, rows, complete, onRemediation, blo
       <button className={action} disabled={currentPage === pages - 1} onClick={() => setPage(pages - 1)}>Last results</button>
     </nav>}
     {kind === 'preflight' && counts.fail > 0 && onRemediation && <button className={action} onClick={() => onRemediation('guide-blockers')}>Review common preflight blockers</button>}
-    {kind === 'upgrade' && <p className="text-200 text-muted-foreground">Endpoint version and synchronization are separate checks. V2 alone does not mean every table upgraded or is synchronizing.</p>}
+    {kind === 'upgrade' && <p className="text-200 text-muted-foreground">Every expected table needs a successful outcome. A V2 endpoint label alone is not migration completion.</p>}
   </section>;
 }

@@ -100,7 +100,7 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
   const freshV2 = validationState(plan).versionConfirmed;
   const versionNext = kind === 'version' && currentResults && !checking && (plan.version === 'V1' || plan.version === 'V2') ? {
     label: upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? 'Review upgrade status'
-      : plan.upgradeResult ? 'Review results' : plan.version === 'V1' ? plan.preflightAttempt ? 'Review preflight' : 'Continue to preflight' : 'Review synchronization',
+      : plan.upgradeResult ? 'Review results' : plan.version === 'V1' ? plan.preflightAttempt ? 'Review preflight' : 'Continue to preflight' : 'Review results',
     onContinue: upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? onUpgrade
       : plan.upgradeResult ? onResults : plan.version === 'V1' ? onPreflight : onValidate,
   } : undefined;
@@ -153,7 +153,7 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
       </section>}
       </div>
       {kind === 'version' && !currentResults && plan.version !== 'Unknown' && <p className="text-200 text-muted-foreground">Previous recorded version: {plan.version}. Not confirmed by this check.</p>}
-      {validation && freshV2 && <MigrationNextAction label="Complete validation checklist" onContinue={onValidate} disabled={busy || blocked || saving} />}
+      {validation && freshV2 && <MigrationNextAction label="Review results" onContinue={onValidate} disabled={busy || blocked || saving} />}
       {!validation && showAction && <MigrationNextAction label={versionNext?.label} onContinue={versionNext?.onContinue} disabled={busy || blocked || saving} secondaryAction={<>
         <AssessmentAction plan={plan} kind={kind} busy={busy} onRun={onRun}
           blocked={blocked || kind === 'preflight' && upgradeUnresolved} saving={saving} label={actionLabel || (currentResults && kind === 'version' ? 'Recheck version' : undefined)}

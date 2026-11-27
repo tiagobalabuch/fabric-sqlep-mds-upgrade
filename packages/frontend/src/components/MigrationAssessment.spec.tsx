@@ -72,7 +72,7 @@ describe('assessment status hierarchy', () => {
     const panel = screen.getByRole('region', { name: 'Version action panel' });
     expect(panel).not.toHaveTextContent(/HTTP 200|Last attempt|Preflight checks table readiness|V2 alone is not migration acceptance/);
     expect(within(panel).queryByRole('time')).not.toBeInTheDocument();
-    const continuation = within(panel).getByRole('button', { name: version === 'V1' ? 'Continue to preflight' : 'Review synchronization' });
+    const continuation = within(panel).getByRole('button', { name: version === 'V1' ? 'Continue to preflight' : 'Review results' });
     expect(continuation).toHaveClass('bg-primary');
     expect(within(panel).getByRole('button', { name: 'Recheck version' })).toBeVisible();
     expect(panel).toHaveClass(version === 'V1' ? 'bg-background' : 'bg-success-background/40');

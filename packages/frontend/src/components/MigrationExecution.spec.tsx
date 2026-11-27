@@ -11,7 +11,7 @@ function completedPlan(itemMigrationStatus: string): MigrationPlan {
   const tableStatuses = Array.from({ length: 36 }, (_, index) => ({
     schema: 'dbo', tableName: `Table_${index}`, syncArchitectureVersion: 'V2' as const, lastSuccessfulSyncDateTime: at, error: null,
   }));
-  return { ...plan, operation: 'Unknown',
+  const completed: MigrationPlan = { ...plan, operation: 'Unknown', version: 'V2', versionCheckedAt: at, versionEvidence: 'Version API result',
     upgradeAttempt: { kind: 'upgrade', workspaceId: plan.workspaceId, endpointId: plan.endpointId, requestedAt: at, observedAt: at,
       state: 'Succeeded', httpStatus: 200, operationId: '00000000-0000-0000-0000-000000000003', requestId: null,
       retryAfterSeconds: null, message: `Fabric outcome: ${itemMigrationStatus}` },
@@ -19,6 +19,7 @@ function completedPlan(itemMigrationStatus: string): MigrationPlan {
     preflightResult: { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] },
     tables: tableStatuses.map(table => ({ ...newTable(`dbo.${table.tableName}`), version: 'V2' })),
   };
+  return { ...completed, versionAttempt: { ...completed.upgradeAttempt!, kind: 'version', operationId: null } };
 }
 
 describe('prepared endpoint execution', () => {
@@ -37,9 +38,12 @@ describe('prepared endpoint execution', () => {
     expect(within(hero).queryByRole('time')).not.toBeInTheDocument();
     const badges = within(hero).getByRole('region', { name: 'Endpoint version result' });
     expect(badges).toHaveTextContent('V2 confirmed');
-    expect(badges).toHaveTextContent('Operational checks pending');
+    expect(hero).toHaveTextContent('Migration complete');
+    expect(hero).not.toHaveTextContent(/pending|acceptance/);
+    expect(within(hero).queryByRole('region', { name: 'Next migration action' })).not.toBeInTheDocument();
     expect(screen.queryByText('All tables upgraded')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upgraded: 36 tables' })).toBeVisible();
+    fireEvent.click(screen.getByRole('tab', { name: 'API details' }));
     const trace = screen.getByText('Endpoint version API trace', { selector: 'summary' });
     expect(trace.closest('details')).not.toHaveAttribute('open');
     fireEvent.click(trace);
@@ -93,13 +97,15 @@ describe('prepared endpoint execution', () => {
 
   it('distinguishes version API references from SQL monitoring and blocks operator confirmation without upgrade evidence', () => {
     render(<MigrationExecution plan={plan} stage="results" />);
-    expect(screen.getByText(/^Upgrade results are required before validation can complete/)).toBeVisible();
-    expect(screen.getByRole('region', { name: 'Operational checks before acceptance' })).toHaveTextContent('External check required');
-    fireEvent.click(screen.getByText('SQL monitoring tools', { selector: 'summary' }));
+    fireEvent.click(screen.getByRole('tab', { name: 'Operational follow-up' }));
+    expect(screen.getByRole('region', { name: 'Operational follow-up' })).toHaveTextContent('Optional');
+    const coverage = screen.getByRole('region', { name: 'Table results review' });
+    fireEvent.click(within(coverage).getByText(/Record evidence/, { selector: 'summary' }));
+    expect(within(coverage).getByRole('checkbox')).toBeDisabled();
+    fireEvent.click(screen.getByRole('tab', { name: 'SQL monitoring' }));
     expect(screen.getByText('SELECT * FROM sys.dm_db_external_tables_log_status;')).toBeVisible();
-    fireEvent.click(within(screen.getByRole('region', { name: 'Required table upgrade coverage' })).getByText(/Record evidence/, { selector: 'summary' }));
-    expect(within(screen.getByRole('region', { name: 'Required table upgrade coverage' })).getByRole('checkbox')).toBeDisabled();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'API details' }));
     fireEvent.click(screen.getByText('Endpoint version API trace', { selector: 'summary' }));
     expect(screen.getByLabelText(`GET https://api.fabric.microsoft.com/v1/workspaces/${plan.workspaceId}/sqlEndpoints/${plan.endpointId}/metadataSyncMigrationStatus`)).toBeVisible();
     expect(within(screen.getByText('Endpoint version API trace', { selector: 'summary' }).closest('details')!).getByText('No API attempt recorded.')).toBeVisible();
@@ -109,7 +115,7 @@ describe('prepared endpoint execution', () => {
     const upgraded = completedPlan('succeeded');
     const onRun = vi.fn(), onResults = vi.fn();
     const { rerender } = render(<MigrationExecution plan={upgraded} stage="upgrade" onRun={onRun} onResults={onResults} />);
-    expect(screen.getByText('Upgrade complete')).toBeVisible();
+    expect(screen.getByText('Table upgrade succeeded')).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Review and confirm upgrade' })).not.toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Upgrade action panel' })).toHaveClass('bg-success-background/40');
@@ -122,8 +128,9 @@ describe('prepared endpoint execution', () => {
     expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Upgraded: 36 tables' })).toBeVisible();
     expect(screen.getByLabelText('Details for dbo.Table_0')).toHaveTextContent('Metadata Sync Version: V2.');
-    fireEvent.click(within(screen.getByRole('region', { name: 'Upgrade results' })).getByRole('button', { name: 'Review operational checks' }));
-    expect(screen.getByRole('region', { name: 'Operational checks before acceptance' })).toHaveFocus();
+    expect(within(screen.getByRole('region', { name: 'Upgrade results' })).queryByRole('button')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'Operational follow-up' }));
+    expect(screen.getByRole('region', { name: 'Operational follow-up' })).toBeVisible();
     expect(onRun).not.toHaveBeenCalled();
   });
 
@@ -144,12 +151,12 @@ describe('prepared endpoint execution', () => {
     expect(screen.queryByRole('button', { name: 'Continue to validation' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Review preflight' }));
     expect(onPreflight).toHaveBeenCalledOnce();
-    view.rerender(<MigrationExecution plan={{ ...completedPlan('Succeeded'), preflightResult: { evaluatedTableCount: 37, eligibleTableCount: 37, blockers: [] } }} stage="results" onRun={onRun} onUpgrade={onUpgrade} />);
+    view.rerender(<MigrationExecution plan={{ ...completedPlan('Succeeded'), preflightResult: { evaluatedTableCount: 37, eligibleTableCount: 37, blockers: [] } }} stage="results" onRun={onRun} onPreflight={onPreflight} onUpgrade={onUpgrade} />);
     expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveClass('bg-warning-background/40');
-    expect(screen.queryByText('Upgrade complete')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Migration complete' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Continue to validation' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Review upgrade status' }));
-    expect(onUpgrade).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole('button', { name: 'Review preflight' }));
+    expect(onPreflight).toHaveBeenCalledTimes(2);
     expect(onRun).not.toHaveBeenCalled();
   });
 
@@ -162,18 +169,44 @@ describe('prepared endpoint execution', () => {
     expect(onRun).not.toHaveBeenCalled();
   });
 
-  it('surfaces post-upgrade version failures without opening diagnostics and keeps recovery secondary', () => {
+  it('surfaces post-upgrade version failures with an actionable retry, not a failed migration', () => {
     const upgraded = completedPlan('Succeeded');
     upgraded.versionAttempt = { ...upgraded.upgradeAttempt!, kind: 'version', operationId: null, state: 'Failed',
       httpStatus: 403, message: 'Fabric denied access. Verify app owner permissions.' };
     const onRun = vi.fn();
     render(<MigrationExecution plan={upgraded} stage="results" onRun={onRun} />);
-    expect(screen.getByRole('alert')).toHaveTextContent('Endpoint version not confirmed (HTTP 403). Fabric denied access.');
-    const recheck = screen.getByRole('button', { name: 'Recheck endpoint' });
-    expect(recheck).not.toHaveClass('bg-primary');
+    expect(screen.getAllByRole('alert').some(alert => alert.textContent?.includes('Endpoint version not confirmed (HTTP 403). Fabric denied access.'))).toBe(true);
+    expect(screen.getByRole('heading', { name: 'Outcome not confirmed' })).toBeVisible();
+    const recheck = screen.getByRole('button', { name: 'Retry verification' });
     expect(screen.getByText('Endpoint version API trace', { selector: 'summary' }).closest('details')).not.toHaveAttribute('open');
     fireEvent.click(recheck);
     expect(onRun).toHaveBeenCalledExactlyOnceWith('version', undefined);
+  });
+
+  it('defaults to results, supports keyboard tabs, and preserves unsaved optional notes without API calls', () => {
+    const onRun = vi.fn();
+    render(<MigrationExecution plan={completedPlan('Succeeded')} stage="results" onRun={onRun} onRecordValidation={vi.fn()} />);
+    const results = screen.getByRole('tab', { name: 'Results' });
+    expect(results).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('table')).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Operational follow-up' })).not.toBeInTheDocument();
+    fireEvent.keyDown(results, { key: 'ArrowRight' });
+    const followup = screen.getByRole('tab', { name: 'Operational follow-up' });
+    expect(followup).toHaveFocus();
+    expect(followup).toHaveAttribute('aria-selected', 'true');
+    const row = screen.getByRole('region', { name: 'Table results review' });
+    fireEvent.click(within(row).getByText(/Record evidence/, { selector: 'summary' }));
+    const notes = within(row).getByRole('textbox', { name: /Notes/ });
+    fireEvent.change(notes, { target: { value: 'Unsaved follow-up note' } });
+    fireEvent.keyDown(followup, { key: 'End' });
+    expect(screen.getByRole('tab', { name: 'API details' })).toHaveFocus();
+    expect(screen.getByText('Upgrade API trace', { selector: 'summary' })).toBeVisible();
+    fireEvent.click(followup);
+    expect(notes).toHaveValue('Unsaved follow-up note');
+    fireEvent.keyDown(followup, { key: 'Home' });
+    expect(results).toHaveFocus();
+    expect(screen.getByRole('heading', { name: 'Migration complete' })).toBeVisible();
+    expect(onRun).not.toHaveBeenCalled();
   });
 
   it('shows automatic retry countdown and keeps manual GET recovery secondary without permitting another submission', async () => {

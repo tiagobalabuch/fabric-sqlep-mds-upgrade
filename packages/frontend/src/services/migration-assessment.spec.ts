@@ -205,7 +205,7 @@ describe('migration assessment boundary', () => {
     expect(saved.length).toBeLessThanOrEqual(1_000_000);
     expect(parsePlan(JSON.stringify(next)).tables).toHaveLength(1250);
     expect(next.tables.every(table => table.freshness === 'unknown')).toBe(true);
-    expect(migrationGates(next)[3]).toBe(false);
+    expect(migrationGates(next)[3]).toBe(true);
   });
 
   it('keeps schema-qualified identities distinct and accepts escaped SQL identifiers longer than 256 characters', () => {

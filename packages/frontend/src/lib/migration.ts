@@ -141,7 +141,7 @@ export const steps = [
   { title: 'Check version', subtitle: 'Check the current sync version', description: 'Identify the current metadata sync version.' },
   { title: 'Run preflight', subtitle: 'Assess the endpoint', description: 'Check readiness and blockers without changing data.' },
   { title: 'Run upgrade', subtitle: 'Upgrade this endpoint', description: 'Start the metadata sync upgrade.' },
-  { title: 'Results and follow-up', subtitle: 'Review results and remaining checks', description: 'Review automatic technical checks and complete operational validation before acceptance.' },
+  { title: 'Migration results', subtitle: 'Review the technical outcome', description: 'Review automatic endpoint verification and table outcomes. Operational follow-up is optional.' },
 ];
 
 export const guideSteps = [
@@ -153,7 +153,7 @@ export const guideSteps = [
       'Confirm upgrade availability, request requirements, active capacity, and required access. Synchronization monitoring requires workspace Contributor or higher and SQL endpoint access.',
     ] },
   steps[0], steps[1], steps[2],
-  { title: 'Validate', subtitle: 'Validate synchronization and consumers', description: 'Review the automatic version recheck, then verify synchronization and consumers.' },
+  { title: 'Operational follow-up', subtitle: 'Check synchronization and consumers outside the app', description: 'Recommended before organizational cutover, separate from technical migration completion.' },
   { title: 'Update pipelines', subtitle: 'Review pipelines after validation', description: 'Pipeline changes and organizational acceptance remain outside the app. Endpoint workflow completion does not certify these activities.',
     checklist: [
       'Review dependencies, including other workspaces, only after the endpoint and all table results pass validation.',
@@ -195,22 +195,19 @@ export function migrationGates(plan: MigrationPlan, now = Date.now()): boolean[]
     && Date.parse(plan.submittedAt) <= now
     && Boolean(plan.operationEvidence.trim())
     && Date.parse(plan.submittedAt) >= Date.parse(plan.preflightAt);
-  const validated = upgraded && plan.version === 'V2' && plan.tables.length > 0
-    && Date.parse(plan.versionCheckedAt) >= Date.parse(plan.submittedAt)
-    && plan.tables.every(t => t.version === 'V2'
-      && [t.synchronization, t.freshness, t.schema, t.consumers].every(v => v === 'pass'));
-  return [baseline, preflight, upgraded, validated];
+  return [baseline, preflight, upgraded, technicalMigrationState(plan, now) === 'complete'];
 }
 
 export function migrationStatus(plan: MigrationPlan) {
   if (plan.kind === 'workspace') return 'Workspace entry';
-  if (plan.operation === 'Running') return 'Upgrade running';
-  if (plan.operation === 'Unknown') return 'Investigate operation';
-  if (migrationGates(plan)[3]) return 'Complete';
-  if (plan.operation === 'Failed') return 'Remediation needed';
-  if (plan.tables.some(t => t.readiness === 'fail' || t.synchronization === 'fail')) return 'Needs attention';
-  if (plan.operation === 'Succeeded' && plan.tables.some(t => t.version !== 'V2')) return 'Partial / unresolved';
-  if (migrationGates(plan)[2]) return 'Validation needed';
+  const state = technicalMigrationState(plan);
+  if (state === 'running') return 'Migration in progress';
+  if (state === 'complete') return 'Migration complete';
+  if (state === 'partial') return 'Migration partial';
+  if (state === 'failed') return 'Migration failed';
+  if (state === 'unconfirmed') return 'Outcome not confirmed';
+  if (plan.version === 'V2') return 'Table outcomes not confirmed';
+  if (plan.tables.some(t => t.readiness === 'fail')) return 'Needs attention';
   if (migrationGates(plan)[1]) return 'Ready for upgrade';
   if (!isGuid(plan.workspaceId) || !isGuid(plan.endpointId)) return 'Identifiers needed for migration';
   return 'Assessment needed';
@@ -234,10 +231,10 @@ export function endpointStatus(plan: MigrationPlan, preflight = false, unsaved =
   const gates = migrationGates(plan);
   const currentVersion = gates[0] && plan.versionAttempt?.state === 'Succeeded';
   const workflowStatus = migrationStatus(plan);
-  const attention = ['Upgrade running', 'Investigate operation', 'Remediation needed', 'Needs attention', 'Partial / unresolved'].includes(workflowStatus);
+  const attention = ['Migration in progress', 'Outcome not confirmed', 'Migration failed', 'Needs attention', 'Migration partial'].includes(workflowStatus);
   let label = 'Not assessed';
   if (attention) {
-    label = `${currentVersion ? `${plan.version} - ` : ''}${plan.operation === 'Failed' ? 'Upgrade failed - remediation needed' : workflowStatus}`;
+    label = `${currentVersion ? `${plan.version} - ` : ''}${workflowStatus}`;
   } else if (preflight) {
     const attempt = plan.preflightAttempt;
     const assessment = attempt?.state === 'Pending' ? 'Assessment in progress'
@@ -248,7 +245,7 @@ export function endpointStatus(plan: MigrationPlan, preflight = false, unsaved =
       : plan.preflightEvidence ? gates[1] && !unsaved ? 'Preflight reviewed' : 'Review assessment' : 'Assessment needed';
     label = `${currentVersion ? `${plan.version} - ` : ''}${assessment}`;
   } else if (currentVersion) {
-    label = plan.version === 'V1' ? 'V1 - Upgrade required' : gates[3] ? unsaved ? 'V2 - Validation not saved' : 'V2 - Verified' : 'V2 - Validation required';
+    label = plan.version === 'V1' ? 'V1 - Upgrade required' : gates[3] ? unsaved ? 'V2 - Results not saved' : 'V2 - Migration complete' : 'V2 - Table outcomes not confirmed';
   } else if (plan.versionAttempt) {
     label = plan.versionAttempt.state === 'Pending' ? 'Checking version'
       : plan.versionAttempt.state === 'Unavailable' ? 'Version API unavailable'
@@ -301,8 +298,40 @@ export function upgradeResultsComplete(plan: MigrationPlan): boolean {
   const names = new Set(tableStatuses.map(metadataSyncTableName));
   return metadataSyncMigrationOutcome(itemMigrationStatus) !== 'Unknown'
     && tableStatuses.length > 0 && tableStatuses.every(table => table.syncArchitectureVersion !== 'Unknown')
+    && names.size === tableStatuses.length && new Set(plan.tables.map(table => table.name)).size === plan.tables.length
     && tableStatuses.length >= (plan.preflightResult?.evaluatedTableCount ?? 0)
     && plan.tables.length === tableStatuses.length && plan.tables.every(table => names.has(table.name));
+}
+
+export function technicalMigrationState(plan: MigrationPlan, now = Date.now()): 'not-started' | 'running' | 'unconfirmed' | 'complete' | 'partial' | 'failed' {
+  if (plan.kind === 'workspace') return 'not-started';
+  const attempt = plan.upgradeAttempt;
+  if (attempt?.state === 'Pending' || upgradeOperationState(plan) === 'Running'
+    || plan.versionAttempt?.state === 'Succeeded' && plan.migrationStatusResult?.itemMigrationDirection) return 'running';
+  if (!attempt && !plan.upgradeResult && plan.operation === 'Not submitted') return 'not-started';
+  const response = plan.upgradeResult;
+  const version = plan.versionAttempt;
+  const belongs = (value: AssessmentAttempt) => isGuid(plan.workspaceId) && isGuid(plan.endpointId)
+    && value.workspaceId.toLowerCase() === plan.workspaceId.toLowerCase() && value.endpointId.toLowerCase() === plan.endpointId.toLowerCase();
+  if (!attempt || attempt.state !== 'Succeeded' || !response || !belongs(attempt) || attempt.kind !== 'upgrade'
+    || !validDate(attempt.requestedAt) || !validDate(attempt.observedAt)
+    || Date.parse(attempt.requestedAt) > Date.parse(attempt.observedAt) || Date.parse(attempt.observedAt) > now
+    || !version || version.state !== 'Succeeded' || version.kind !== 'version' || !belongs(version)
+    || !validDate(version.requestedAt) || !validDate(version.observedAt) || !validDate(plan.versionCheckedAt)
+    || Date.parse(version.requestedAt) < Date.parse(attempt.observedAt)
+    || Date.parse(version.requestedAt) > Date.parse(version.observedAt) || Date.parse(version.observedAt) > now
+    || Date.parse(plan.versionCheckedAt) !== Date.parse(version.observedAt) || !plan.versionEvidence.trim() || plan.version === 'Unknown') return 'unconfirmed';
+  const outcome = metadataSyncMigrationOutcome(response.itemMigrationStatus);
+  if (outcome === 'Unknown' || plan.migrationStatusResult && plan.migrationStatusResult.syncArchitectureVersion !== plan.version) return 'unconfirmed';
+  const rows = response.tableStatuses;
+  const passing = rows.filter(table => table.syncArchitectureVersion === 'V2' && !table.error);
+  if (plan.version === 'V1') {
+    if (passing.length) return 'unconfirmed';
+    return outcome === 'Failed' || rows.some(table => table.error || table.syncArchitectureVersion === 'V1') ? 'failed' : 'unconfirmed';
+  }
+  if (!rows.length) return 'unconfirmed';
+  if (!upgradeResultsComplete(plan) || passing.length !== rows.length || plan.migrationStatusResult?.tableFailures.length) return 'partial';
+  return outcome === 'Succeeded' ? 'complete' : 'unconfirmed';
 }
 
 export function postUpgradeVersionAttempt(plan: MigrationPlan): boolean {

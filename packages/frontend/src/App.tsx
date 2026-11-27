@@ -28,7 +28,7 @@ import { getDiscoveryRun, InventoryRemovalError, removeInventoryItem, resolvedRe
 import { RemoveInventoryItem } from '@/components/RemoveInventoryItem';
 import {
   canRegister, canUpgrade, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps, upgradeOperationState, upgradeResultsComplete,
-  recordOperatorValidation, validationState, type MigrationEvent, type MigrationPlan, type OperatorCheckId,
+  recordOperatorValidation, type MigrationEvent, type MigrationPlan, type OperatorCheckId,
 } from '@/lib/migration';
 import { getRayfinClient } from '@/lib/rayfin-client';
 import { listMigrations, loadMigration, saveMigration, type MigrationDocument } from '@/services/migration-store';
@@ -112,8 +112,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
     && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Succeeded'
     && plan.tables.every(table => table.version === 'V2' && !table.finding));
   const gates = [Boolean(plan.versionAttempt?.state === 'Succeeded' && migrationChecks[0]),
-    Boolean(plan.preflightResult && migrationChecks[1]), confirmedUpgrade, false];
-  const validation = validationState(plan);
+    Boolean(plan.preflightResult && migrationChecks[1]), confirmedUpgrade, migrationChecks[3]];
   const workspaceOnly = plan.kind === 'workspace';
   const itemName = plan.name || (workspaceOnly ? plan.workspaceId : plan.endpointId) || (workspaceOnly ? 'New workspace' : 'New endpoint');
   const itemContext = useMemo(() => {
@@ -525,8 +524,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           ? metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'PartiallySucceeded' ? 'Partial results received'
             : metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Failed' ? 'Failed' : 'Coverage unresolved'
           : plan.upgradeAttempt ? 'Outcome unresolved' : undefined,
-    validation.complete && validation.checks.some(check => check.id === 'tables' && check.confirmed) ? 'Operator review recorded'
-      : plan.upgradeResult ? plan.upgradeAttempt?.state === 'Succeeded' ? 'Results received · Operational checks pending' : 'Earlier results retained' : undefined,
+    plan.upgradeAttempt || plan.operation !== 'Not submitted' ? migrationStatus(plan) : undefined,
   ];
   async function checkInventoryVersion(row: InventoryEndpoint, operationId = '', uncheckedOnly = false): Promise<VersionCheckOutcome> {
     if (busy || writing.current || saveState === 'failed') return { ok: false, stop: true, message: 'Another operation is active or a failed save requires review.' };
@@ -751,7 +749,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
                 onPreflight={() => setStep(1)} onResults={() => setStep(3)} onValidate={() => setStep(3)}
                 actionLabel={step === 0 && !plan.upgradeResult ? plan.versionAttempt ? 'Recheck readiness' : 'Check readiness' : undefined}
                 onRun={(kind, operationId) => void executeAssessment(kind, operationId, undefined, kind === 'version' && !operationId && !plan.upgradeResult)} />}
-              {!details && step >= 2 && <MigrationExecution plan={plan} stage={step === 2 ? 'upgrade' : 'results'}
+              {!details && step >= 2 && <MigrationExecution key={`${plan.workspaceId}/${plan.endpointId}/${step}`} plan={plan} stage={step === 2 ? 'upgrade' : 'results'}
                 busy={busy} blocked={saveState === 'failed' || dirty} saving={saveState === 'saving'}
                 polling={upgradePolling}
                 versionPolling={versionPolling}
@@ -815,9 +813,7 @@ function message(cause: unknown) {
 
 function EndpointStatus({ plan, preflight = false, unsaved = false }: { plan: MigrationPlan; preflight?: boolean; unsaved?: boolean }) {
   const status = endpointStatus(plan, preflight, unsaved);
-  const failed = plan.versionAttempt?.state === 'Failed' || plan.preflightAttempt?.state === 'Failed'
-    || plan.tables.some(table => [table.synchronization, table.freshness, table.schema, table.consumers].includes('fail'));
-  return <span role="status" aria-label="Endpoint migration status"><StatusPill status={status} failed={failed} /></span>;
+  return <span role="status" aria-label="Endpoint migration status"><StatusPill status={status} /></span>;
 }
 
 function OverviewAssessment({ plan, busy, unsaved, blocked, saving, onRun, onReview }: {
@@ -834,7 +830,7 @@ function OverviewAssessment({ plan, busy, unsaved, blocked, saving, onRun, onRev
     <dl className="assessment-properties mt-400">
       <MetadataProperty label="Current version"><span className="font-semibold">{status.version || 'Not determined'}</span></MetadataProperty>
       <MetadataProperty label="Migration target"><span className="font-semibold">V2</span></MetadataProperty>
-      <MetadataProperty label="Readiness"><span>{unsaved ? 'Evidence not saved' : migrationStatus(plan)}</span></MetadataProperty>
+      <MetadataProperty label="Migration status"><span>{unsaved ? 'Evidence not saved' : migrationStatus(plan)}</span></MetadataProperty>
     </dl>
     <div className="mt-300 flex flex-wrap items-center justify-between gap-300">
       <p className="text-200 text-muted-foreground">{attempt ? <>Last check attempt: <RelativeTime value={attempt.requestedAt} /></> : 'No API version check has been recorded.'}</p>

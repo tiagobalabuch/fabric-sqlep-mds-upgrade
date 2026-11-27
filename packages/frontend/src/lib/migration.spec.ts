@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { automaticAssessment, canRegister, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, recordOperatorValidation, validationState, type MigrationPlan } from './migration';
+import { automaticAssessment, canRegister, endpointStatus, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, recordOperatorValidation, technicalMigrationState, validationState, type MigrationPlan } from './migration';
 
 const now = Date.parse('2026-11-13T20:00:00Z');
 
@@ -27,12 +27,69 @@ describe('migration acceptance', () => {
     const attempt = { workspaceId: plan.workspaceId, endpointId: plan.endpointId, requestedAt: '2026-11-13T17:00:00Z',
       observedAt: '2026-11-13T17:30:00Z', state: 'Succeeded' as const, httpStatus: 200, operationId: plan.operationId,
       requestId: null, retryAfterSeconds: null, message: 'Verified API result' };
-    return { ...plan, upgradeAttempt: { ...attempt, kind: 'upgrade' },
+    return { ...plan, preflightResult: { evaluatedTableCount: 1, eligibleTableCount: 1, blockers: [] }, upgradeAttempt: { ...attempt, kind: 'upgrade' },
       versionAttempt: { ...attempt, kind: 'version', operationId: null, requestedAt: plan.versionCheckedAt, observedAt: plan.versionCheckedAt },
       upgradeResult: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'succeeded',
         tableStatuses: [{ schema: 'dbo', tableName: 'required', syncArchitectureVersion: 'V2', error: null, lastSuccessfulSyncDateTime: null }] },
       tables: [{ ...newTable('dbo.required'), version: 'V2' }] };
   }
+
+  it('completes from scoped V2 and all expected API table outcomes, independently of operational evidence', () => {
+    const plan = apiCompleted();
+    expect(technicalMigrationState(plan, now)).toBe('complete');
+    expect(endpointStatus(plan)).toMatchObject({ label: 'V2 - Migration complete', verified: true });
+    expect(validationState(plan, now)).toMatchObject({ manualCount: 0, acceptanceRecorded: false });
+    plan.tables[0].freshness = 'fail';
+    plan.tables[0].consumers = 'unknown';
+    expect(migrationGates(plan, now)[3]).toBe(true);
+    expect(migrationStatus(plan)).toBe('Migration complete');
+  });
+
+  it.each(['failed', 'unknown', 'missing'] as const)('classifies confirmed V2 with %s table coverage as partial', finding => {
+    const plan = apiCompleted();
+    if (finding === 'missing') plan.preflightResult!.evaluatedTableCount = 2;
+    else plan.upgradeResult!.tableStatuses[0].syncArchitectureVersion = finding === 'failed' ? 'V1' : 'Unknown';
+    expect(technicalMigrationState(plan, now)).toBe('partial');
+    expect(endpointStatus(plan)).toMatchObject({ label: 'V2 - Migration partial', verified: false });
+  });
+
+  it('calls a confirmed V1 endpoint with unsuccessful table migration failed, not partial', () => {
+    const plan = apiCompleted();
+    plan.version = 'V1';
+    plan.upgradeResult!.itemMigrationStatus = 'Failed';
+    plan.upgradeResult!.syncArchitectureVersion = 'V1';
+    plan.upgradeResult!.tableStatuses[0].syncArchitectureVersion = 'V1';
+    expect(technicalMigrationState(plan, now)).toBe('failed');
+    expect(endpointStatus(plan).label).toBe('V1 - Migration failed');
+  });
+
+  it('keeps failed, stale, future, mismatched, and contradictory verification inconclusive', () => {
+    for (const issue of ['failed', 'stale', 'future', 'scope', 'contradictory'] as const) {
+      const plan = apiCompleted();
+      if (issue === 'failed') plan.versionAttempt!.state = 'Failed';
+      if (issue === 'stale') plan.versionAttempt!.requestedAt = '2026-11-13T16:00:00Z';
+      if (issue === 'future') {
+        plan.versionAttempt!.observedAt = '2026-11-13T21:00:00Z';
+        plan.versionCheckedAt = plan.versionAttempt!.observedAt;
+      }
+      if (issue === 'scope') plan.versionAttempt!.endpointId = '00000000-0000-0000-0000-000000000099';
+      if (issue === 'contradictory') plan.version = 'V1';
+      expect(technicalMigrationState(plan, now), issue).toBe('unconfirmed');
+      expect(migrationGates(plan, now)[3], issue).toBe(false);
+    }
+  });
+
+  it('waits for the automatic version observation without accepting pending operations or manual table claims', () => {
+    const plan = apiCompleted();
+    plan.upgradeAttempt!.state = 'Pending';
+    expect(technicalMigrationState(plan, now)).toBe('running');
+    plan.upgradeAttempt!.state = 'Succeeded';
+    plan.versionAttempt!.requestedAt = '2026-11-13T16:00:00Z';
+    expect(technicalMigrationState(plan, now)).toBe('unconfirmed');
+    plan.versionAttempt!.requestedAt = plan.versionCheckedAt;
+    expect(technicalMigrationState(plan, now)).toBe('complete');
+    expect(technicalMigrationState(complete(), now)).toBe('unconfirmed');
+  });
 
   it('automatically checks terminal upgrade status once, including partial results, without accepting external checks', () => {
     const plan = apiCompleted();
@@ -76,7 +133,7 @@ describe('migration acceptance', () => {
     const reloaded = parsePlan(JSON.stringify(plan));
     expect(validationState(reloaded, now)).toMatchObject({ versionConfirmed: true, manualCount: 4, acceptanceRecorded: false });
     expect(reloaded.validationEvidence?.[0].checks[0].evidence).toBe('Change record / required scope');
-    expect(migrationGates(reloaded, now)[3]).toBe(false);
+    expect(migrationGates(reloaded, now)[3]).toBe(true);
     expect(reloaded.tables[0].synchronization).toBe('unknown');
   });
 
@@ -121,15 +178,15 @@ describe('migration acceptance', () => {
     expect(canRegister({ ...initialPlan, name: 'Endpoint', endpointId: 'invalid' })).toBe(false);
     expect(migrationGates({ ...initialPlan, name: 'Named endpoint' }, now)).toEqual([false, false, false, false]);
     expect(migrationGates({ ...complete(), kind: 'workspace' }, now)).toEqual([false, false, false, false]);
-    expect(migrationStatus({ ...initialPlan, name: 'Named endpoint', operation: 'Unknown' })).toBe('Investigate operation');
+    expect(migrationStatus({ ...initialPlan, name: 'Named endpoint', operation: 'Unknown' })).toBe('Outcome not confirmed');
   });
   it('requires table-level proof even when the endpoint reports V2', () => {
-    const plan = complete();
+    const plan = apiCompleted();
     plan.tables.push(newTable('dbo.missing'));
     expect(migrationGates(plan, now)[3]).toBe(false);
-    expect(migrationStatus(plan)).toBe('Partial / unresolved');
+    expect(migrationStatus(plan)).toBe('Migration partial');
     plan.tables = [];
-    expect(migrationGates(plan, now)).toEqual([true, false, false, false]);
+    expect(migrationGates(plan, now)[3]).toBe(false);
   });
 
   it('keeps partial upgrades and unknown operation outcomes open', () => {
@@ -139,19 +196,19 @@ describe('migration acceptance', () => {
     plan.tables[0].version = 'V2';
     plan.operation = 'Unknown';
     expect(migrationGates(plan, now)[2]).toBe(false);
-    expect(migrationStatus(plan)).toBe('Investigate operation');
+    expect(migrationStatus(plan)).toBe('Outcome not confirmed');
   });
 
-  it('finishes at table validation without informational preparation or pipeline gates', () => {
-    const plan = { ...complete(), owner: '', maintenanceWindow: '', recovery: '', writers: '', consumers: '', freshnessTarget: '',
+  it('finishes at API table outcomes without operational, preparation, or pipeline gates', () => {
+    const plan = { ...apiCompleted(), owner: '', maintenanceWindow: '', recovery: '', writers: '', consumers: '', freshnessTarget: '',
       observationEnd: '', workspaceSetting: false, permissionsConfirmed: false, preparationConfirmed: false,
       pipelinesReviewed: false, pipelinesTested: false, acceptanceEvidence: '' };
     expect(migrationGates(plan, now)).toEqual([true, true, true, true]);
-    expect(migrationStatus(parsePlan(JSON.stringify(plan)))).toBe('Complete');
+    expect(migrationStatus(parsePlan(JSON.stringify(plan)))).toBe('Migration complete');
     plan.observationEnd = '2026-11-14T20:00:00Z';
     expect(migrationGates(plan, now)[3]).toBe(true);
     plan.tables[0].freshness = 'unknown';
-    expect(migrationGates(plan, now)[3]).toBe(false);
+    expect(migrationGates(plan, now)[3]).toBe(true);
   });
 
   it('rejects stale preflight, future checks, and pre-upgrade status evidence', () => {

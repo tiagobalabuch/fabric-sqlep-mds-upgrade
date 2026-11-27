@@ -4,15 +4,14 @@ import { Identifier, RelativeTime, StatusPill } from './MetadataPresentation';
 import { endpointStatus, initialPlan } from '@/lib/migration';
 
 describe('metadata presentation', () => {
-  it('keeps V1 migration-needed amber and V2 informative, reserving green for verified acceptance', () => {
+  it('keeps V1 amber and unconfirmed V2 separate from technical completion', () => {
     const status = { ...endpointStatus(initialPlan), version: 'V1' as const, label: 'V1 - Upgrade required' };
     const view = render(<StatusPill status={status} />);
     expect(screen.getByText('V1 - Upgrade required')).toHaveClass('text-warning');
-    view.rerender(<StatusPill status={{ ...status, version: 'V2', label: 'V2 - Validation pending' }} />);
-    expect(screen.getByText('V2 - Validation pending')).toHaveClass('text-primary');
-    expect(screen.getByText('V2 - Validation pending')).not.toHaveClass('text-success');
-    view.rerender(<StatusPill status={{ ...status, version: 'V2', label: 'V2 - Verified', verified: true }} />);
-    expect(screen.getByText('V2 - Verified')).toHaveClass('text-success');
+    view.rerender(<StatusPill status={{ ...status, version: 'V2', label: 'V2 - Table outcomes not confirmed' }} />);
+    expect(screen.getByText('V2 - Table outcomes not confirmed')).toHaveClass('text-warning');
+    view.rerender(<StatusPill status={{ ...status, version: 'V2', label: 'V2 - Migration complete', verified: true }} failed />);
+    expect(screen.getByText('V2 - Migration complete')).toHaveClass('text-success');
   });
   it('does not present API unavailability as a failed migration when other checks have failed', () => {
     render(<StatusPill status={{ ...endpointStatus(initialPlan), label: 'Version API unavailable' }} failed />);
@@ -25,7 +24,7 @@ describe('metadata presentation', () => {
     { label: 'Assessment in progress', failed: true, tone: 'text-info' },
     { label: 'Loading evidence...', failed: false, tone: 'text-info' },
     { label: 'Version not verified', failed: true, tone: 'text-warning' },
-    { label: 'V2 - Partial / unresolved', failed: true, tone: 'text-warning' },
+    { label: 'V2 - Migration partial', failed: true, tone: 'text-warning' },
   ])('preserves the meaning of $label despite older failed checks', ({ label, failed, tone }) => {
     render(<StatusPill status={{ ...endpointStatus(initialPlan), label }} failed={failed} />);
     expect(screen.getByText(label)).toHaveClass(tone);
@@ -33,9 +32,9 @@ describe('metadata presentation', () => {
   });
 
   it('makes a recorded failed upgrade explicit and red without turning partial completion into failure', () => {
-    const status = endpointStatus({ ...initialPlan, operation: 'Failed' });
+    const status = { ...endpointStatus(initialPlan), label: 'V1 - Migration failed' };
     render(<StatusPill status={status} />);
-    expect(screen.getByText('Upgrade failed - remediation needed')).toHaveClass('text-destructive');
+    expect(screen.getByText('V1 - Migration failed')).toHaveClass('text-destructive');
   });
 
   it('distinguishes a failed preflight check from an unverified API response', () => {

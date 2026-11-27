@@ -53,7 +53,7 @@ const workspaceSummaryTones: Partial<Record<string, StatusTone>> = {
 const evidenceKey = (row: InventoryEndpoint) => `${row.record?.snapshotId}:${row.workspaceId}:${row.endpointId}`;
 const inventoryEvidenceReads = new Set<Promise<void>>();
 const statusOptions = [
-  { id: 'v1', name: 'V1' }, { id: 'v2', name: 'V2' }, { id: 'verified', name: 'Verified' },
+  { id: 'v1', name: 'V1' }, { id: 'v2', name: 'V2' }, { id: 'verified', name: 'Migration complete' },
   { id: 'unconfirmed', name: 'Version not confirmed' }, { id: 'checking', name: 'Checking' },
   { id: 'unassessed', name: 'Not checked' }, { id: 'unavailable', name: 'Check unavailable' },
   { id: 'inconclusive', name: 'Unavailable / unverified' },
@@ -239,8 +239,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     if (statusFilter === 'unconfirmed') return info.status.version === null;
     if (statusFilter === 'verified') return info.status.verified;
     if (statusFilter === 'unavailable') return Boolean(info.error || /unavailable|check failed/i.test(info.status.label));
-    if (statusFilter === 'unverified') return /not verified|unknown/i.test(info.status.label);
-    if (statusFilter === 'followup') return !info.status.verified && (Boolean(info.status.version) || /upgrade running|upgrade failed|remediation|partial|investigate/i.test(info.status.label));
+    if (statusFilter === 'unverified') return /not verified|not confirmed|unknown/i.test(info.status.label);
+    if (statusFilter === 'followup') return !info.status.verified && (Boolean(info.status.version) || /migration in progress|migration failed|remediation|partial|investigate/i.test(info.status.label));
     return info.status.version === (statusFilter === 'v1' ? 'V1' : 'V2');
   });
   const visibleWorkspaces = workspaceRows.filter(row => (scope === 'all' || row.id === scope)
@@ -273,7 +273,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     if (row.record && !info) summary.unread++;
     else {
       const label = !info || info.status.label === 'Not assessed' ? 'not checked'
-        : info.status.verified ? 'verified' : /Upgrade failed/i.test(info.status.label) ? 'upgrades failed'
+        : info.status.verified ? 'migration complete' : /Migration failed/i.test(info.status.label) ? 'upgrades failed'
           : /unavailable/i.test(info.status.label) ? 'check unavailable'
             : /checking|running|in progress/i.test(info.status.label) ? 'in progress'
               : info.reasons.some(reason => /failed/i.test(reason)) ? 'checks failed'
@@ -629,12 +629,12 @@ function Table({ label, headers, children, grouped = false, endpoint = false }: 
 }
 function migrationReasons(plan: MigrationPlan) {
   const status = endpointStatus(plan);
+  if (status.verified) return [];
   const reasons: string[] = [];
   if (!status.version) reasons.push(status.label === 'Not assessed' ? 'Version not checked' : status.label);
-  else if (!status.verified) reasons.push(status.version === 'V1' ? 'Upgrade required' : 'Validation pending');
+  else if (!status.verified) reasons.push(status.version === 'V1' ? 'Upgrade required' : 'Table outcomes not confirmed');
   if (status.attention && !reasons.includes(status.label)) reasons.push(status.label);
   if (plan.tables.some(table => table.readiness === 'fail')) reasons.push('Preflight blockers');
-  if (plan.tables.some(table => [table.synchronization, table.freshness, table.schema, table.consumers].includes('fail'))) reasons.push('Validation checks failed');
   if (plan.preflightAttempt && plan.preflightAttempt.state !== 'Succeeded') {
     const state = plan.preflightAttempt.state;
     reasons.push(state === 'Pending' ? 'Preflight in progress' : state === 'Unknown' ? 'Preflight outcome unknown'

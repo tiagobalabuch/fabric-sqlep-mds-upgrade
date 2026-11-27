@@ -38,8 +38,11 @@ function validated(row: MigrationRecord): MigrationPlan {
   return { ...checked(row, 'V2'), preflightAt: '2026-11-13T16:00:00Z',
     preflightEvidence: 'Assessment reference', inventoryReconciled: true, operation: 'Succeeded', operationMode: 'Synchronous',
     submittedAt: '2026-11-13T17:00:00Z', operationEvidence: 'Complete upgrade result',
-    tables: [{ ...newTable('dbo.required'), readiness: 'pass', version: 'V2', synchronization: 'pass',
-      freshness: 'pass', schema: 'pass', consumers: 'pass', evidence: 'Reviewed results' }] };
+    upgradeAttempt: { ...checked(row, 'V2').versionAttempt!, kind: 'upgrade',
+      requestedAt: '2026-11-13T17:00:00Z', observedAt: '2026-11-13T17:30:00Z' },
+    upgradeResult: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'Succeeded',
+      tableStatuses: [{ schema: 'dbo', tableName: 'required', syncArchitectureVersion: 'V2', error: null, lastSuccessfulSyncDateTime: null }] },
+    tables: [{ ...newTable('dbo.required'), readiness: 'pass', version: 'V2', evidence: 'API results' }] };
 }
 function setup(options: { snapshot?: DiscoverySnapshot | null; records?: MigrationRecord[]; runs?: DiscoveryRun[]; error?: string; workspaceView?: string; bulk?: boolean; removalBlocked?: boolean; busy?: boolean } = {}) {
   const onSelect = vi.fn(), onOpen = vi.fn(), onWorkspace = vi.fn(), onCheckVersion = vi.fn(), enqueue = vi.fn(async () => {});
@@ -370,7 +373,7 @@ describe('compact endpoint-first inventory', () => {
     fireEvent.click(breakdown.getByRole('button', { name: 'Unavailable / unverified' }));
     expect(endpointRows()).toHaveLength(1);
     expect(endpointRows()[0]).toHaveTextContent('Endpoint 099');
-    expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
+    expect(screen.queryByText('V2 - Migration complete')).not.toBeInTheDocument();
     expect(view.onCheckVersion).not.toHaveBeenCalled();
     expect(view.onCheckVersions).not.toHaveBeenCalled();
     expect(view.enqueue).not.toHaveBeenCalled();
@@ -676,23 +679,24 @@ describe('compact endpoint-first inventory', () => {
     expect(loadMigration).toHaveBeenCalledTimes(1);
   });
 
-  it('requires current successful API and complete table validation for the Verified label', async () => {
+  it('requires current successful API and complete table outcomes for migration completion', async () => {
     const row = record();
     const complete = validated(row);
     vi.mocked(loadMigration).mockResolvedValueOnce({ plan: complete, events: [] });
     setup({ records: [row] });
-    expect(await screen.findByText('V2 - Verified')).toBeVisible();
-    chooseStatus('Verified');
+    expect(await screen.findByText('V2 - Migration complete')).toBeVisible();
+    chooseStatus('Migration complete');
     expect(endpointRows()).toHaveLength(1);
   });
 
   it('keeps partial V2 upgrades unverified', async () => {
     const row = record();
-    vi.mocked(loadMigration).mockResolvedValueOnce({ plan: { ...checked(row, 'V2'), operation: 'Succeeded',
-      tables: [newTable('dbo.remaining')] }, events: [] });
+    const partial = validated(row);
+    partial.upgradeResult!.tableStatuses[0].syncArchitectureVersion = 'V1';
+    vi.mocked(loadMigration).mockResolvedValueOnce({ plan: partial, events: [] });
     setup({ records: [row] });
-    expect(await screen.findByText('V2 - Partial / unresolved')).toBeVisible();
-    expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
+    expect(await screen.findByText('V2 - Migration partial')).toBeVisible();
+    expect(screen.queryByText('V2 - Migration complete')).not.toBeInTheDocument();
   });
 
   it('does not replace a failed evidence read with success or use updatedAt as Last checked', async () => {
@@ -724,7 +728,7 @@ describe('compact endpoint-first inventory', () => {
     await screen.findByText('V1 - Upgrade required');
     vi.mocked(loadMigration).mockResolvedValueOnce({ plan: checked(row, 'V2'), events: [] });
     view.refresh([{ ...row, snapshotId: 'new-snapshot' }]);
-    await screen.findByText('V2 - Validation required');
+    await screen.findByText('V2 - Table outcomes not confirmed');
     expect(screen.queryByText('V1 - Upgrade required')).not.toBeInTheDocument();
     expect(loadMigration).toHaveBeenCalledTimes(2);
   });
@@ -734,7 +738,7 @@ describe('compact endpoint-first inventory', () => {
     vi.mocked(loadMigration).mockResolvedValue({ plan: { ...checked(row, 'V2'), endpointId: id(999) }, events: [] });
     setup({ records: [row] });
     expect(await within(screen.getByRole('row', { name: 'SQL endpoint AdventureWorks' })).findByRole('alert')).toHaveTextContent('different inventory scope');
-    expect(screen.queryByText('V2 - Validation required')).not.toBeInTheDocument();
+    expect(screen.queryByText('V2 - Table outcomes not confirmed')).not.toBeInTheDocument();
   });
 
   it('bounds a 61,001-endpoint estate to 25 rows, searches the full estate, and optionally groups without disclosures', () => {
@@ -990,17 +994,17 @@ describe('compact endpoint-first inventory', () => {
       }, events: [],
     }));
     setup({ snapshot: data, records: rows });
-    await screen.findByText('V2 - Verified');
+    await screen.findByText('V2 - Migration complete');
     chooseStatus('Migration follow-up');
     await waitFor(() => expect(loadMigration).toHaveBeenCalledWith(rows[2]));
     await waitFor(() => expect(screen.getByText('2 of 31 endpoints match')).toBeVisible());
     expect(screen.queryByRole('row', { name: 'SQL endpoint Endpoint 00' })).not.toBeInTheDocument();
-    expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 01' })).toHaveTextContent('Validation pending');
+    expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 01' })).toHaveTextContent('Table outcomes not confirmed');
     const failed = screen.getByRole('row', { name: 'SQL endpoint Endpoint 30' });
     expect(failed).toHaveTextContent('Preflight check failed');
     expect(failed).toHaveTextContent('Preflight blockers');
-    expect(failed).toHaveTextContent('Validation checks failed');
-    expect(screen.queryByText('V2 - Verified')).not.toBeInTheDocument();
+    expect(failed).not.toHaveTextContent('Validation checks failed');
+    expect(screen.queryByText('V2 - Migration complete')).not.toBeInTheDocument();
     chooseStatus('Check unavailable');
     await waitFor(() => expect(screen.getByText('1 of 31 endpoints match')).toBeVisible());
     expect(screen.getByRole('row', { name: 'SQL endpoint Endpoint 29' })).toHaveTextContent('Version API unavailable');
@@ -1031,10 +1035,10 @@ describe('compact endpoint-first inventory', () => {
     const data = { ...snapshot, workspaces: [{ ...item, endpoints: [item.endpoints[0]], capacity: { ...item.capacity!, state: 'Paused' } }] };
     vi.mocked(loadMigration).mockResolvedValue({ plan: validated(row), events: [] });
     setup({ snapshot: data, records: [row] });
-    await screen.findByText('V2 - Verified');
-    chooseStatus('Verified');
+    await screen.findByText('V2 - Migration complete');
+    chooseStatus('Migration complete');
     expect(endpointRows()).toHaveLength(1);
-    expect(endpointRows()[0]).toHaveTextContent('V2 - Verified');
+    expect(endpointRows()[0]).toHaveTextContent('V2 - Migration complete');
     expect(endpointRows()[0]).toHaveTextContent('Capacity state: Paused');
     expect(screen.queryByText('Capacity unavailable')).not.toBeInTheDocument();
   });
@@ -1091,7 +1095,7 @@ describe('compact endpoint-first inventory', () => {
       ...item, workspace: { ...item.workspace, domainId: id(800) }, endpoints: [item.endpoints[0]],
       domain: null, domainPath: [], domainError: failure,
     }] } });
-    expect(await screen.findByText('V2 - Verified')).toBeVisible();
+    expect(await screen.findByText('V2 - Migration complete')).toBeVisible();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByText('Domain: Name unavailable')).not.toBeInTheDocument();
     expect(screen.queryByText('Domain: Unassigned')).not.toBeInTheDocument();

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { initialPlan, newTable, recordOperatorValidation, type MigrationPlan } from '@/lib/migration';
-import { MigrationValidation } from './MigrationValidation';
+import { MigrationMonitoring, MigrationValidation } from './MigrationValidation';
 
 function upgraded(): MigrationPlan {
   const workspaceId = '00000000-0000-0000-0000-000000000001';
@@ -17,16 +17,15 @@ function upgraded(): MigrationPlan {
 }
 
 describe('operator validation checklist', () => {
-  it('distinguishes the API check from manual progress and places pipeline work after acceptance', () => {
-    render(<MigrationValidation plan={upgraded()} onRecord={vi.fn()} onRecheck={vi.fn()} />);
-    expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('1 API check confirmed');
-    expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('0 of 4 operator checks recorded · 4 pending');
-    expect(screen.getByText('V2 confirmed')).toHaveClass('text-success');
-    expect(screen.getByRole('button', { name: 'Recheck endpoint' })).not.toHaveClass('bg-primary');
+  it('keeps optional follow-up separate from technical verification and organizational endorsements', () => {
+    render(<MigrationValidation plan={upgraded()} onRecord={vi.fn()} />);
+    expect(screen.getByRole('status', { name: 'Follow-up records' })).toHaveTextContent('No follow-up recorded');
+    expect(screen.queryByText(/pending|required/i, { selector: 'span' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Recheck endpoint' })).not.toBeInTheDocument();
     const pipeline = screen.getByRole('region', { name: 'Pipeline changes after acceptance' });
     fireEvent.click(within(pipeline).getByText(/Record evidence/, { selector: 'summary' }));
     expect(within(pipeline).getByRole('checkbox')).toBeDisabled();
-    expect(screen.getByRole('heading', { name: 'After acceptance' })).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Acceptance and pipeline notes' })).toBeVisible();
   });
 
   it('requires a reference and explicit operator confirmation, forwarding notes without making an API call', () => {
@@ -46,7 +45,7 @@ describe('operator validation checklist', () => {
   it('retains form entries when saving fails and keeps historical operator confirmation distinct from current API prerequisites', async () => {
     const plan = recordOperatorValidation(upgraded(), 'tables', true, 'Review evidence', '', 'operator', '2026-11-27T12:01:00Z');
     const view = render(<MigrationValidation plan={plan} onRecord={vi.fn(async () => false)} />);
-    const row = screen.getByRole('region', { name: 'Required table upgrade coverage' });
+    const row = screen.getByRole('region', { name: 'Table results review' });
     expect(row).toHaveTextContent('Operator-confirmed');
     fireEvent.click(within(row).getByText(/Edit evidence/, { selector: 'summary' }));
     const reference = within(row).getByRole('textbox', { name: /Evidence or reference/ });
@@ -54,18 +53,16 @@ describe('operator validation checklist', () => {
     fireEvent.click(within(row).getByRole('button', { name: /Save evidence/ }));
     expect(reference).toHaveValue('Unsaved revised evidence');
     view.rerender(<MigrationValidation plan={{ ...plan, upgradeAttempt: { ...plan.upgradeAttempt!, observedAt: '2026-11-27T12:02:00Z' } }} />);
-    expect(screen.getByText(/Earlier validation evidence is retained/)).toBeVisible();
-    expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('0 of 4');
+    expect(screen.getByText(/Earlier follow-up evidence is retained/)).toBeVisible();
+    expect(screen.getByRole('status', { name: 'Follow-up records' })).toHaveTextContent('No follow-up recorded');
   });
 
-  it('keeps SQL tools collapsed, copies the exact executable query, and uses secondary documentation styling', async () => {
+  it('copies the exact executable query and uses secondary documentation styling', async () => {
     const writeText = vi.fn(async () => {});
     const descriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     try {
-      render(<MigrationValidation plan={upgraded()} />);
-      expect(screen.getByText('SELECT * FROM sys.dm_db_external_tables_log_status;')).not.toBeVisible();
-      fireEvent.click(screen.getByText('SQL monitoring tools', { selector: 'summary' }));
+      render(<MigrationMonitoring />);
       fireEvent.click(screen.getByRole('button', { name: /^Copy query/ }));
       expect(writeText).toHaveBeenCalledExactlyOnceWith('SELECT * FROM sys.dm_db_external_tables_log_status;');
       expect(await screen.findByRole('status', { name: 'query copied' })).toBeVisible();

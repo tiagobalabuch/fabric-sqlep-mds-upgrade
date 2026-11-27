@@ -21,7 +21,7 @@ describe('migration runbook', () => {
     const steps = screen.getAllByRole('listitem').filter(element => element.querySelector('h3'));
     expect(steps.map(element => element.querySelector('h3')?.textContent)).toEqual([
       'Prepare outside the app', 'Check the current sync version', 'Assess the endpoint',
-      'Upgrade this endpoint', 'Validate synchronization and consumers', 'Review pipelines after validation',
+      'Upgrade this endpoint', 'Check synchronization and consumers outside the app', 'Review pipelines after validation',
     ]);
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();

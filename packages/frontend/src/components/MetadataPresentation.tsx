@@ -6,10 +6,10 @@ export type StatusTone = 'neutral' | 'info' | 'success' | 'warning' | 'danger';
 
 function statusTone(status: ReturnType<typeof endpointStatus>, failed = false): StatusTone | 'version' {
   if (/failed/i.test(status.label)) return 'danger';
-  if (/unavailable|unknown|not verified|not saved|partial|remediation|investigate/i.test(status.label)) return 'warning';
+  if (/unavailable|unknown|not verified|not confirmed|not saved|partial|remediation|investigate/i.test(status.label)) return 'warning';
   if (/running|checking|in progress|loading/i.test(status.label)) return 'info';
-  if (failed) return 'danger';
   if (status.verified) return 'success';
+  if (failed) return 'danger';
   if (status.attention) return 'warning';
   if (status.version === 'V1') return 'warning';
   return status.version === 'V2' ? 'version' : 'neutral';
