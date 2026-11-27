@@ -51,6 +51,7 @@ export interface MigrationPlan {
   workspaceSetting: boolean;
   permissionsConfirmed: boolean;
   preparationConfirmed?: boolean;
+  readinessRequestedAt?: string;
   versionAttempt?: AssessmentAttempt;
   preflightAttempt?: AssessmentAttempt;
   upgradeAttempt?: AssessmentAttempt;
@@ -140,8 +141,7 @@ export const steps = [
   { title: 'Check version', subtitle: 'Check the current sync version', description: 'Identify the current metadata sync version.' },
   { title: 'Run preflight', subtitle: 'Assess the endpoint', description: 'Check readiness and blockers without changing data.' },
   { title: 'Run upgrade', subtitle: 'Upgrade this endpoint', description: 'Start the metadata sync upgrade.' },
-  { title: 'Review results', subtitle: 'Review the upgrade results', description: 'Inspect the outcome for each table.' },
-  { title: 'Validate', subtitle: 'Validate synchronization and consumers', description: 'Recheck the version, then verify synchronization and consumers.' },
+  { title: 'Results and follow-up', subtitle: 'Review results and remaining checks', description: 'Review automatic technical checks and complete operational validation before acceptance.' },
 ];
 
 export const guideSteps = [
@@ -152,7 +152,8 @@ export const guideSteps = [
       'Confirm New metadata sync is ON in Workspace settings > Warehouse settings. Creation defaults do not migrate existing endpoints.',
       'Confirm upgrade availability, request requirements, active capacity, and required access. Synchronization monitoring requires workspace Contributor or higher and SQL endpoint access.',
     ] },
-  steps[0], steps[1], steps[2], steps[4],
+  steps[0], steps[1], steps[2],
+  { title: 'Validate', subtitle: 'Validate synchronization and consumers', description: 'Review the automatic version recheck, then verify synchronization and consumers.' },
   { title: 'Update pipelines', subtitle: 'Review pipelines after validation', description: 'Pipeline changes and organizational acceptance remain outside the app. Endpoint workflow completion does not certify these activities.',
     checklist: [
       'Review dependencies, including other workspaces, only after the endpoint and all table results pass validation.',
@@ -304,6 +305,34 @@ export function upgradeResultsComplete(plan: MigrationPlan): boolean {
     && plan.tables.length === tableStatuses.length && plan.tables.every(table => names.has(table.name));
 }
 
+export function postUpgradeVersionAttempt(plan: MigrationPlan): boolean {
+  return Boolean(plan.upgradeAttempt?.state === 'Succeeded' && plan.upgradeResult
+    && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) !== 'Unknown'
+    && plan.versionAttempt && Date.parse(plan.versionAttempt.requestedAt) >= Date.parse(plan.upgradeAttempt.observedAt));
+}
+
+export function automaticAssessment(plan: MigrationPlan): { kind: 'version' | 'preflight'; retryAt: number; key: string } | undefined {
+  if (plan.kind === 'workspace' || !isGuid(plan.workspaceId) || !isGuid(plan.endpointId)
+    || ['Running', 'Unknown'].includes(upgradeOperationState(plan)) || plan.upgradeAttempt?.state === 'Pending') return;
+  const retryAt = (attempt?: AssessmentAttempt) => attempt ? Date.parse(attempt.observedAt) + (attempt.retryAfterSeconds ?? 0) * 1000 : 0;
+  if (plan.upgradeAttempt?.state === 'Succeeded' && plan.upgradeResult
+    && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) !== 'Unknown' && !postUpgradeVersionAttempt(plan)
+    && plan.versionAttempt?.state !== 'Pending') {
+    return { kind: 'version', retryAt: Math.max(retryAt(plan.upgradeAttempt), retryAt(plan.versionAttempt)),
+      key: `upgrade/${plan.workspaceId}/${plan.endpointId}/${plan.upgradeAttempt.requestedAt}/${plan.upgradeAttempt.observedAt}` };
+  }
+  if (plan.readinessRequestedAt && plan.versionAttempt?.state === 'Succeeded'
+    && Date.parse(plan.versionAttempt.requestedAt) >= Date.parse(plan.readinessRequestedAt)
+    && !plan.migrationStatusResult?.itemMigrationDirection
+    && !['Pending', 'Unknown'].includes(plan.preflightAttempt?.state ?? '')
+    && !(plan.preflightAttempt?.state === 'Unmapped' && plan.preflightAttempt.operationId)
+    && (!plan.preflightAttempt || Date.parse(plan.preflightAttempt.requestedAt) < Date.parse(plan.readinessRequestedAt))) {
+    return { kind: 'preflight', retryAt: Math.max(retryAt(plan.versionAttempt), retryAt(plan.preflightAttempt)),
+      key: `readiness/${plan.workspaceId}/${plan.endpointId}/${plan.readinessRequestedAt}` };
+  }
+  return undefined;
+}
+
 function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
   if (!parsed || typeof parsed !== 'object') throw new Error('Migration record is not an object.');
   const object = parsed as Record<string, unknown>;
@@ -314,6 +343,9 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
   if (object.kind !== undefined && object.kind !== 'workspace' && object.kind !== 'endpoint') throw new Error('Invalid registration type.');
   if (object.mode !== undefined && object.mode !== 'manual' && object.mode !== 'auto') throw new Error('Invalid inventory mode.');
   if (object.preparationConfirmed !== undefined && typeof object.preparationConfirmed !== 'boolean') throw new Error('Invalid preparation confirmation.');
+  if (object.readinessRequestedAt !== undefined && (typeof object.readinessRequestedAt !== 'string' || !validDate(object.readinessRequestedAt))) {
+    throw new Error('Invalid readiness request timestamp.');
+  }
   for (const [key, kind] of [['versionAttempt', 'version'], ['preflightAttempt', 'preflight'], ['upgradeAttempt', 'upgrade']] as const) {
     if (object[key] !== undefined) {
       assertAssessmentAttempt(object[key]);

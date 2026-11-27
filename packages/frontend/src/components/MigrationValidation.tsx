@@ -15,9 +15,10 @@ const manualChecks = [
 ] as const;
 export type RecordValidation = (id: OperatorCheckId, confirmed: boolean, evidence: string, notes: string) => Promise<boolean>;
 
-export function MigrationValidation({ plan, busy = false, blocked = false, saving = false, onRecheck, onResults, onRecord }: {
+export function MigrationValidation({ plan, busy = false, blocked = false, saving = false, onRecheck, onResults, onRecord, automaticVersionCheck = false }: {
   plan: MigrationPlan; busy?: boolean; blocked?: boolean; saving?: boolean;
   onRecheck?(): void; onResults?(): void; onRecord?: RecordValidation;
+  automaticVersionCheck?: boolean;
 }) {
   const state = validationState(plan);
   const record = (id: OperatorCheckId) => state.checks.find(check => check.id === id);
@@ -27,11 +28,11 @@ export function MigrationValidation({ plan, busy = false, blocked = false, savin
       <header className="flex flex-wrap items-start justify-between gap-300 border-b border-border bg-accent p-400">
         <div className="flex items-start gap-200">
           <ClipboardCheck aria-hidden="true" className="icon-size-400 shrink-0 text-primary" />
-          <div><h4 id="external-validation-heading" className="text-400 font-semibold">Required validation checks</h4>
-            <p className="mt-100 text-metadata-foreground">Record evidence for every required table and consumer. Operator confirmation is not API verification or automatic acceptance.</p></div>
+          <div><h4 id="external-validation-heading" className="text-400 font-semibold">Operational checks before acceptance</h4>
+            <p className="mt-100 text-metadata-foreground">Technical checks run automatically. Complete synchronization, freshness, and consumer checks outside the app; record evidence here when available. Operator confirmation is not API verification.</p></div>
         </div>
         <div role="status" aria-label="Validation progress" className="flex flex-wrap gap-200">
-          <StatePill tone={state.versionConfirmed ? 'success' : 'warning'}>{state.versionConfirmed ? '1 API check confirmed' : 'Version recheck required'}</StatePill>
+          <StatePill tone={state.versionConfirmed ? 'success' : 'warning'}>{state.versionConfirmed ? '1 API check confirmed' : automaticVersionCheck ? 'Automatic version check pending' : 'Version recheck required'}</StatePill>
           <StatePill tone={state.manualCount === 4 ? 'info' : 'warning'}>{state.manualCount} of 4 operator checks recorded · {4 - state.manualCount} pending</StatePill>
         </div>
       </header>
@@ -40,11 +41,11 @@ export function MigrationValidation({ plan, busy = false, blocked = false, savin
       <div className="divide-y divide-border px-400">
         <div className="flex flex-col items-start justify-between gap-300 py-300 sm:flex-row">
           <div className="min-w-0 flex-1"><h5 className="font-semibold">Endpoint version after upgrade</h5>
-            <p className="mt-100 text-metadata-foreground">{state.versionConfirmed ? 'Current V2 status was checked after the saved upgrade result. This does not certify table freshness or consumers.' : 'Recheck the current endpoint version after the upgrade finishes.'}</p></div>
+            <p className="mt-100 text-metadata-foreground">{state.versionConfirmed ? 'V2 confirmed after upgrade. Review required table outcomes and complete synchronization, freshness, and consumer checks.' : automaticVersionCheck ? 'The app is checking the endpoint automatically. No additional click is required.' : 'A current post-upgrade V2 check is not confirmed. Use the secondary recheck to recover, or resolve incomplete upgrade results.'}</p></div>
           <div className="flex flex-wrap items-center gap-200">
-            <StatePill tone={state.versionConfirmed ? 'success' : 'warning'}>{state.versionConfirmed && <CheckCircle2 aria-hidden="true" className="icon-size-200" />}{state.versionConfirmed ? 'V2 confirmed' : 'Recheck required'}</StatePill>
-            <AssessmentAction plan={plan} kind="version" busy={busy} saving={saving} secondary={state.versionConfirmed}
-              blocked={blocked || !onRecheck} label="Recheck endpoint" onRun={() => onRecheck?.()} />
+            <StatePill tone={state.versionConfirmed ? 'success' : 'warning'}>{state.versionConfirmed && <CheckCircle2 aria-hidden="true" className="icon-size-200" />}{state.versionConfirmed ? 'V2 confirmed' : automaticVersionCheck ? 'Checking automatically' : 'Recheck required'}</StatePill>
+            <AssessmentAction plan={plan} kind="version" busy={busy} saving={saving} secondary
+              blocked={blocked || !onRecheck || automaticVersionCheck} label="Recheck endpoint" onRun={() => onRecheck?.()} />
           </div>
         </div>
         {manualChecks.map(check => <ManualCheckRow key={`${check.id}/${record(check.id)?.recordedAt}`} {...check} record={record(check.id)}

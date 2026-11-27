@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EndpointInventory } from './EndpointInventory';
+import { MigrationCountsHelp } from './MigrationSummary';
 import type { DiscoverySnapshot } from '@/services/fabric-discovery';
 import type { DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
 import { initialPlan, newTable, v1Assessment, type MigrationPlan } from '@/lib/migration';
@@ -45,12 +46,12 @@ function setup(options: { snapshot?: DiscoverySnapshot | null; records?: Migrati
   const onDiscovery = vi.fn();
   const onCheckVersions = vi.fn();
   const onRemove = vi.fn();
-  const component = (records = options.records || []) => <EndpointInventory records={records} busy={options.busy ?? false}
+  const component = (records = options.records || []) => <><MigrationCountsHelp /><EndpointInventory records={records} busy={options.busy ?? false}
     onSelect={onSelect} onOpen={onOpen} onWorkspace={onWorkspace} onCheckVersion={onCheckVersion} onCheckVersions={options.bulk ? onCheckVersions : undefined} onDiscovery={onDiscovery} workspaceView={options.workspaceView}
     onRemove={onRemove} removalBlocked={options.removalBlocked}
     discovery={{ snapshot: options.snapshot === null ? undefined : options.snapshot || snapshot,
       runs: options.runs || [], error: options.error || '', loading: false, running: false,
-      stop: vi.fn(), reload: vi.fn(async () => {}), enqueue }} />;
+      stop: vi.fn(), reload: vi.fn(async () => {}), enqueue }} /></>;
   const view = render(component());
   return { ...view, onSelect, onOpen, onWorkspace, onCheckVersion, onCheckVersions, onDiscovery, enqueue, onRemove,
     refresh: (records: MigrationRecord[]) => view.rerender(component(records)) };
@@ -419,10 +420,30 @@ describe('compact endpoint-first inventory', () => {
     expect(screen.getByText(/A V2 endpoint label does not establish/)).toBeVisible();
     fireEvent.keyDown(screen.getByText('About these counts'), { key: 'Escape' });
     expect(screen.getByText(/A V2 endpoint label does not establish/)).not.toBeVisible();
-    expect(screen.getByText('About these counts')).toHaveFocus();
+    expect(screen.getByLabelText('About these counts')).toHaveFocus();
     fireEvent.click(screen.getByText('About these counts'));
     fireEvent.pointerDown(screen.getByRole('button', { name: 'SQL endpoints' }));
     expect(screen.getByText(/A V2 endpoint label does not establish/)).not.toBeVisible();
+  });
+
+  it('keeps V2 distribution and scope context stable when selecting version filters and distinguishes selection from semantic styling', async () => {
+    const row = record();
+    vi.mocked(loadMigration).mockResolvedValue({ plan: checked(row, 'V2'), events: [] });
+    setup({ records: [row] });
+    expect(await screen.findByText('1 of 4 confirmed V2 · 25%')).toBeVisible();
+    expect(screen.getByText('3 workspaces · 1 known capacity')).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'Confirmed V2 share of identified endpoints' })).toHaveAttribute('aria-valuenow', '25');
+    expect(within(screen.getByRole('group', { name: 'SQL endpoints summary' })).queryByText('Filtered')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'New · V2' }));
+    expect(endpointRows()).toHaveLength(1);
+    const selected = screen.getByRole('group', { name: 'New · V2 summary' });
+    expect(selected).toHaveClass('ring-primary', 'border-t-success', 'bg-card');
+    expect(within(selected).getByText('Filtered')).toBeVisible();
+    expect(screen.getByText('1 of 4 confirmed V2 · 25%')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'New · V2' })).not.toHaveClass('bg-accent');
+    expect(screen.queryByText(/of 4 migrated/)).not.toBeInTheDocument();
+    fireEvent.click(within(screen.getByRole('group', { name: 'Unconfirmed version breakdown' })).getByRole('button', { name: 'Not checked' }));
+    expect(within(screen.getByRole('group', { name: 'Version not confirmed summary' })).getByText('Filtered')).toBeVisible();
   });
 
   it('clears only version filters from the no-V1 empty state and preserves the searched scope', () => {

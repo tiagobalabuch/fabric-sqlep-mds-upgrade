@@ -1,7 +1,11 @@
 {
-  "version": "2026.11.23-r33",
+  "version": "2026.11.23-r35",
   "releasedAt": "2026-11-27",
   "notes": [
+    "Tightened migration cards into compact state-and-action panels, moved successful HTTP/timestamp telemetry into collapsed traces, made saved-preflight navigation contextual, and removed repeated success summaries and footer disclaimers while retaining actionable failures, retry countdowns, and save errors.",
+    "Sharpened whole-endpoint upgrade consent with explicit preflight/permissions/window/recovery confirmation, copyable target details, and a Start upgrade action; kept automated readiness checks, required-table coverage gates, and external acceptance unchanged.",
+    "Simplified migration to four steps with chained read-only readiness checks, automatic saved post-upgrade version verification, bounded retry-aware tracking, and a combined results/operational follow-up screen that preserves explicit upgrade confirmation and external acceptance.",
+    "Restyled the compact four-card overview with semantic icons, version pills, accent bars, aligned footers, independent filter selection, real scope context, and an honestly labeled V2 distribution indicator; moved count guidance beside the overview heading.",
     "Made validation the final-step focal point, added durable attempt-scoped operator evidence with references and timestamps, and separated explicit external acceptance from post-acceptance pipeline records without promoting manual evidence to API verification.",
     "Removed duplicate validation guidance and historical success accordions, refreshed post-upgrade V2 copy, added SQL query copying, kept diagnostics collapsed below validation, and improved stepper contrast.",
     "Automatically tracked saved pending upgrades using Fabric retry intervals, bounded GET-only progress checks, retry countdowns and manual recovery, without automatic advancement or acceptance.",

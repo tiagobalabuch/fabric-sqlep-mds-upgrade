@@ -3,9 +3,10 @@ import type { MigrationPlan } from '@/lib/migration';
 import type { ReactNode, Ref } from 'react';
 import { Identifier, StatePill } from '@/components/MetadataPresentation';
 
-export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, contextVisible = false }: {
+export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, contextVisible = false, label = 'API trace details' }: {
   plan: MigrationPlan; kind: 'version' | 'preflight' | 'upgrade'; attempt?: AssessmentAttempt;
   id?: string; detailsRef?: Ref<HTMLDetailsElement>; contextVisible?: boolean;
+  label?: string;
 }) {
   const method = kind === 'version' ? 'GET' : 'POST';
   const route = kind === 'version' ? 'metadataSyncMigrationStatus' : kind === 'preflight' ? 'preflightMetadataSyncUpgrade' : 'upgradeMetadataSync';
@@ -30,10 +31,14 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, context
     fields.push(['Operation tracking', 'No operation ID returned. Automatic tracking is unavailable; investigate before another submission.']);
   }
   if (attempt?.retryAfterSeconds != null) fields.push(['Retry-After (seconds)', attempt.retryAfterSeconds]);
+  const lastMigration = kind === 'version' && attempt?.state === 'Succeeded' ? plan.migrationStatusResult?.lastMigrationAttempt : undefined;
+  if (lastMigration) fields.push(['Last completed migration', <>{lastMigration.itemMigrationStatus} · <time dateTime={lastMigration.completedDateTime}>{formatUtc(lastMigration.completedDateTime)}</time></>]);
+  if (kind === 'version' && attempt?.state !== 'Succeeded' && plan.version !== 'Unknown') fields.push(['Previous recorded version', <>{plan.version}
+    {plan.versionCheckedAt && <> · <time dateTime={plan.versionCheckedAt}>{formatUtc(plan.versionCheckedAt)}</time></>}</>]);
   if (!contextVisible || workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()) fields.push(['Workspace ID', workspaceId]);
   if (!contextVisible || endpointId.toLowerCase() !== plan.endpointId.toLowerCase()) fields.push(['Endpoint ID', endpointId]);
   return <details id={id} ref={detailsRef} className="rounded-xl border border-border p-400 text-200">
-    <summary className="min-h-control cursor-pointer font-medium">API trace details</summary>
+    <summary className="min-h-control cursor-pointer font-medium">{label}</summary>
     {targetMismatch && <p role="alert" className="mt-300 text-warning">The recorded request target differs from the current item. Review its identifiers before using this evidence.</p>}
     <dl className="mt-400 grid gap-300 md:grid-cols-2">
       <ApiRoute label={attempt ? 'Endpoint API' : 'Planned endpoint API'} method={method} url={url} />

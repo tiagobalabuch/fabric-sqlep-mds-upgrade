@@ -115,4 +115,32 @@ describe('automatic assessment tracking', () => {
     expect(result.current).toEqual({ active: false, paused: 'limit' });
     expect(onPoll).toHaveBeenLastCalledWith(attempt.operationId);
   });
+
+  it('retries only opted-in throttled version reads, honors Retry-After, and keeps a stable budget across fresh requests', async () => {
+    const onPoll = vi.fn(async () => true);
+    const throttled = { ...attempt, kind: 'version' as const, state: 'Failed' as const, httpStatus: 429, operationId: null, retryAfterSeconds: 1 };
+    const { result, rerender } = renderHook(({ current }) => useAssessmentPolling({
+      attempt: current, enabled: true, blocked: false, readRetryKey: 'saved-upgrade-result', onPoll,
+    }), { initialProps: { current: throttled } });
+    for (let index = 0; index < 60; index++) {
+      await act(async () => { await vi.advanceTimersByTimeAsync(999); });
+      expect(onPoll).toHaveBeenCalledTimes(index);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      rerender({ current: { ...throttled, requestedAt: new Date().toISOString(), observedAt: new Date().toISOString() } });
+    }
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(onPoll).toHaveBeenCalledTimes(60);
+    expect(onPoll).toHaveBeenLastCalledWith('');
+    expect(result.current).toEqual({ active: false, paused: 'limit' });
+  });
+
+  it.each([401, 403, 500])('does not automatically retry a permanent or unclassified version failure (HTTP %s)', async httpStatus => {
+    const onPoll = vi.fn(async () => true);
+    renderHook(() => useAssessmentPolling({
+      attempt: { ...attempt, kind: 'version', state: 'Failed', httpStatus, operationId: null },
+      enabled: true, blocked: false, readRetryKey: 'saved-upgrade-result', onPoll,
+    }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+    expect(onPoll).not.toHaveBeenCalled();
+  });
 });

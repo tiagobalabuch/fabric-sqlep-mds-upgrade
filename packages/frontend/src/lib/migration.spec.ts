@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canRegister, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, recordOperatorValidation, validationState, type MigrationPlan } from './migration';
+import { automaticAssessment, canRegister, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, recordOperatorValidation, validationState, type MigrationPlan } from './migration';
 
 const now = Date.parse('2026-11-13T20:00:00Z');
 
@@ -33,6 +33,40 @@ describe('migration acceptance', () => {
         tableStatuses: [{ schema: 'dbo', tableName: 'required', syncArchitectureVersion: 'V2', error: null, lastSuccessfulSyncDateTime: null }] },
       tables: [{ ...newTable('dbo.required'), version: 'V2' }] };
   }
+
+  it('automatically checks terminal upgrade status once, including partial results, without accepting external checks', () => {
+    const plan = apiCompleted();
+    plan.versionAttempt!.requestedAt = '2026-11-13T16:00:00Z';
+    plan.versionAttempt!.observedAt = '2026-11-13T16:00:00Z';
+    plan.upgradeAttempt!.retryAfterSeconds = 7;
+    expect(automaticAssessment(plan)).toMatchObject({ kind: 'version', retryAt: Date.parse('2026-11-13T17:30:07Z') });
+    plan.upgradeResult!.itemMigrationStatus = 'PartiallySucceeded';
+    expect(automaticAssessment(plan)?.kind).toBe('version');
+    plan.upgradeResult!.itemMigrationStatus = 'FutureOutcome';
+    expect(automaticAssessment(plan)).toBeUndefined();
+    plan.upgradeResult!.itemMigrationStatus = 'Succeeded';
+    plan.versionAttempt = { ...plan.versionAttempt!, requestedAt: '2026-11-13T17:30:08Z', state: 'Failed', httpStatus: 403 };
+    expect(automaticAssessment(plan)).toBeUndefined();
+    expect(validationState(plan, now)).toMatchObject({ versionConfirmed: false, manualCount: 0, acceptanceRecorded: false });
+  });
+
+  it('chains saved readiness intent only after a successful version check and never resubmits an unresolved preflight', () => {
+    const plan = apiCompleted();
+    delete plan.upgradeAttempt; delete plan.upgradeResult;
+    plan.operation = 'Not submitted'; plan.readinessRequestedAt = plan.versionAttempt!.requestedAt;
+    expect(automaticAssessment(plan)?.kind).toBe('preflight');
+    plan.versionAttempt!.state = 'Failed';
+    expect(automaticAssessment(plan)).toBeUndefined();
+    plan.versionAttempt!.state = 'Succeeded';
+    plan.preflightAttempt = { ...plan.versionAttempt!, kind: 'preflight', requestedAt: '2026-11-13T16:00:00Z', state: 'Pending' };
+    expect(automaticAssessment(plan)).toBeUndefined();
+    plan.preflightAttempt.state = 'Unknown';
+    expect(automaticAssessment(plan)).toBeUndefined();
+    plan.preflightAttempt = { ...plan.preflightAttempt, state: 'Succeeded', requestedAt: plan.readinessRequestedAt };
+    expect(automaticAssessment(plan)).toBeUndefined();
+    expect(parsePlan(JSON.stringify(plan)).readinessRequestedAt).toBe(plan.readinessRequestedAt);
+    expect(() => parsePlan(JSON.stringify({ ...plan, readinessRequestedAt: 'invalid' }))).toThrow('Invalid readiness request timestamp');
+  });
 
   it('round-trips operator evidence without promoting it to API-verified table validation', () => {
     let plan = apiCompleted();

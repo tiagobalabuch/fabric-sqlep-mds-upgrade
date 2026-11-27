@@ -394,6 +394,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
       {scopedItem?.endpointState !== 'complete' && <StatePill tone="warning">Incomplete inventory</StatePill>}
     </header>}
     {!workspaceView && <MigrationSummary counts={counts} pending={loading || evidenceLoading || summaryPending} unavailable={Boolean(error && !snapshot)}
+      scope={{ workspaces: new Set(summaryRows.map(row => row.workspaceId.toLowerCase())).size,
+        capacities: new Set(summaryRows.map(row => row.item?.workspace.capacityId).filter(Boolean)).size }}
       status={statusFilter} assessment={assessmentFilter} incomplete={overview.incomplete}
       pendingLookups={ordered.length - summaryRows.length} onStatus={selectStatus}
       onAssessment={value => { setAssessmentFilter(value); setStatusFilter('v1'); setTab('endpoints'); setPage(0); }}

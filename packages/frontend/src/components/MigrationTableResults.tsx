@@ -11,10 +11,11 @@ export interface MigrationResultRow {
   details?: string;
 }
 
-export function MigrationTableResults({ kind, rows, complete, onRemediation, blockersOnly = false }: {
+export function MigrationTableResults({ kind, rows, complete, onRemediation, blockersOnly = false, successSummarized = false }: {
   kind: 'preflight' | 'upgrade'; rows: MigrationResultRow[]; complete: boolean;
   onRemediation?(id: string): void;
   blockersOnly?: boolean;
+  successSummarized?: boolean;
 }) {
   const onlyBlockers = kind === 'preflight' && blockersOnly;
   const labels = kind === 'preflight'
@@ -41,10 +42,10 @@ export function MigrationTableResults({ kind, rows, complete, onRemediation, blo
   const action = 'min-h-control rounded-lg px-300 py-200 text-200 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
   function changeFilter(value: Outcome | 'all') { setFilter(value); setPage(0); }
   return <section aria-label={kind === 'preflight' ? 'Preflight table results' : 'Upgrade table results'} className="min-w-0 space-y-400">
-    {!onlyBlockers && <><div role="status" className={`rounded-xl p-300 text-200 ${conclusive && !counts.fail ? 'bg-success-background text-success' : 'bg-warning-background text-warning'}`}>
+    {!onlyBlockers && <>{!(successSummarized && conclusive && counts.pass === rows.length) && <div role="status" className={`rounded-xl p-300 text-200 ${conclusive && !counts.fail ? 'bg-success-background text-success' : 'bg-warning-background text-warning'}`}>
       <p className="font-semibold">{headline}</p>
       {!conclusive && <p className="mt-100">{rows.length ? 'Counts reflect returned results, not verified coverage of the entire endpoint.' : 'No table results were returned. Readiness or upgrade completion cannot be established.'}</p>}
-    </div>
+    </div>}
     <div role="group" aria-label="Result count filters" className="grid grid-cols-3 gap-200 sm:gap-300">
       {(['pass', 'fail', 'unknown'] as const).map(outcome => <button key={outcome} aria-label={`${labels[outcome]}: ${counts[outcome]} table${counts[outcome] === 1 ? '' : 's'}`} aria-pressed={filter === outcome}
         onClick={() => changeFilter(outcome)}

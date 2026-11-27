@@ -717,7 +717,7 @@ describe('migration cockpit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue to version check' }));
     await screen.findByRole('navigation', { name: 'Migration steps' });
     expect(screen.getByRole('tab', { name: 'Migration workflow' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('STEP 1 OF 5')).toBeVisible();
+    expect(screen.getByText('STEP 1 OF 4')).toBeVisible();
     expect(saveMigration).toHaveBeenCalledTimes(1);
     expect(runMigrationAssessment).not.toHaveBeenCalled();
   });
@@ -870,12 +870,12 @@ describe('migration cockpit', () => {
     expect(screen.queryByLabelText('Migration owner')).not.toBeInTheDocument();
     const workflow = screen.getByRole('navigation', { name: 'Migration steps' });
     expect(within(workflow).getAllByRole('button').map(button => button.textContent)).toEqual([
-      '1Check version', '2Run preflight', '3Run upgrade', '4Review results', '5ValidateExternal checks required',
+      '1Check version', '2Run preflight', '3Run upgrade', '4Results and follow-up',
     ]);
-    expect(screen.getByText('STEP 1 OF 5')).toBeVisible();
-    expect(screen.getByText('API evidence: 0 of 3 checkpoints confirmed.')).toBeVisible();
+    expect(screen.getByText('STEP 1 OF 4')).toBeVisible();
+    expect(screen.queryByText(/API evidence:/)).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /maintenance window, required tables/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Check version' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Check readiness' })).toBeVisible();
     expect(screen.queryByRole('button', { name: 'View preflight' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Previous step' })).not.toBeInTheDocument();
     fireEvent.click(within(workflow).getByRole('button', { name: /Run preflight/ }));
@@ -883,23 +883,22 @@ describe('migration cockpit', () => {
     expect(screen.queryByRole('region', { name: 'Preflight table results' })).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
     fireEvent.click(within(workflow).getByRole('button', { name: /Run upgrade/ }));
-    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review and confirm upgrade' })).toBeDisabled();
     expect(screen.getByText(/Run a successful current version check/)).toBeVisible();
     for (const label of ['Recorded operation state', 'Response mode', 'Operation ID (required for asynchronous completion)',
       'Request submitted at (ISO UTC)', 'Operation evidence / attempt history', 'Change note for the next saved revision']) {
       expect(screen.queryByLabelText(label)).not.toBeInTheDocument();
     }
     expect(screen.queryByText('Notebook-led execution:')).not.toBeInTheDocument();
-    fireEvent.click(within(workflow).getByRole('button', { name: /Review results/ }));
+    fireEvent.click(within(workflow).getByRole('button', { name: /Results and follow-up/ }));
     expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveTextContent('No upgrade results yet');
     fireEvent.click(screen.getByText('How to interpret results', { selector: 'summary' }));
     expect(screen.getByRole('region', { name: 'How to interpret upgrade results' })).toHaveTextContent("Failed tables remain on V1 and don't sync automatically.");
-    fireEvent.click(within(workflow).getByRole('button', { name: /Validate/ }));
-    expect(screen.getByText('STEP 5 OF 5')).toBeVisible();
+    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
     expect(screen.getByText(/^Upgrade results are required before validation can complete/)).toBeVisible();
     expect(screen.queryByLabelText('dbo.Customers version')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End of workflow' })).not.toBeInTheDocument();
-    expect(screen.getByRole('region', { name: 'Required validation checks' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Operational checks before acceptance' })).toBeVisible();
     expect(screen.queryByLabelText('Pipeline and final acceptance evidence')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Item details' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('tab', { name: 'Item history' }));
@@ -994,6 +993,44 @@ describe('migration cockpit', () => {
       version: kind === 'version' ? 'V2' : null, tables: kind === 'preflight' ? [] : null } satisfies AssessmentResult;
   }
 
+  it('runs version and preflight from one saved readiness action and opens upgrade without submitting it', async () => {
+    const fixture = await openApiStep('version');
+    vi.mocked(runMigrationAssessment).mockImplementation(async (plan, kind) => {
+      expect(vi.mocked(saveMigration).mock.lastCall![0].plan.readinessRequestedAt).toBeTruthy();
+      const at = new Date().toISOString();
+      return { ...fixture, attempt: { ...fixture.attempt, kind, requestedAt: at, observedAt: at },
+        version: kind === 'version' ? 'V1' : null, tables: null,
+        ...(kind === 'preflight' ? { preflight: { evaluatedTableCount: plan.tables.length, eligibleTableCount: plan.tables.length, blockers: [] } } : {}) };
+    });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check readiness' })));
+    await screen.findByText('STEP 3 OF 4');
+    expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => [call[1], call[2]])).toEqual([['version', ''], ['preflight', '']]);
+    expect(saveMigration).toHaveBeenCalledTimes(4);
+    expect(screen.getByRole('button', { name: 'Review and confirm upgrade' })).toBeEnabled();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    const persisted = vi.mocked(saveMigration).mock.lastCall![0];
+    cleanup(); vi.mocked(loadMigration).mockResolvedValue(persisted);
+    vi.mocked(listMigrations).mockResolvedValue([{ id: 'record', name: persisted.plan.name,
+      workspaceId: fixture.attempt.workspaceId, endpointId: fixture.attempt.endpointId, snapshotId: 'snapshot',
+      chunkCount: 1, updatedAt: '', owner_id: 'owner' }]);
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    expect(screen.getByText('STEP 3 OF 4')).toBeVisible();
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
+  });
+
+  it('stops readiness at a failed version read instead of submitting preflight', async () => {
+    const fixture = await openApiStep('version');
+    vi.mocked(runMigrationAssessment).mockResolvedValue({ ...fixture, version: null,
+      attempt: { ...fixture.attempt, state: 'Failed', httpStatus: 403 } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check readiness' })));
+    expect(screen.getByText('Access denied')).toBeVisible();
+    expect(screen.getByText('STEP 1 OF 4')).toBeVisible();
+    expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => call[1])).toEqual(['version']);
+    expect(vi.mocked(saveMigration).mock.lastCall![0].plan.readinessRequestedAt).toBeTruthy();
+  });
+
   async function openValidationFixture() {
     const record: MigrationRecord = { id: 'validation-record', name: 'Validation endpoint',
       workspaceId: '00000000-0000-0000-0000-000000000001', endpointId: '00000000-0000-0000-0000-000000000002',
@@ -1014,14 +1051,14 @@ describe('migration cockpit', () => {
     const view = render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review Validation endpoint' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Validate/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Results and follow-up/ }));
     return { view, read: () => document };
   }
 
   it('saves operator identity and attempt-scoped evidence, reloads it, and leaves API verification unchanged', async () => {
     const fixture = await openValidationFixture();
-    const checks = screen.getByRole('region', { name: 'Required validation checks' });
-    const trace = screen.getByText('API trace details', { selector: 'summary' }).closest('details')!;
+    const checks = screen.getByRole('region', { name: 'Operational checks before acceptance' });
+    const trace = screen.getByText('Upgrade API trace', { selector: 'summary' }).closest('details')!;
     expect(checks.compareDocumentPosition(trace) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(trace).not.toHaveAttribute('open');
     expect(screen.queryByText('Last completed migration attempt')).not.toBeInTheDocument();
@@ -1035,13 +1072,13 @@ describe('migration cockpit', () => {
     expect(fixture.read().events[0].action).toBe('Operator validation recorded');
     expect(fixture.read().plan.tables[0].synchronization).toBe('unknown');
     expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('1 of 4 operator checks recorded');
-    expect(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Review results/ })).toHaveTextContent('Operator review recorded');
+    expect(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Results and follow-up/ })).toHaveTextContent('Operator review recorded');
     expect(runMigrationAssessment).not.toHaveBeenCalled();
     fixture.view.unmount();
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review Validation endpoint' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Validate/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Results and follow-up/ }));
     expect(screen.getByRole('region', { name: 'Required table upgrade coverage' })).toHaveTextContent('Operator-confirmed');
     expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('1 of 4');
   });
@@ -1062,22 +1099,22 @@ describe('migration cockpit', () => {
     expect(runMigrationAssessment).not.toHaveBeenCalled();
   });
 
-  it('shares target context across all steps and places actions in centered panels rather than headers', async () => {
+  it('shares target context across all steps and places actions in compact panels rather than headers', async () => {
     const fixture = await openApiStep('version');
     const context = screen.getByRole('region', { name: 'Migration context' });
     expect(context).toHaveTextContent('Endpoint');
     expect(context).toHaveTextContent('Name unavailable');
     expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument();
     const navigation = screen.getByRole('navigation', { name: 'Migration steps' });
-    for (const [title, action] of [['Check version', 'Check version'], ['Run preflight', 'Run preflight'],
-      ['Run upgrade', 'Upgrade endpoint'], ['Review results', 'Review upgrade status'], ['Validate', 'Recheck endpoint']]) {
+    for (const [title, action] of [['Check version', 'Check readiness'], ['Run preflight', 'Run preflight'],
+      ['Run upgrade', 'Review and confirm upgrade'], ['Results and follow-up', 'Review upgrade status']]) {
       fireEvent.click(within(navigation).getByRole('button', { name: new RegExp(title) }));
       expect(screen.getByRole('region', { name: 'Migration context' })).toBe(context);
       expect(within(context).getByRole('button', { name: `Copy Workspace ID ${fixture.attempt.workspaceId}` })).toBeVisible();
       expect(within(context).getByRole('button', { name: `Copy SQL endpoint ID ${fixture.attempt.endpointId}` })).toBeVisible();
       const stepHeader = screen.getByLabelText('Current migration step');
       expect(within(stepHeader).queryByRole('button')).not.toBeInTheDocument();
-      expect(screen.getByRole(title === 'Validate' || title === 'Review results' ? 'region' : 'group', { name: title === 'Validate' ? 'Required validation checks' : title === 'Review results' ? 'Next migration action' : 'Step actions' })).toContainElement(screen.getByRole('button', { name: action }));
+      expect(screen.getByRole(title === 'Results and follow-up' ? 'region' : 'group', { name: title === 'Results and follow-up' ? 'Next migration action' : 'Step actions' })).toContainElement(screen.getByRole('button', { name: action }));
       expect(screen.queryByText('Execution safeguards')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Review common preflight blockers' })).not.toBeInTheDocument();
       expect(within(screen.getByLabelText('Selected item header')).queryByRole('button', { name: 'Check version' })).not.toBeInTheDocument();
@@ -1096,8 +1133,7 @@ describe('migration cockpit', () => {
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
     expect(screen.getByRole('alert')).toHaveTextContent('API unavailable');
-    expect(screen.getByRole('alert')).toHaveTextContent('HTTP 404');
-    expect(screen.getByRole('alert')).toHaveTextContent('Last attempt:');
+    expect(screen.getByRole('alert')).not.toHaveTextContent(/HTTP 404|Last attempt:/);
     expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
     expect(screen.queryByText(/Ready to assess/)).not.toBeInTheDocument();
     expect(within(screen.getByRole('group', { name: 'Step actions' })).getByRole('button', { name: 'Run preflight' })).toBeEnabled();
@@ -1109,15 +1145,15 @@ describe('migration cockpit', () => {
 
   it('rechecks version from Validate without implying full validation and briefly shows actual save feedback', async () => {
     const fixture: AssessmentResult = await openApiStep('version');
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Validate/ }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Results and follow-up/ }));
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Recheck endpoint' })));
     expect(runMigrationAssessment).toHaveBeenCalledWith(expect.anything(), 'version', '');
-    expect(screen.getByText('STEP 5 OF 5')).toBeVisible();
+    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
     expect(screen.getByText(/^Upgrade results are required before validation can complete/)).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Recheck endpoint' })).toHaveClass('bg-primary');
-    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Saved');
+    expect(screen.getByRole('button', { name: 'Recheck endpoint' })).not.toHaveClass('bg-primary');
+    expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument(), { timeout: 4500 });
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
   });
@@ -1130,7 +1166,8 @@ describe('migration cockpit', () => {
     await waitFor(() => expect(runMigrationAssessment).toHaveBeenCalledOnce());
     const actions = screen.getByRole('group', { name: 'Step actions' });
     expect(within(actions).getByRole('button', { name: 'Running preflight...' })).toBeDisabled();
-    expect(screen.getByText('Waiting for the API response.')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Preflight action panel' })).toHaveTextContent('Running preflight...');
+    expect(screen.queryByText('Waiting for the API response.')).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
     fixture.attempt.state = 'Pending';
@@ -1169,7 +1206,7 @@ describe('migration cockpit', () => {
     expect(vi.mocked(saveMigration).mock.calls[0][0].plan.versionAttempt?.state).toBe('Unknown');
     expect(vi.mocked(saveMigration).mock.calls[1][0].plan.versionAttempt).toMatchObject({ state: 'Unavailable', httpStatus: 404 });
     fireEvent.click(within(assessment).getByRole('button', { name: 'View assessment details' }));
-    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version: Unknown');
+    expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version not confirmed');
     fireEvent.click(screen.getByRole('tab', { name: 'Item history' }));
     expect(screen.getByText('Version check: Unavailable')).toBeVisible();
   });
@@ -1199,7 +1236,8 @@ describe('migration cockpit', () => {
     const version: AssessmentResult = { ...fixture, attempt: { ...fixture.attempt, kind: 'version' }, tables: null, version: 'V2' };
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce(version);
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Check version/ }));
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check version' })));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check readiness' })));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Check version/ }));
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
     expect(vi.mocked(saveMigration).mock.calls[3][0].plan.versionCheckedAt).toBe(version.attempt.observedAt);
   });
@@ -1243,8 +1281,8 @@ describe('migration cockpit', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
     expect(await screen.findByRole('status', { name: 'Endpoint migration status' })).toHaveTextContent('V2 - Verified');
     fireEvent.click(screen.getByRole('tab', { name: 'Migration workflow' }));
-    expect(screen.getByText('API evidence: 1 of 3 checkpoints confirmed.')).toBeVisible();
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Review results/ }));
+    expect(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Check version/ })).toHaveTextContent('V2 at last check');
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Results and follow-up/ }));
     expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveTextContent('No upgrade results yet');
     fireEvent.click(screen.getByText('Previously recorded upgrade evidence (read-only)', { selector: 'summary' }));
     expect(screen.getByText('Complete operation results')).toBeVisible();
@@ -1300,7 +1338,7 @@ describe('migration cockpit', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
       expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => call[2])).toEqual(['', operationId]);
-      expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('All evaluated tables eligible');
+      expect(screen.getByRole('region', { name: 'Preflight summary' })).toHaveTextContent('Preflight complete');
       const saved = vi.mocked(saveMigration).mock.lastCall![0];
       expect(saved.plan.preflightResult).toEqual({ evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] });
       expect(saved.plan.preflightAttempt).toMatchObject({ state: 'Succeeded', operationId, requestedAt: fixture.attempt.requestedAt });
@@ -1350,26 +1388,23 @@ describe('migration cockpit', () => {
     expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Rerun preflight' })).toBeVisible();
     expect(screen.queryByRole('checkbox', { name: /I reviewed this assessment/ })).not.toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'Automatic saving' })).toHaveTextContent('Saved');
+    expect(screen.queryByRole('status', { name: 'Automatic saving' })).not.toBeInTheDocument();
     expect(saveMigration).toHaveBeenCalledTimes(2);
     expect(vi.mocked(saveMigration).mock.calls[1][0].plan.inventoryReconciled).toBe(false);
     expect(within(navigation).getByRole('button', { name: /Run upgrade/ })).toBeEnabled();
     fireEvent.click(within(navigation).getByRole('button', { name: /Run upgrade/ }));
-    expect(screen.getByText('STEP 3 OF 5')).toBeVisible();
-    const upgrade = screen.getByRole('button', { name: 'Upgrade endpoint' });
+    expect(screen.getByText('STEP 3 OF 4')).toBeVisible();
+    const upgrade = screen.getByRole('button', { name: 'Review and confirm upgrade' });
     expect(upgrade).toBeDisabled();
     fireEvent.click(upgrade);
     expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
     expect(saveMigration).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
+    fireEvent.click(screen.getByText('Upgrade API trace', { selector: 'summary' }));
     expect(screen.getByLabelText(`POST https://api.fabric.microsoft.com/v1/workspaces/${fixture.attempt.workspaceId}/sqlEndpoints/${fixture.attempt.endpointId}/upgradeMetadataSync`)).toBeVisible();
     expect(screen.getByText('No API attempt recorded.')).toBeVisible();
-    fireEvent.click(within(navigation).getByRole('button', { name: /Review results/ }));
-    expect(screen.getByText('STEP 4 OF 5')).toBeVisible();
-    fireEvent.click(within(navigation).getByRole('button', { name: /Validate/ }));
-    expect(screen.getByText('STEP 5 OF 5')).toBeVisible();
-    fireEvent.click(within(navigation).getByRole('button', { name: /Review results/ }));
-    expect(screen.getByText('STEP 4 OF 5')).toBeVisible();
+    fireEvent.click(within(navigation).getByRole('button', { name: /Results and follow-up/ }));
+    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Operational checks before acceptance' })).toBeVisible();
     expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
   });
 
@@ -1393,24 +1428,24 @@ describe('migration cockpit', () => {
   }
 
   async function confirmUpgrade() {
-    fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
-    const dialog = screen.getByRole('dialog', { name: 'Upgrade SQL endpoint' });
+    fireEvent.click(screen.getByRole('button', { name: 'Review and confirm upgrade' }));
+    const dialog = screen.getByRole('dialog', { name: 'Upgrade Endpoint to V2?' });
     expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus();
-    expect(within(dialog).getByRole('button', { name: 'Confirm upgrade' })).toBeDisabled();
+    expect(within(dialog).getByRole('button', { name: 'Start upgrade' })).toBeDisabled();
     fireEvent.click(within(dialog).getByRole('checkbox'));
-    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm upgrade' })));
+    await act(async () => fireEvent.click(within(dialog).getByRole('button', { name: 'Start upgrade' })));
   }
 
   it.each(['Succeeded', 'succeeded'])('requires upgrade confirmation and resumes a saved operation with outcome %s after reload', async itemMigrationStatus => {
     const { view, baseline } = await openUpgrade();
-    screen.getByRole('button', { name: 'Upgrade endpoint' }).focus();
-    fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
+    screen.getByRole('button', { name: 'Review and confirm upgrade' }).focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Review and confirm upgrade' }));
     expect(runMigrationAssessment).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(saveMigration).not.toHaveBeenCalled();
-    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toHaveFocus();
-    fireEvent.click(screen.getByRole('button', { name: 'Upgrade endpoint' }));
-    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Upgrade SQL endpoint' }), { key: 'Escape' });
+    expect(screen.getByRole('button', { name: 'Review and confirm upgrade' })).toHaveFocus();
+    fireEvent.click(screen.getByRole('button', { name: 'Review and confirm upgrade' }));
+    fireEvent.keyDown(screen.getByRole('dialog', { name: 'Upgrade Endpoint to V2?' }), { key: 'Escape' });
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(runMigrationAssessment).not.toHaveBeenCalled();
     const at = new Date().toISOString(), operationId = '00000000-0000-0000-0000-000000000003';
@@ -1437,18 +1472,18 @@ describe('migration cockpit', () => {
         tableStatuses: [{ schema: 'dbo', tableName: 'Orders', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: at, error: null }] } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check upgrade progress' })));
     expect(vi.mocked(runMigrationAssessment).mock.calls[1][2]).toBe(operationId);
-    expect(screen.getByText('API evidence: 3 of 3 checkpoints confirmed.')).toBeVisible();
-    const resultsStep = within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Review results/ });
+    expect(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run upgrade/ })).toHaveTextContent('1/1 V2 results');
+    const resultsStep = within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Results and follow-up/ });
     expect(resultsStep).toHaveTextContent('Results received');
     expect(within(resultsStep).queryByLabelText('Evidence confirmed')).not.toBeInTheDocument();
-    expect(screen.getByText('Table review and external validation are still required.')).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Operational checks before acceptance' })).toBeVisible();
     expect(vi.mocked(saveMigration).mock.lastCall?.[0].plan.tables[0]).toMatchObject({ synchronization: 'unknown', freshness: 'unknown', consumers: 'unknown' });
-    expect(screen.queryByRole('button', { name: 'Upgrade endpoint' })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Review results' }));
+    expect(screen.queryByRole('button', { name: 'Review and confirm upgrade' })).not.toBeInTheDocument();
+    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
     expect(screen.getByRole('table')).toHaveTextContent('dbo.Orders');
     expect(screen.getByText('Upgrade complete')).toBeVisible();
     expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Continue to validation' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Review operational checks' }));
     expect(screen.getByRole('button', { name: 'Recheck endpoint' })).toBeVisible();
     expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
   });
@@ -1459,10 +1494,52 @@ describe('migration cockpit', () => {
     await confirmUpgrade();
     expect(runMigrationAssessment).not.toHaveBeenCalled();
     expect(screen.getByRole('alert')).toHaveTextContent('The API check was not submitted.');
-    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review and confirm upgrade' })).toBeDisabled();
   });
 
-  it('automatically resumes an accepted upgrade after reload, saves its result, and leaves review and validation manual', async () => {
+  it('automatically rechecks partial upgrades without calling them complete or submitting another upgrade', async () => {
+    const { baseline } = await openUpgrade();
+    vi.mocked(runMigrationAssessment).mockImplementation(async (_plan, kind) => {
+      const at = new Date().toISOString();
+      const attempt = { kind, workspaceId: baseline.workspaceId, endpointId: baseline.endpointId, requestedAt: at, observedAt: at,
+        state: 'Succeeded' as const, httpStatus: 200, requestId: null, operationId: null, retryAfterSeconds: null, message: 'Documented API result' };
+      return kind === 'upgrade' ? { attempt, version: null, tables: null,
+        upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'PartiallySucceeded',
+          tableStatuses: [{ schema: 'dbo', tableName: 'Remaining', syncArchitectureVersion: 'V1', lastSuccessfulSyncDateTime: null, error: null }] } }
+        : { attempt, version: 'V2', tables: null };
+    });
+    await confirmUpgrade();
+    await screen.findByText('V2 confirmed', { exact: true });
+    expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => [call[1], call[2]])).toEqual([['upgrade', ''], ['version', '']]);
+    expect(screen.getByText('Upgrade partially completed')).toBeVisible();
+    expect(screen.queryByText('Upgrade complete')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Review preflight' })).toBeVisible();
+    expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('0 of 4 operator checks recorded');
+    expect(vi.mocked(saveMigration).mock.lastCall![0].plan.tables[0]).toMatchObject({ version: 'V1', synchronization: 'unknown' });
+  });
+
+  it('pauses automatic post-upgrade verification when its request trace cannot be saved', async () => {
+    const { baseline } = await openUpgrade();
+    vi.mocked(runMigrationAssessment).mockImplementation(async (_plan, kind) => {
+      const at = new Date().toISOString();
+      return { attempt: { kind, workspaceId: baseline.workspaceId, endpointId: baseline.endpointId, requestedAt: at, observedAt: at,
+        state: 'Succeeded', httpStatus: 200, requestId: null, operationId: null, retryAfterSeconds: null, message: 'Documented API result' },
+        version: null, tables: null, upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'Succeeded',
+          tableStatuses: [{ schema: 'dbo', tableName: 'Required', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: null, error: null }] } };
+    });
+    const saveNormally = vi.mocked(saveMigration).getMockImplementation()!;
+    vi.mocked(saveMigration).mockImplementation(async (...args) => {
+      if (vi.mocked(saveMigration).mock.calls.length === 3) throw new Error('Post-upgrade trace storage unavailable');
+      return saveNormally(...args);
+    });
+    await confirmUpgrade();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Post-upgrade trace storage unavailable');
+    expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => call[1])).toEqual(['upgrade']);
+    expect(saveMigration).toHaveBeenCalledTimes(3);
+    expect(screen.getByRole('button', { name: 'Recheck endpoint' })).toBeDisabled();
+  });
+
+  it('automatically resumes an accepted upgrade, opens results, and saves a post-upgrade version read without recording operator acceptance', async () => {
     const { view, baseline } = await openUpgrade();
     const at = new Date().toISOString(), operationId = '00000000-0000-0000-0000-000000000003';
     const accepted: AssessmentResult = { attempt: { kind: 'upgrade', workspaceId: baseline.workspaceId, endpointId: baseline.endpointId,
@@ -1483,6 +1560,11 @@ describe('migration cockpit', () => {
         attempt: { ...accepted.attempt, state: 'Succeeded', httpStatus: 200, observedAt: new Date().toISOString(), retryAfterSeconds: null },
         upgrade: { syncArchitectureVersion: 'V2', itemMigrationStatus: 'succeeded',
           tableStatuses: [{ schema: 'dbo', tableName: 'Orders', syncArchitectureVersion: 'V2', lastSuccessfulSyncDateTime: at, error: null }] } }));
+      vi.mocked(runMigrationAssessment).mockImplementationOnce(async () => ({
+        attempt: { ...accepted.attempt, kind: 'version', operationId: null, requestedAt: new Date().toISOString(),
+          observedAt: new Date().toISOString(), state: 'Succeeded', httpStatus: 200, retryAfterSeconds: null },
+        version: 'V2', tables: null,
+      }));
       await act(async () => fireEvent.click(review));
       fireEvent.click(screen.getByRole('tab', { name: 'Migration workflow' }));
       fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run upgrade/ }));
@@ -1490,18 +1572,23 @@ describe('migration cockpit', () => {
       expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => [call[1], call[2]])).toEqual([['upgrade', ''], ['upgrade', operationId]]);
-      expect(screen.getByRole('region', { name: 'Upgrade action panel' })).toHaveClass('bg-success-background/40');
-      expect(screen.getByText('STEP 3 OF 5')).toBeVisible();
+      expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveClass('bg-success-background/40');
+      expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
       const navigation = screen.getByRole('navigation', { name: 'Migration steps' });
       expect(within(navigation).getByRole('button', { name: /Check version/ })).toHaveTextContent('V1 at last check');
       expect(within(navigation).getByRole('button', { name: /Run preflight/ })).toHaveTextContent('1/1 eligible · Before upgrade');
       expect(within(navigation).getByRole('button', { name: /Run upgrade/ })).toHaveTextContent('1/1 V2 results');
-      expect(within(navigation).getByRole('button', { name: /Review results/ })).toHaveTextContent('Results received');
-      expect(within(navigation).getByRole('button', { name: /Review results/ }).querySelector('[aria-label="Evidence confirmed"]')).toBeNull();
+      expect(within(navigation).getByRole('button', { name: /Results and follow-up/ })).toHaveTextContent('Results received');
+      expect(within(navigation).getByRole('button', { name: /Results and follow-up/ }).querySelector('[aria-label="Evidence confirmed"]')).toBeNull();
       expect(vi.mocked(saveMigration).mock.lastCall![0].plan).toMatchObject({ operation: 'Succeeded', upgradeAttempt: { state: 'Succeeded', operationId } });
       expect(vi.mocked(saveMigration).mock.lastCall![0].plan.tables[0].synchronization).toBe('unknown');
       await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
-      expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
+      expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => [call[1], call[2]])).toEqual([['upgrade', ''], ['upgrade', operationId], ['version', '']]);
+      expect(vi.mocked(saveMigration).mock.lastCall![0].plan.versionAttempt).toMatchObject({ state: 'Succeeded', kind: 'version' });
+      expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('1 API check confirmed');
+      expect(screen.getByRole('status', { name: 'Validation progress' })).toHaveTextContent('0 of 4 operator checks recorded');
+      expect(screen.getByText('Operational checks pending')).toBeVisible();
+      expect(vi.mocked(saveMigration).mock.lastCall![0].plan.validationEvidence).toBeUndefined();
     } finally { vi.useRealTimers(); }
   });
 
@@ -1509,7 +1596,7 @@ describe('migration cockpit', () => {
     await openUpgrade();
     vi.mocked(runMigrationAssessment).mockRejectedValueOnce(new Error('Connection interrupted'));
     await confirmUpgrade();
-    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Review and confirm upgrade' })).toBeDisabled();
     expect(vi.mocked(saveMigration).mock.lastCall?.[0].plan).toMatchObject({ operation: 'Unknown', upgradeAttempt: { state: 'Unknown' } });
     expect(screen.getByRole('alert')).toHaveTextContent('Do not resubmit');
   });

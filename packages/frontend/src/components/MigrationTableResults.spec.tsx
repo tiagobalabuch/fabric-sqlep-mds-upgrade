@@ -79,6 +79,18 @@ describe('migration table result presentation', () => {
     expect(screen.queryByText('All tables upgraded')).not.toBeInTheDocument();
   });
 
+  it.each([
+    [[ready], true, false],
+    [[ready, blocked], true, true],
+    [[ready], false, true],
+    [[ready, unknown], true, true],
+  ] satisfies [MigrationResultRow[], boolean, boolean][])('suppresses only a duplicated conclusive success summary: %j', (rows, complete, warning) => {
+    render(<MigrationTableResults kind="upgrade" rows={rows} complete={complete} successSummarized />);
+    expect(screen.queryByText('All tables upgraded')).not.toBeInTheDocument();
+    expect(Boolean(screen.queryByText(/Results incomplete|Partially upgraded/))).toBe(warning);
+    expect(screen.getByRole('group', { name: 'Result count filters' })).toBeVisible();
+  });
+
   it.each([100, 1000])('keeps %i table results bounded, supports direct paging, and searches across every page', count => {
     const rows: MigrationResultRow[] = Array.from({ length: count }, (_, index) => ({
       name: `dbo.Table_${index}`, outcome: index === count - 1 ? 'fail' : 'pass', finding: index === count - 1 ? 'Requires remediation' : '',

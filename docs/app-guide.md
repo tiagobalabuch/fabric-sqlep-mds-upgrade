@@ -89,6 +89,13 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   saved evidence; it does not delete or change Fabric resources.
 - Version scorecards and the **Status** filter control the same endpoint list.
   The unconfirmed-version breakdown is part of its parent total, not extra endpoints.
+  Semantic icons, V1/V2 pills, and accent bars identify each bucket; a separate
+  selection ring and **Filtered** chip indicate an active version/subfilter.
+  **Confirmed V2** percentages describe saved version distribution across the
+  identified endpoint scope, not upgrades performed or accepted migrations.
+  Workspace and known-capacity counts use that same scope. Status/preflight filters
+  change the list, not the scorecard denominator. Count guidance sits beside the
+  **Migration overview** heading.
 - **Added manually** / **Discovered** describes how an item entered the app.
   It does not establish freshness or readiness.
 - Collapsed workspace headers align endpoint-check summaries with **Sync status**.
@@ -152,19 +159,23 @@ freshness, observation, acceptance, and recovery criteria.
 
 Open the endpoint's **Migration workflow**:
 
-1. In **Check version**, select **Check version**.
-2. In **Run preflight**, select **Run preflight**.
-3. Review the outcome and open **API trace** for request details or errors.
+1. In **Check version**, select **Check readiness**. The app saves this intent,
+   checks the current version, and then runs preflight automatically when the
+   version check succeeds and no migration or preflight is active or uncertain.
+2. The stepper shows each phase separately. Ready preflight opens **Run upgrade**;
+   blockers stay in **Run preflight** for remediation. No upgrade is submitted.
+3. Inspect either saved result or open **API trace** for details. Individual
+   rechecks and **Run preflight / Rerun preflight** remain available for recovery.
 
 Use the prominent next action inside the result card after receiving a result:
 
-- V1: **Continue to preflight**.
+- V1: **Review preflight** when an attempt is recorded, otherwise **Continue to preflight**.
 - V2: **Review synchronization**, including unresolved tables; V2 is not acceptance.
-- Eligible preflight: **Continue to upgrade**, then review preparation and confirm
+- Eligible preflight: **Review upgrade**, then review preparation and confirm
   the change explicitly. Continuing submits nothing.
 - Blocked preflight: **Review blockers**, remediate outside the app, and rerun.
-- A recorded upgrade: **Review results**, then **Continue to validation**
-  only when successful results and coverage are complete.
+- A recorded upgrade: **Results and follow-up** combines table outcomes, the
+  automatic endpoint recheck, and operational checks in the fourth/final step.
   A saved pre-upgrade version check also points to these results, not a restarted
   preflight; an active or uncertain upgrade points to operation progress.
 
@@ -172,15 +183,28 @@ Successful rechecks sit beside the primary next action as secondary actions.
 The stepper provides direct navigation without duplicate footer buttons.
 Empty migration-status metadata is hidden; active migrations, failed or uncertain
 attempts, and table failures remain visible. Successful historical attempts appear
-as compact result metadata and are not evidence of current acceptance. Legacy V1 uses a neutral
+inside the version API trace and are not evidence of current acceptance. Legacy V1 uses a neutral
 result surface and amber version badge, not a migration-success signal.
-Use the single collapsed **API trace details** disclosure for diagnostics.
+Use collapsed API trace disclosures for diagnostics.
 Steps remain freely browsable; neither
 navigation nor API receipt records human review. The stepper marks result review
-as **Results received**, not verified, and progress counts three API checkpoints
-instead of claiming all workflow activities are verified. The footer labels this
-as **API evidence** and reminds you that table review and external validation
-are still required.
+as **Results received**, not verified. The stepper summarizes the three API
+checkpoints without repeating footer disclaimers; the final operational checklist
+retains the acceptance and pipeline requirements.
+
+Main cards show state, essential counts, and the next action. Successful HTTP
+statuses and exact UTC timestamps stay inside collapsed API traces; upgrade and
+post-upgrade version reads have distinct trace labels. Failed or inconclusive
+checks, missing coverage, retry countdowns, and save errors remain visible.
+Unrequested checks say **Not checked**, not **Unknown**. **Check readiness** and
+**Recheck readiness** retain the version-to-preflight automation; version-only
+rechecks are labeled separately.
+
+Select **Review and confirm upgrade** to open the confirmation dialog. Review the
+endpoint and workspace, with copyable UUIDs under **Target details**, then confirm
+preflight, permissions, the maintenance window, and the recovery plan before
+selecting **Start upgrade**. The scope remains the entire endpoint and execution
+uses the app owner's Fabric permissions.
 
 Completed steps summarize saved evidence: the version at its last check,
 eligible/evaluated preflight counts (marked as before upgrade when applicable),
@@ -217,8 +241,20 @@ The countdown honors the last returned **Retry-After** value; when absent, the
 app uses a 10-second fallback, with a minimum one-second scheduling delay.
 Only saved pending operations with valid operation IDs are automatically polled.
 Uncertain outcomes require investigation or a manual GET progress check.
-Automatic completion displays and saves results without advancing the stepper,
-confirming human review, or accepting external validation.
+Readiness started through **Check readiness** advances to upgrade only after a
+successful ready preflight; blockers remain visible in preflight. A terminal
+upgrade result opens **Results and follow-up** and automatically requests one
+current endpoint-version observation after Fabric's retry interval. Saved
+post-result attempts prevent duplicate reads on reopening, including failed reads.
+An unfinished readiness sequence or missing post-upgrade read resumes when the
+saved endpoint's workflow is reopened. Switching endpoints or leaving the workflow
+cancels scheduled new checks; active pending operations retain their saved references.
+Known HTTP 429 version reads from these sequences retry after **Retry-After**
+(10 seconds when absent), with the same 10-minute/60-check budget and no overlapping
+calls. Authentication, permission, unknown, and unclassified failures require
+manual recovery. Failed/uncertain saves pause all automatic follow-on work.
+No automatic action submits an upgrade, records human review, or accepts
+external validation.
 
 Completed preflight results show one outcome card with **Evaluated**, **Eligible**,
 and **Blockers**. Blocking tables show their corrective actions separately.
@@ -255,7 +291,7 @@ Use the in-app **Migration guide** for preparation and supported remediation:
 
 1. Confirm workspace **New metadata sync** is enabled. Creation defaults do not
    migrate existing endpoints. Run a successful version check and preflight.
-2. Open **Run upgrade > Upgrade endpoint**. Verify the workspace and endpoint,
+2. Open **Run upgrade > Review and confirm upgrade**. Verify the workspace and endpoint,
    acknowledge the maintenance window and recovery plan, and select **Confirm
    upgrade**. This changes the **entire endpoint**, using the app owner's permissions.
    Merely opening a step or its confirmation dialog submits nothing.
@@ -264,21 +300,24 @@ Use the in-app **Migration guide** for preparation and supported remediation:
    reference and resumes known pending tracking. **Check upgrade progress** remains
    available for manual recovery; progress checks retrieve the saved operation
    rather than submitting another upgrade.
-4. Open **Review results**. Inspect the migration outcome and every table's
+4. **Results and follow-up** opens automatically after the terminal result is
+   saved. Inspect the migration outcome and every table's
    version, errors, and last successful sync time. Endpoint V2 with V1 tables is
    partial, not complete. Missing or unknown table outcomes remain unresolved.
    Version labels use **Metadata Sync Version** for the endpoint and table results.
    A recognized successful result with complete required table coverage shows
-   **Upgrade complete > Review results > Continue to validation**, not another
-   upgrade action.
+   **Upgrade complete** with a separate **Operational checks pending** status,
+   not another upgrade action or a claim of acceptance.
 5. For partial or failed upgrades, investigate, remediate, and rerun preflight.
    Only then retry; Fabric retries tables not already on V2. Never resubmit an
    active or uncertain request. If no operation reference was returned, investigate
    through Fabric/support; the app deliberately blocks another submission.
-6. In **Validate**, recheck the version. Outside the app, check synchronization,
+6. The app automatically rechecks the endpoint version after the saved upgrade
+   result. **Recheck endpoint** remains secondary for failed or newer observations.
+   Outside the app, check synchronization,
    SQL schema visibility, agreed freshness, and downstream reports
    over the observation period. Investigate failures and repeat checks.
-   **Required validation checks** sits above collapsed SQL tools and API diagnostics;
+   **Operational checks before acceptance** sits above collapsed SQL tools and API diagnostics;
    the app does not present an automatic end-of-workflow acceptance.
 
 **A V2 label alone is not migration completion.** A version recheck is not a SQL
@@ -289,11 +328,12 @@ does not become proof of an app-executed upgrade.
 
 ### Record operator validation evidence
 
-The endpoint recheck is an API observation. The four operator checks are
+The automatic endpoint recheck is an API observation. The four operator checks are
 **Required table upgrade coverage**, **Synchronization and schema visibility**,
 **Freshness and observation period**, and **Reports, queries, and downstream
 consumers**. Receiving table results or opening their review does not confirm them.
-Use **Review results** to inspect the tables, then **Record evidence** on each
+Use **Review results** within the table-coverage row to inspect the tables on the
+same final screen, then **Record evidence** on each
 check. Supply a reference covering every required table or consumer, optional
 notes, and explicit operator confirmation; select **Save evidence**.
 
@@ -321,8 +361,8 @@ Retain up to 50 result/inventory scopes within the existing 1 MB record limit.
 
 **SQL monitoring tools** stays collapsed initially and provides **Copy query** for
 `SELECT * FROM sys.dm_db_external_tables_log_status;`. The guidance link is
-secondary. A successful recheck does not force diagnostics open; the current V2
-result directs you to the checklist instead of repeating stale recheck instructions.
+secondary. A successful automatic or manual recheck does not force diagnostics
+open. Upgrade and endpoint-version traces remain separately labeled and collapsed.
 
 The app supports up to 5,000 returned table rows, with a 1 MB saved-record limit.
 Results render 25 rows per page by default; choose 50 or 100, or jump to the
