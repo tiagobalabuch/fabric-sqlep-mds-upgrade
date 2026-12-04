@@ -612,7 +612,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
       </>}
     </div>
     </div>
-    {!workspaceView && <p className="text-200 text-muted-foreground">Discovery uses the Fabric app owner's access. Migration evidence is private to the signed-in user.</p>}
+    {!workspaceView && <p className="text-200 text-muted-foreground">Discovery uses the Fabric app owner's access. Inventory and migration evidence are shared by all signed-in app users.</p>}
   </section>;
 }
 

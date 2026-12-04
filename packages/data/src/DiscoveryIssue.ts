@@ -1,7 +1,7 @@
 import { entity, role, text, uuid } from '@microsoft/rayfin-core';
 
 @entity()
-@role('authenticated', '*', { policy: (claims, row) => claims.sub.eq(row.owner_id) })
+@role('authenticated', '*')
 export class DiscoveryIssue {
   @uuid() id!: string;
   @text({ max: 30 }) kind!: string;

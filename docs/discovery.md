@@ -19,6 +19,9 @@ completed, but the earlier environment discovery is **Partial**. A successful
 lookup does not establish a complete environment inventory.*
 
 Discovery saves automatically. You can navigate within the app while it runs.
+Saved inventory, findings, and run history are shared by every signed-in app
+user. A colleague opening the same deployment does not need to discover again
+to see your saved data; reload to load the latest saved observations.
 Keep the app open: closing the browser pauses work; reopen it to resume.
 **Rediscover environment** scans the accessible environment, even if the previous
 task looked up only one workspace.

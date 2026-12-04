@@ -3,10 +3,12 @@ import type { DiscoveryIssue, DiscoveryRun, EvidenceChunk, InventoryWorkspace, M
 import { archiveDiscoveryRun, countDiscoveryRuns, discoveryManifest, getDiscoveryRun, initialHistoryFilter, InventoryRemovalError, listDiscoveryContext, listDiscoveryPage, listDiscoveryRuns, loadDiscoveryInventory, persistDiscovery, queueDiscovery, removeInventoryItem, resolvedRegistration, updateDiscovery } from './discovery-store';
 import { acknowledgeIssue, listIssuePage, loadIssueSummary, reopenIssue, resolveIssue, reconcileDiscoveryIssues } from './discovery-issues';
 import type { DiscoverySnapshot } from './fabric-discovery';
+import { stableId } from './evidence-blobs';
 
 const state = vi.hoisted(() => ({
   runs: [] as DiscoveryRun[], inventory: [] as InventoryWorkspace[], chunks: [] as EvidenceChunk[], rejectInventory: false, hydrateDates: false,
   issues: [] as DiscoveryIssue[], records: [] as MigrationRecord[], rejectDelete: false, rejectDeleteId: '',
+  userId: 'owner',
 }));
 vi.mock('@/lib/rayfin-client', () => {
   function collection<T extends { id: string }>(rows: T[], inventory = false) {
@@ -82,7 +84,7 @@ vi.mock('@/lib/rayfin-client', () => {
     };
   }
   return { getRayfinClient: async () => ({
-    auth: { getSession: () => ({ isAuthenticated: true, user: { id: 'owner' } }) },
+    auth: { getSession: () => ({ isAuthenticated: true, user: { id: state.userId } }) },
     data: { DiscoveryRun: collection(state.runs), DiscoveryIssue: collection(state.issues), MigrationRecord: collection(state.records),
       InventoryWorkspace: collection(state.inventory, true), EvidenceChunk: collection(state.chunks) },
   }) };
@@ -105,6 +107,48 @@ describe('persisted discovery and registration lookup', () => {
     vi.setSystemTime(new Date('2026-11-15T10:00:00Z'));
     state.runs.length = 0; state.inventory.length = 0; state.chunks.length = 0; state.issues.length = 0; state.records.length = 0;
     state.rejectInventory = false; state.hydrateDates = false; state.rejectDelete = false; state.rejectDeleteId = '';
+    state.userId = 'owner';
+  });
+
+  it('loads another user\'s discovery and reuses legacy inventory rows when rediscovering', async () => {
+    const run = await persistDiscovery(await queueDiscovery(), snapshot);
+    const row = state.inventory[0];
+    const legacyId = await stableId(`owner/workspace/${workspace.id}`);
+    state.inventory[0] = { ...row, id: legacyId };
+    for (const chunk of state.chunks) if (chunk.recordId === row.id) chunk.recordId = legacyId;
+    state.userId = 'colleague';
+    const loaded = await loadDiscoveryInventory(await listDiscoveryContext());
+    expect(loaded?.workspaces[0].endpoints).toEqual([endpoint]);
+    expect((await listDiscoveryRuns())[0].id).toBe(run.id);
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    expect(state.inventory).toHaveLength(1);
+    expect(state.inventory[0].id).toBe(legacyId);
+  });
+
+  it('uses the same new workspace key regardless of which user discovers it first', async () => {
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    const id = state.inventory[0].id;
+    state.runs.length = 0; state.inventory.length = 0; state.chunks.length = 0;
+    state.userId = 'colleague';
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    expect(state.inventory[0].id).toBe(id);
+  });
+
+  it('preserves legacy resolved finding review state when another user reconciles it', async () => {
+    const failed = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
+      capacityError: { code: 'HTTP403', message: 'Access denied', requestId: null, retryAfterSeconds: null },
+    }] };
+    await reconcileDiscoveryIssues(failed, []);
+    const legacyId = await stableId(`owner/discovery-issue/capacity:${workspace.id}:HTTP403`);
+    state.issues[0].id = legacyId;
+    await resolveIssue(legacyId, 'Access reviewed');
+    const resolved = { ...state.issues[0] };
+    state.userId = 'colleague';
+    await reconcileDiscoveryIssues(failed, []);
+    expect(state.issues).toEqual([resolved]);
+    await reconcileDiscoveryIssues({ ...failed, completedAt: '2026-11-15T10:01:00Z' }, []);
+    expect(state.issues).toHaveLength(1);
+    expect(state.issues[0]).toMatchObject({ id: legacyId, resolvedAt: '', resolutionNote: 'Access reviewed' });
   });
 
   it('removes only the selected endpoint and every page of its evidence while preserving discovery history', async () => {

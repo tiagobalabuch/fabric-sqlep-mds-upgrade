@@ -211,7 +211,7 @@ export async function update({
     log('Deployment cancelled. The prepared folder is retained; no deployment was performed.');
     return prepared;
   }
-  log('Verify the pre-existing item and its evidence/history in the app, reload, and confirm owner-only access.');
+  log('Verify the pre-existing item and its evidence/history in the app, reload, and confirm shared access with another approved user.');
   if (!['y', 'yes'].includes((await ask('Existing data and access checks passed? [y/N]: ')).trim().toLowerCase())) {
     throw new Error(`Update runtime verification is incomplete. Retain both folders and investigate ${prepared.destination}; do not assume rollback is safe.`);
   }

@@ -644,6 +644,10 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           </details>
         </div>
       </header>
+      <section aria-label="API identity and shared data" className="flex items-start gap-200 border-b border-border bg-warning-background px-400 py-300 text-200 text-foreground md:px-600">
+        <ShieldCheck aria-hidden="true" className="icon-size-200 shrink-0 text-warning" />
+        <p><strong>Fabric API calls run as the app owner, not you.</strong> Discovery, checks, and upgrades use the owner's permissions. All signed-in app users share inventory, migration evidence, and edit/delete access. Coordinate changes before starting an upgrade.</p>
+      </section>
       <main className={`mx-auto ${page === 'guide' ? 'max-w-6xl' : page === 'detail' ? 'max-w-[1280px]' : 'max-w-content'} ${page === 'inventory' ? 'inventory-layout' : ''} space-y-600 p-400 md:p-800 xl:p-hero-gutter`}>
         <header aria-label={page === 'detail' ? 'Selected item header' : 'Page header'} className="flex flex-wrap items-center justify-between gap-400">
           <div className={`min-w-0 flex-1 ${page === 'inventory' || page === 'detail' || page === 'discovery' ? 'basis-[360px]' : ''}`}>

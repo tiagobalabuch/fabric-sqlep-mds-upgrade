@@ -93,7 +93,7 @@ Use the **Results** tab to inspect tables, then optionally open **Operational
 follow-up > Record evidence**. Supply a reference covering every required table or consumer, optional
 notes, and explicit operator confirmation; select **Save evidence**.
 
-The app saves the signed-in operator ID and UTC timestamp in the existing private
+The app saves the signed-in operator ID and UTC timestamp in the existing shared
 migration snapshot and records the change in item history. A saved manual check is
 **Operator-confirmed**, never API-verified. Save failures retain form entries,
 show an error, and pause writes; reload and review saved evidence before retrying
@@ -132,7 +132,7 @@ only change the view: they do not rerun preflight or submit an upgrade.
 At 1,000 tables the default view has 40 pages, not 1,000 rendered rows.
 If saving results fails, preserve the displayed evidence and investigate the
 saved attempt; do not assume completion or submit again. Coordinate changes
-across users and tabs: private records are not a shared operation lock. The app
+across users and tabs: shared records are not an atomic operation lock. The app
 also checks Fabric for an active migration immediately before submission.
 
 Fabric can return known migration outcomes with different casing, such as

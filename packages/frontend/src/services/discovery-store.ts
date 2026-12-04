@@ -301,7 +301,7 @@ export async function persistDiscovery(run: DiscoveryRun, snapshot: DiscoverySna
     delete data.observation;
     const text = JSON.stringify(data);
     const hash = await contentHash(text);
-    const id = previous?.id ?? await stableId(`${owner_id}/workspace/${item.workspace.id}`);
+    const id = previous?.id ?? await stableId(`workspace/${item.workspace.id}`);
     const version = await stableId(`${id}/${hash}`);
     const chunkCount = previous?.contentHash === hash ? previous.chunkCount : await writeSnapshot(id, version, text, owner_id);
     const header: InventoryWorkspace = { id, workspaceId: item.workspace.id, snapshotId: version, chunkCount, contentHash: hash,

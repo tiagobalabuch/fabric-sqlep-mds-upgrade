@@ -77,8 +77,13 @@ Freshness and downstream acceptance require external checks; the app does not
 run remediation notebooks or change downstream pipelines.
 
 Fabric requests use the **app owner's identity**, not each viewer's. Administrators
-must share only with approved users. Saved records are private to each signed-in
-user, not team-shared records or a cross-user operation lock.
+must share only with approved users. All signed-in app users can see, edit, and
+delete the same saved inventory, discovery history, findings, and migration
+evidence. The persistent banner reminds users of both boundaries. Shared records
+are not an atomic cross-user operation lock; coordinate changes and reload before
+acting on another operator's work.
+
+See [API identity and SPN constraints](deployment.md#fabric-api-identity).
 
 For support, open **MD SyncLens Help** in the release footer and select
 **Copy support details**. It copies app/build information, not inventory or credentials.

@@ -84,6 +84,21 @@ describe('migration cockpit', () => {
     }));
   });
 
+  it('keeps the API identity and shared-access warning visible across navigation', async () => {
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    const banner = screen.getByRole('region', { name: 'API identity and shared data' });
+    expect(banner).toBeVisible();
+    expect(banner).toHaveTextContent('Fabric API calls run as the app owner, not you.');
+    expect(banner).toHaveTextContent('All signed-in app users share inventory, migration evidence, and edit/delete access.');
+    for (const name of ['Discovery', 'Migration guide', 'Migration overview']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(banner).toBeVisible();
+    }
+    expect(discovery.enqueue).not.toHaveBeenCalled();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
   it('does not turn acknowledged metadata findings into an actionable discovery indicator', async () => {
     vi.mocked(loadIssueSummary).mockResolvedValue({ unreviewed: 0, unresolved: 1 });
     const failure = { code: 'Forbidden', message: 'Capacity permission unavailable', requestId: null, retryAfterSeconds: null };

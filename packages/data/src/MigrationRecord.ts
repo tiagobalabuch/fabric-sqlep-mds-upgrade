@@ -1,9 +1,7 @@
 import { entity, int, role, text, uuid } from '@microsoft/rayfin-core';
 
 @entity()
-@role('authenticated', '*', {
-  policy: (claims, record) => claims.sub.eq(record.owner_id),
-})
+@role('authenticated', '*')
 export class MigrationRecord {
   @uuid() id!: string;
   @text({ max: 200 }) name!: string;

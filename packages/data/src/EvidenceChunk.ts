@@ -1,9 +1,7 @@
 import { entity, int, role, text, uuid } from '@microsoft/rayfin-core';
 
 @entity()
-@role('authenticated', '*', {
-  policy: (claims, chunk) => claims.sub.eq(chunk.owner_id),
-})
+@role('authenticated', '*')
 export class EvidenceChunk {
   @uuid() id!: string;
   @uuid() recordId!: string;

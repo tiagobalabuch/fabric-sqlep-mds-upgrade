@@ -89,7 +89,7 @@ export async function reconcileDiscoveryIssues(snapshot: DiscoverySnapshot | und
     if (!session.isAuthenticated || !session.user) throw new Error('Sign in before saving issue review state.');
     const owner_id = session.user.id;
     const findings = discoveryFindings(snapshot, runs);
-    const current = await Promise.all(findings.map(async finding => ({ finding, id: await stableId(`${owner_id}/discovery-issue/${finding.key}`) })));
+    const current = await Promise.all(findings.map(async finding => ({ finding, id: await stableId(`discovery-issue/${finding.key}`) })));
     const open = (await collectPages(cursor => {
       let query = client.data.DiscoveryIssue.select([...fields]).where({ or: [
         { resolvedAt: { eq: '' } }, { resolvedAt: { neq: '' }, userResolvedAt: { neq: '' } },
@@ -100,16 +100,25 @@ export async function reconcileDiscoveryIssues(snapshot: DiscoverySnapshot | und
       && observationTime(issue.userResolvedAt) === observationTime(issue.resolvedAt)));
     const existing = new Map(open.map(issue => [issue.id, issue]));
     for (let offset = 0; offset < current.length; offset += 100) {
-      const ids = current.slice(offset, offset + 100).map(item => item.id);
+      const batch = current.slice(offset, offset + 100);
       const found = await collectPages(cursor => {
-        let query = client.data.DiscoveryIssue.select([...fields]).where({ id: { in: ids } }).first(100);
+        let query = client.data.DiscoveryIssue.select([...fields]).where({ or: batch.map(({ finding }) => ({
+          kind: { eq: finding.kind }, resourceId: { eq: finding.resourceId }, code: { eq: finding.code },
+        })) }).first(100);
         if (cursor) query = query.after(cursor);
         return query.executePaginated();
       });
       for (const issue of found) existing.set(issue.id, normalizeIssue(issue));
     }
-    for (const { finding, id } of current) {
-      const previous = existing.get(id);
+    const byFinding = new Map([...existing.values()]
+      .sort((a, b) => a.lastSeenAt.localeCompare(b.lastSeenAt) || a.id.localeCompare(b.id))
+      .map(issue => [`${issue.kind}:${issue.resourceId}:${issue.code}`, issue]));
+    for (const item of current) {
+      const { finding } = item;
+      // Reuse legacy user-scoped IDs so sharing preserves saved review state.
+      const previous = byFinding.get(finding.key);
+      const id = previous?.id ?? item.id;
+      item.id = id;
       const observedAt = new Date(observationTime(finding.observedAt)).toISOString();
       const issue: DiscoveryIssue = { id, kind: finding.kind, resourceId: finding.resourceId, area: finding.area, code: finding.code,
         message: finding.message.slice(0, 4000), affectedItems: JSON.stringify(finding.affected), firstSeenAt: previous?.firstSeenAt || observedAt,

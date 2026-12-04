@@ -46,6 +46,13 @@ The app uses Microsoft's published **Preview** APIs. See the
 
 ## Install the app
 
+Choose your deployment sign-in method:
+
+- **[User account (UPN)](docs/deployment.md#user-account-upn-deployment):**
+  use the guided installer below or the documented direct CLI commands.
+- **[Service principal (SPN)](docs/deployment.md#service-principal-spn-deployment):**
+  use the direct CLI instructions with client credentials.
+
 ### What you need
 
 - **Node.js 24 LTS** with npm.
@@ -77,7 +84,14 @@ ID to deploy, then open the app URL it prints.
 
 **Important:** Fabric API calls, including upgrades, use the app owner's identity.
 Share the app only with users authorized to use that access. Saved records are
-private to each signed-in user, not a shared team inventory or operation lock.
+shared by all signed-in app users, including inventory, discovery history,
+findings, and migration evidence. All have edit/delete access; this is not an
+atomic cross-user operation lock.
+
+Per-viewer Fabric API identity is not supported by the current Functions runtime.
+For runtime identity details and API limitations, see
+[API identity](docs/deployment.md#fabric-api-identity) and
+[service principal deployment](docs/deployment.md#service-principal-spn-deployment).
 
 Keep the installation folder and its deployment settings for future updates.
 For permissions, post-deployment checks, and troubleshooting, see the
@@ -128,6 +142,7 @@ for verification and recovery details.
 
 ## Documentation and community
 
+- [Leadership pitch, features, and value](docs/features-and-value.md): executive narrative, proposed pilot, and full capability catalog.
 - [App guide](docs/app-guide.md): illustrated discovery and migration walkthrough.
 - [Deployment guide](docs/deployment.md): setup, permissions, updates, and troubleshooting.
 - [Report a bug or suggest an improvement](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/issues/new/choose).
