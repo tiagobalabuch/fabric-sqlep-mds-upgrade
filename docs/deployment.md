@@ -62,30 +62,6 @@ Implementation references:
 [application auth configuration](../rayfin/rayfin.yml), and the installed
 [Rayfin Functions identity contract](../node_modules/@microsoft/rayfin-guide/assets/docs/functions/index.md).
 
-## Upgrading from private per-user records
-
-Earlier versions applied `claims.sub == owner_id` policies to all five entities,
-including inventory and evidence chunks. That is why a colleague saw an empty
-app even after another operator had discovered and migrated endpoints. It was
-database row filtering, not evidence that Fabric discovery needed to run again.
-
-This version removes those row filters while retaining authenticated access.
-Existing rows and snapshots become shared after the updated backend policies
-are applied; no rediscovery or owner-ID rewrite is required. New discovery keys
-are independent of the operator, and existing inventory/finding IDs are reused.
-The legacy `owner_id` column remains for compatibility and records a saving user;
-it is no longer an authorization boundary or an immutable audit identity.
-Records independently created by multiple users before this update are retained,
-not automatically merged or deleted. Review any duplicate registrations before
-operating on an endpoint.
-
-This is an intentional access-policy change. Back up the database through your
-approved process and use the [manual update procedure](maintainer-guide.md#manual-updates-and-recovery)
-when the automatic updater blocks data-model changes. Deploy the reviewed source
-with a full `npx rayfin up` against the existing recorded app and database, then
-complete the two-user checks below. A frontend-only deployment will not remove
-the old row filters. Do not use `--force` or bypass updater safety checks.
-
 ## Deploy
 
 Choose the authentication method for the deployment:
