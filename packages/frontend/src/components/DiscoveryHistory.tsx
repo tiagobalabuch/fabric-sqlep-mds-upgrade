@@ -6,6 +6,8 @@ import { Identifier, RelativeTime, StatePill } from './MetadataPresentation';
 import { CursorPagination } from './InventoryNavigation';
 import type { WorkspaceInventory } from '@/services/fabric-discovery';
 import { discoveryRunTitle } from '@/lib/discovery-issues';
+import { exportDiscoveryEvents } from '@/services/discovery-audit';
+import { DiscoveryRunAudit } from './DiscoveryRunAudit';
 
 export interface DiscoveryFocus { id: string; revision: number }
 const control = 'min-h-control min-w-0 rounded-lg border border-border bg-card px-300 py-200 text-200';
@@ -13,7 +15,7 @@ const action = 'inline-flex min-h-control items-center justify-center gap-200 ro
 const runAction = `${action} border border-border bg-card text-200`;
 
 export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [], totalCount }: {
-  runs: DiscoveryRun[]; records: MigrationRecord[]; onRetry(record?: MigrationRecord): void;
+  runs: DiscoveryRun[]; records: MigrationRecord[]; onRetry(record?: MigrationRecord, retryOf?: string): void;
   focus?: DiscoveryFocus; workspaces?: WorkspaceInventory[]; totalCount?: number;
 }) {
   const [filter, setFilter] = useState(initialHistoryFilter);
@@ -21,13 +23,15 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
   const [consumedFocus, setConsumedFocus] = useState(0);
   const [revision, setRevision] = useState(0);
   const [saving, setSaving] = useState('');
+  const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [actionError, setActionError] = useState('');
   const [archiveFeedback, setArchiveFeedback] = useState<DiscoveryRun>();
   const requestedSource = focus && consumedFocus !== focus.revision ? focus : undefined;
-  const key = JSON.stringify([filter, navigation.cursor, requestedSource, revision, runs.map(run => [run.id, run.status, run.finishedAt, run.archivedAt])]);
-  const [response, setResponse] = useState<{ key: string; items: DiscoveryRun[]; next?: string; error: string }>({ key: '', items: [], error: '' });
+  const context = JSON.stringify([filter, navigation.cursor, requestedSource]);
+  const key = JSON.stringify([context, revision, runs.map(run => [run.id, run.status, run.finishedAt, run.archivedAt])]);
+  const [response, setResponse] = useState<{ key: string; context: string; items: DiscoveryRun[]; next?: string; error: string }>({ key: '', context: '', items: [], error: '' });
   const pending = response.key !== key;
-  const items = pending ? [] : response.items;
+  const items = response.context === context ? response.items : [];
   const list = useRef<HTMLUListElement>(null);
   const dateRange = useRef<HTMLDetailsElement>(null);
   useEffect(() => {
@@ -47,12 +51,12 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
       })
       : listDiscoveryPage(filter, navigation.cursor);
     load.then(result => {
-      if (active) setResponse({ key, items: result.items, next: result.hasNextPage ? result.endCursor ?? undefined : undefined, error: '' });
+      if (active) setResponse({ key, context, items: result.items, next: result.hasNextPage ? result.endCursor ?? undefined : undefined, error: '' });
     }).catch(cause => {
-      if (active) setResponse({ key, items: [], error: `Could not load discovery history. ${cause instanceof Error ? cause.message : 'Check the data service and retry.'}` });
+      if (active) setResponse({ key, context, items: [], error: `Could not load discovery history. ${cause instanceof Error ? cause.message : 'Check the data service and retry.'}` });
     });
     return () => { active = false; };
-  }, [key, filter, navigation.cursor, requestedSource]);
+  }, [key, context, filter, navigation.cursor, requestedSource]);
   useEffect(() => {
     if (pending || !requestedSource || appliedFocus.current?.revision === requestedSource.revision && appliedFocus.current.id === requestedSource.id) return;
     const target = Array.from(list.current?.children ?? []).find(element => element.getAttribute('data-run-id') === requestedSource.id);
@@ -71,8 +75,10 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
   }
   async function download(run: DiscoveryRun) {
     try {
-      const manifest: unknown = JSON.parse(await discoveryManifest(run));
-      const url = URL.createObjectURL(new Blob([JSON.stringify({ run, manifest }, null, 2)], { type: 'application/json' }));
+      const manifest: unknown = run.snapshotId ? JSON.parse(await discoveryManifest(run)) : null;
+      const audit = await exportDiscoveryEvents(run);
+      const url = URL.createObjectURL(new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), run,
+        manifestStatus: run.snapshotId ? 'saved' : 'not-recorded', manifest, audit }, null, 2)], { type: 'application/json' }));
       const link = document.createElement('a'); link.href = url; link.download = `discovery-${run.id}.json`; link.click(); URL.revokeObjectURL(url);
       setActionError('');
     } catch (cause) { setActionError(`Could not export this discovery. ${cause instanceof Error ? cause.message : 'Check saved history and retry.'}`); }
@@ -122,7 +128,13 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
         const record = records.find(item => item.id === run.registrationId);
         const repeatBlocked = run.scope !== 'environment' && !record;
         return <li key={run.id} tabIndex={-1} data-run-id={run.id} aria-label={`Discovery run ${run.id}`} className={`min-w-0 rounded-lg py-200 ${requestedSource?.id === run.id ? 'bg-accent ring-1 ring-primary/30' : ''}`}>
-        <details className="group min-w-0">
+        <details className="group min-w-0" open={expanded.has(run.id)} onToggle={event => {
+          const open = event.currentTarget.open;
+          setExpanded(current => {
+            if (current.has(run.id) === open) return current;
+            const next = new Set(current); if (open) next.add(run.id); else next.delete(run.id); return next;
+          });
+        }}>
           <summary className="flex min-h-control cursor-pointer list-none flex-wrap items-center gap-300 rounded-lg px-200 py-200 hover:bg-muted [&::-webkit-details-marker]:hidden">
             <ChevronDown aria-hidden="true" className="icon-size-200 shrink-0 transition-transform group-open:rotate-180" />
             <span className="min-w-0 flex-1 basis-48 break-words font-medium">{discoveryRunTitle(run.scope)}{run.target && <span className="flex flex-wrap items-center gap-100 text-200 font-normal text-metadata-foreground" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>Lookup target: <Identifier label="lookup target" value={run.target} /></span>}</span>
@@ -142,13 +154,14 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
               {([['New', run.added], ['Updated', run.changed], ['Unchanged', run.unchanged]] as const).map(([label, count]) =>
                 <div key={label} className={`inline-flex items-center gap-100 ${count && label !== 'Unchanged' ? 'font-medium text-primary' : 'text-metadata-foreground'}`}><dd className="font-numeric">{count}</dd><dt>{label.toLowerCase()}</dt></div>)}
             </dl>
+            {expanded.has(run.id) && <DiscoveryRunAudit run={run} workspaces={workspaces} />}
             {run.workspaceFailures > 0 && <p className="text-warning">{run.workspaceFailures} workspace scans failed. Export the source run for request references.</p>}
             {run.message && <details className="rounded-lg border border-border px-200 py-100"><summary className="min-h-control cursor-pointer text-metadata-foreground">Technical message</summary><p className="break-words py-200 text-metadata-foreground">{run.message}</p></details>}
             <div className="flex flex-wrap items-center gap-200">
-              {run.snapshotId && <button className={runAction} onClick={() => void download(run)}><Download aria-hidden="true" className="icon-size-200" />Export run</button>}
+              <button className={runAction} onClick={() => void download(run)}><Download aria-hidden="true" className="icon-size-200" />Export run</button>
               {!['Queued', 'Running'].includes(run.status) && <>
                 <button className={runAction} disabled={repeatBlocked} title={repeatBlocked ? 'The saved registration is unavailable. Register this item before repeating its lookup.' : undefined}
-                  onClick={() => onRetry(record)}><Radar aria-hidden="true" className="icon-size-200" />{run.scope === 'environment' ? 'Discover again' : 'Repeat lookup'}</button>
+                  onClick={() => onRetry(record, run.id)}><Radar aria-hidden="true" className="icon-size-200" />{run.scope === 'environment' ? 'Discover again' : 'Repeat lookup'}</button>
                 <button className={`${runAction} sm:ml-auto`} disabled={Boolean(saving)} onClick={() => void archive(run)}>{run.archivedAt ? <ArchiveRestore aria-hidden="true" className="icon-size-200" /> : <Archive aria-hidden="true" className="icon-size-200" />}{saving === run.id ? 'Saving...' : run.archivedAt ? 'Restore run' : 'Archive run'}</button>
               </>}
             </div>

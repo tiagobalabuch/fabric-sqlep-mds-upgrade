@@ -67,3 +67,5 @@ export interface CapacityPage {
   continuationToken: string | null;
   error: DiscoveryError | null;
 }
+
+export interface AuditedDiscoveryPage extends WorkspacePage, EndpointPage, CapacityPage, DomainPage {}

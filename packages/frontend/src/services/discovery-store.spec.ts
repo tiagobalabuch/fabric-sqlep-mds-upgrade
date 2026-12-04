@@ -1,13 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DiscoveryIssue, DiscoveryRun, EvidenceChunk, InventoryWorkspace, MigrationRecord } from '@rayfin-app/shared';
+import type { DiscoveryEvent, DiscoveryIssue, DiscoveryRun, EvidenceChunk, InventoryWorkspace, MigrationRecord } from '@rayfin-app/shared';
 import { archiveDiscoveryRun, countDiscoveryRuns, discoveryManifest, getDiscoveryRun, initialHistoryFilter, InventoryRemovalError, listDiscoveryContext, listDiscoveryPage, listDiscoveryRuns, loadDiscoveryInventory, persistDiscovery, queueDiscovery, removeInventoryItem, resolvedRegistration, updateDiscovery } from './discovery-store';
 import { acknowledgeIssue, listIssuePage, loadIssueSummary, reopenIssue, resolveIssue, reconcileDiscoveryIssues } from './discovery-issues';
 import type { DiscoverySnapshot } from './fabric-discovery';
 import { stableId } from './evidence-blobs';
+import { initialPlan } from '@/lib/migration';
+import { saveMigration } from './migration-store';
+import { inventoryEndpointWorkspaces } from '@/lib/inventory';
+import { exportDiscoveryEvents, listDiscoveryEventPage, recordDiscoveryEvent } from './discovery-audit';
 
 const state = vi.hoisted(() => ({
   runs: [] as DiscoveryRun[], inventory: [] as InventoryWorkspace[], chunks: [] as EvidenceChunk[], rejectInventory: false, hydrateDates: false,
   issues: [] as DiscoveryIssue[], records: [] as MigrationRecord[], rejectDelete: false, rejectDeleteId: '',
+  events: [] as DiscoveryEvent[],
   userId: 'owner',
 }));
 vi.mock('@/lib/rayfin-client', () => {
@@ -86,6 +91,7 @@ vi.mock('@/lib/rayfin-client', () => {
   return { getRayfinClient: async () => ({
     auth: { getSession: () => ({ isAuthenticated: true, user: { id: state.userId } }) },
     data: { DiscoveryRun: collection(state.runs), DiscoveryIssue: collection(state.issues), MigrationRecord: collection(state.records),
+      DiscoveryEvent: collection(state.events),
       InventoryWorkspace: collection(state.inventory, true), EvidenceChunk: collection(state.chunks) },
   }) };
 });
@@ -106,23 +112,122 @@ describe('persisted discovery and registration lookup', () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(new Date('2026-11-15T10:00:00Z'));
     state.runs.length = 0; state.inventory.length = 0; state.chunks.length = 0; state.issues.length = 0; state.records.length = 0;
+    state.events.length = 0;
     state.rejectInventory = false; state.hydrateDates = false; state.rejectDelete = false; state.rejectDeleteId = '';
     state.userId = 'owner';
   });
 
-  it('loads another user\'s discovery and reuses legacy inventory rows when rediscovering', async () => {
+  it('loads another user\'s legacy discovery but writes rediscovery to the shared workspace key', async () => {
     const run = await persistDiscovery(await queueDiscovery(), snapshot);
     const row = state.inventory[0];
     const legacyId = await stableId(`owner/workspace/${workspace.id}`);
     state.inventory[0] = { ...row, id: legacyId };
-    for (const chunk of state.chunks) if (chunk.recordId === row.id) chunk.recordId = legacyId;
+    for (const chunk of state.chunks) if (chunk.recordId === row.id) {
+      chunk.recordId = legacyId;
+      chunk.id = await stableId(`${legacyId}/${chunk.snapshotId}/${chunk.ordinal}`);
+    }
     state.userId = 'colleague';
     const loaded = await loadDiscoveryInventory(await listDiscoveryContext());
     expect(loaded?.workspaces[0].endpoints).toEqual([endpoint]);
     expect((await listDiscoveryRuns())[0].id).toBe(run.id);
     await persistDiscovery(await queueDiscovery(), snapshot);
+    expect(state.inventory).toHaveLength(2);
+    expect(state.inventory.some(value => value.id === row.id)).toBe(true);
+    expect((await loadDiscoveryInventory(await listDiscoveryContext()))?.workspaces).toHaveLength(1);
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    expect(state.inventory).toHaveLength(2);
+  });
+
+  it('pages and exports the complete run audit, filters attention and finds invocation correlation IDs', async () => {
+    const run = await queueDiscovery();
+    const correlationId = '00000000-0000-0000-0000-000000000099';
+    for (let index = 0; index < 28; index++) await recordDiscoveryEvent(run.id, {
+      kind: 'api', stage: 'workspaces', action: 'response-recorded', title: 'GET /workspaces',
+      severity: index % 2 ? 'warning' : 'success', correlationId: index === 27 ? correlationId : run.id,
+      data: { message: 'Response observed', httpStatus: index % 2 ? 429 : 200, phase: 'result', path: '/workspaces', attempt: 1, page: index + 1 },
+    });
+    const first = await listDiscoveryEventPage({ runId: run.id, view: 'api' });
+    expect(first.items).toHaveLength(25);
+    expect(first.hasNextPage).toBe(true);
+    expect((await listDiscoveryEventPage({ runId: run.id, view: 'api' }, first.endCursor)).items).toHaveLength(3);
+    expect((await listDiscoveryEventPage({ runId: run.id, view: 'api', attention: true })).items).toHaveLength(14);
+    expect((await listDiscoveryEventPage({ runId: run.id, view: 'api', query: correlationId })).items).toHaveLength(1);
+    expect((await exportDiscoveryEvents(run)).events).toHaveLength(29);
+    state.hydrateDates = true;
+    expect((await listDiscoveryEventPage({ runId: run.id, view: 'api' })).items[0].at).toMatch(/Z$/);
+    state.events[1].data = '{"message":"Invalid","httpStatus":0}';
+    await expect(exportDiscoveryEvents(run)).rejects.toThrow(/HTTP status/);
+  });
+
+  it('deduplicates keyed activity but rejects reuse with different evidence', async () => {
+    const run = await queueDiscovery();
+    const draft = { key: 'manual', kind: 'lifecycle' as const, stage: 'run' as const, action: 'started', title: 'Started',
+      data: { message: 'Started' } };
+    await recordDiscoveryEvent(run.id, draft);
+    await recordDiscoveryEvent(run.id, draft);
+    expect(state.events).toHaveLength(2);
+    await expect(recordDiscoveryEvent(run.id, { ...draft, data: { message: 'Different evidence' } })).rejects.toThrow(/different evidence/);
+  });
+
+  it('audits missing endpoints in excluded empty or failed workspaces without deleting saved inventory', async () => {
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    const empty = { ...snapshot.workspaces[0], endpoints: [] };
+    const complete = await queueDiscovery();
+    await persistDiscovery(complete, { ...snapshot, workspaces: [], checkedWorkspaceResults: [empty] });
+    expect(state.events.filter(row => row.runId === complete.id && row.kind === 'change').map(row => JSON.parse(row.data)))
+      .toEqual([expect.objectContaining({ resourceId: endpoint.id, change: 'not-observed', message: expect.stringContaining('previous saved inventory was retained') })]);
+    const failed = await queueDiscovery();
+    await persistDiscovery(failed, { ...snapshot, workspaces: [], checkedWorkspaceResults: [{ ...empty, endpointState: 'error' }] });
+    expect(state.events.filter(row => row.runId === failed.id && row.kind === 'change').map(row => JSON.parse(row.data)))
+      .toEqual([expect.objectContaining({ resourceId: endpoint.id, change: 'retained' })]);
+    expect((await loadDiscoveryInventory(await listDiscoveryContext()))?.workspaces[0].endpoints).toEqual([endpoint]);
+  });
+
+  it('loads the newest duplicate workspace once, retains first-seen metadata, and does not group by display name', async () => {
+    await persistDiscovery(await queueDiscovery(), snapshot);
+    const row = state.inventory[0];
+    const legacy = { ...row, id: 'legacy', firstSeenAt: '2026-11-01T10:00:00Z', lastSeenAt: '2026-11-14T10:00:00Z' };
+    state.inventory.push(legacy);
+    state.chunks.push(...state.chunks.filter(chunk => chunk.recordId === row.id).map(chunk => ({
+      ...chunk, id: `legacy-${chunk.id}`, recordId: legacy.id,
+    })));
+    const other = { ...snapshot.workspaces[0], workspace: { ...workspace, id: '00000000-0000-0000-0000-000000000011' }, endpoints: [] };
+    await persistDiscovery(await queueDiscovery(), { ...snapshot, workspaces: [other] });
+    const loaded = await loadDiscoveryInventory([]);
+    expect(loaded?.workspaces).toHaveLength(2);
+    expect(loaded?.workspaces.find(item => item.workspace.id === workspace.id)?.observation).toMatchObject({
+      firstSeenAt: legacy.firstSeenAt, lastSeenAt: row.lastSeenAt,
+    });
+    expect(inventoryEndpointWorkspaces([snapshot.workspaces[0], snapshot.workspaces[0]]).get(endpoint.id)).toBe(workspace.id);
+    expect(inventoryEndpointWorkspaces([snapshot.workspaces[0], { ...other, endpoints: [endpoint] }]).get(endpoint.id)).toBeNull();
+  });
+
+  it('enforces a single workspace primary key during concurrent first discoveries and allows retry without duplicating evidence', async () => {
+    const runs = await Promise.all([queueDiscovery(), queueDiscovery()]);
+    const results = await Promise.allSettled(runs.map(run => persistDiscovery(run, snapshot)));
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    const rejected = results.find(result => result.status === 'rejected');
+    expect(rejected).toMatchObject({ reason: new Error('Duplicate key') });
     expect(state.inventory).toHaveLength(1);
-    expect(state.inventory[0].id).toBe(legacyId);
+    const failedRun = runs[results.findIndex(result => result.status === 'rejected')];
+    await persistDiscovery(failedRun, snapshot);
+    expect(state.inventory).toHaveLength(1);
+    expect(new Set(state.chunks.map(chunk => chunk.id)).size).toBe(state.chunks.length);
+    expect((await loadDiscoveryInventory([]))?.workspaces[0].endpoints).toEqual([endpoint]);
+  });
+
+  it('prevents duplicate known-target registrations and concurrent first registrations without overwriting existing evidence', async () => {
+    const document = { plan: { ...initialPlan, name: endpoint.displayName, workspaceId: workspace.id, endpointId: endpoint.id }, events: [] };
+    const results = await Promise.allSettled([saveMigration(document), saveMigration(document)]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+    expect(state.records).toHaveLength(1);
+    const before = structuredClone(state.records);
+    await expect(saveMigration(document)).rejects.toThrow('already registered');
+    expect(state.records).toEqual(before);
+    await saveMigration({ plan: { ...document.plan, kind: 'workspace', endpointId: '' }, events: [] });
+    expect(state.records).toHaveLength(2);
+    await expect(saveMigration({ plan: { ...document.plan, kind: 'workspace', endpointId: '' }, events: [] })).rejects.toThrow('already registered');
   });
 
   it('uses the same new workspace key regardless of which user discovers it first', async () => {

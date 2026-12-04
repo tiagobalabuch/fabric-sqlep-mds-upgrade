@@ -3,6 +3,7 @@ import type { DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
 import { scanFabric, type DiscoverySnapshot } from '@/services/fabric-discovery';
 import { getDiscoveryRun, listDiscoveryContext, loadDiscoveryInventory, persistDiscovery, queueDiscovery, updateDiscovery } from '@/services/discovery-store';
 import { reconcileDiscoveryIssues } from '@/services/discovery-issues';
+import { discoveryAuditWriter, recordDiscoveryEvent } from '@/services/discovery-audit';
 
 export interface DiscoveryController {
   snapshot?: DiscoverySnapshot;
@@ -12,7 +13,7 @@ export interface DiscoveryController {
   loading: boolean;
   error: string;
   revision?: number;
-  enqueue(record?: MigrationRecord): Promise<void>;
+  enqueue(record?: MigrationRecord, retryOf?: string): Promise<void>;
   stop(): void;
   reload(): Promise<void>;
 }
@@ -30,6 +31,7 @@ export function usePersistentDiscovery(): DiscoveryController {
   const controller = useRef<AbortController | null>(null);
   const stopped = useRef(false);
   const halted = useRef(false);
+  const activeRunId = useRef<string | null>(null);
 
   const reload = useCallback(async () => {
     const savedRuns = await listDiscoveryContext();
@@ -58,19 +60,25 @@ export function usePersistentDiscovery(): DiscoveryController {
       if (active.signal.aborted) return;
       setRunning(true); setError(''); setProgress(undefined);
       let run = next!;
+      const executionId = crypto.randomUUID();
       let latest: DiscoverySnapshot | undefined;
       let persisting = false;
       try {
         const fresh = await getDiscoveryRun(run.id);
         if (!fresh || !['Queued', 'Running'].includes(fresh.status)) return;
         run = fresh;
+        activeRunId.current = run.id;
+        await recordDiscoveryEvent(run.id, { kind: 'lifecycle', stage: 'run', action: run.startedAt ? 'resumed' : 'started',
+          correlationId: executionId, title: run.startedAt ? 'Discovery resumed' : 'Discovery started',
+          data: { message: run.startedAt ? 'A browser worker resumed this unfinished run. New API invocations have new correlation IDs; earlier attempts remain visible.'
+            : 'A browser worker started this run. Fabric API calls use the app owner; the saved initiator is a separate identity.' } });
         run = await updateDiscovery(run, { status: 'Running', startedAt: run.startedAt || new Date().toISOString(), message: '' });
         if (mounted.current) setRuns(current => current.map(item => item.id === run.id ? run : item));
         const result = await scanFabric(value => {
           latest = value;
           if (mounted.current) setProgress(value);
         }, active.signal, { scope: run.scope === 'workspace' ? 'workspace' : run.scope === 'endpoint' ? 'endpoint' : 'environment',
-          target: run.target, workspaceId: run.workspaceId });
+          target: run.target, workspaceId: run.workspaceId }, discoveryAuditWriter(run.id));
         persisting = true;
         await persistDiscovery(run, result, stopped.current);
       } catch (cause) {
@@ -84,6 +92,10 @@ export function usePersistentDiscovery(): DiscoveryController {
           if (latest) await persistDiscovery(run, latest, stopped.current);
           await updateDiscovery(run, { status: stopped.current ? 'Cancelled' : 'Failed', finishedAt: new Date().toISOString(),
             message: stopped.current ? 'Stopped by user; saved inventory remains available.' : message(cause).slice(0, 2000) });
+          await recordDiscoveryEvent(run.id, { kind: 'lifecycle', stage: 'run', action: stopped.current ? 'cancelled' : 'failed',
+            correlationId: executionId, title: stopped.current ? 'Discovery cancelled' : 'Discovery failed', severity: stopped.current ? 'warning' : 'error',
+            data: { message: stopped.current ? 'The browser worker stopped. Already dispatched server requests may still record their responses. Saved observations are incomplete.'
+              : 'Discovery did not complete successfully. Review stage events and API attempts; previous inventory was retained.' } });
         } catch (saveError) {
           halted.current = true;
           if (mounted.current) setError(`Discovery result could not be saved; its outcome is uncertain. Reload before retrying. ${message(saveError)}`);
@@ -92,6 +104,7 @@ export function usePersistentDiscovery(): DiscoveryController {
         if (mounted.current && !stopped.current) setError(`Discovery failed. Saved inventory was retained. ${message(cause)}`);
       } finally {
         working.current = false;
+        activeRunId.current = null;
         if (mounted.current) {
           controller.current = null; setRunning(false); setProgress(undefined);
           try { await reload(); }
@@ -109,9 +122,9 @@ export function usePersistentDiscovery(): DiscoveryController {
     });
   }, [runs, loading, reload]);
 
-  async function enqueue(record?: MigrationRecord) {
+  async function enqueue(record?: MigrationRecord, retryOf?: string) {
     try {
-      const run = await queueDiscovery(record);
+      const run = await queueDiscovery(record, retryOf);
       if (mounted.current) {
         halted.current = false;
         setRuns(current => [run, ...current.filter(item => item.id !== run.id)].sort((a, b) => b.queuedAt.localeCompare(a.queuedAt)));
@@ -123,8 +136,12 @@ export function usePersistentDiscovery(): DiscoveryController {
     }
   }
   function stop() {
+    const runId = activeRunId.current;
     stopped.current = true;
     controller.current?.abort();
+    if (runId) void recordDiscoveryEvent(runId, { kind: 'lifecycle', stage: 'run', action: 'cancel-requested',
+      title: 'Stop requested', severity: 'warning', data: { message: 'The user requested cancellation. This does not prove that already dispatched Fabric requests were cancelled.' } })
+      .catch(cause => { if (mounted.current) setError(`Discovery was stopped, but its cancellation audit could not be saved. ${message(cause)}`); });
   }
   return { snapshot, progress, runs, running, loading, error, revision, enqueue, stop,
     reload: async () => { halted.current = false; await reload(); if (mounted.current) setError(''); } };

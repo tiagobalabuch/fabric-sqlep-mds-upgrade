@@ -8,7 +8,12 @@
 export type {
   FabricTag, FabricWorkspace, FabricEndpoint, FabricCapacity, DiscoveryError,
   WorkspacePage, EndpointPage, CapacityPage, FabricDomain, DomainPage,
+  AuditedDiscoveryPage,
 } from './discovery.js';
+export type { DiscoveryAuditData, DiscoveryCoverage, DiscoveryEvent, DiscoveryEventKind, DiscoverySeverity, DiscoveryStage } from './discovery-audit.js';
+export { parseDiscoveryAuditData } from './discovery-audit.js';
+export { contentHash, stableId } from './hashing.js';
+import type { DiscoveryEvent } from './discovery-audit.js';
 export type { AssessmentKind, AssessmentState, AssessmentAttempt, AssessedTable, AssessmentResult } from './assessment.js';
 export type { MetadataSyncStatus, MetadataSyncPreflight, MetadataSyncPreflightBlocker, MetadataSyncUpgrade } from './assessment.js';
 export { assertAssessmentAttempt } from './assessment.js';
@@ -101,4 +106,5 @@ export type UniversalAppSchema = {
   DiscoveryRun: DiscoveryRun;
   InventoryWorkspace: InventoryWorkspace;
   DiscoveryIssue: DiscoveryIssue;
+  DiscoveryEvent: DiscoveryEvent;
 };

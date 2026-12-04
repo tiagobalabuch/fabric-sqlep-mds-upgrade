@@ -87,4 +87,56 @@ All filter labels are stacked. **Date range** includes both selected UTC dates;
 separate from export/repeat actions, and offers **Undo** after a successful write.
 A scoped lookup cannot be repeated if its registration is unavailable.
 
+## Inspect a run's operational audit
+
+Expand a run to open its four detail views:
+
+| View | What it establishes |
+| --- | --- |
+| **Overview** | Saved initiator ID, app-owner Fabric API identity, UTC lifecycle times, observed run duration, inventory-save evidence, and collection coverage. |
+| **Activity** | Queuing, starting/resuming, page collection, enrichment, findings, saving, completion, stop requests, and archive/restore actions. Repeated runs retain a reference to their source run. |
+| **API calls** | Individual server-recorded HTTP attempts, including retries, safe route, status, request ID, response duration, page number, returned count, and invocation correlation ID. |
+| **Inventory changes** | First app observations, changed metadata fields, endpoints not observed by a completed workspace scan, and observations retained after incomplete scans. |
+
+Coverage explains why, for example, 24 checked workspaces produce only 16
+inventory workspaces: empty, personal, out-of-scope, staging-only, and failed
+observations have separate counts. Counts describe unique resources, not HTTP
+requests. Endpoint discovery, capacity enrichment, and domain enrichment can run
+in parallel. Missing capacity/domain metadata is not proof of an HTTP 403.
+
+**API calls** initially shows failures, retries, and unconfirmed attempts.
+Choose **All API attempts** to include successful responses. Filter by stage or
+search resource names/IDs, safe error codes, request IDs, or a full invocation
+correlation ID. Grouping and counts apply to the displayed page; use the cursor
+controls for later events. Details load when a run is expanded.
+Active runs refresh every five seconds until a load error; **Refresh audit**
+explicitly retries or refreshes the view.
+
+An HTTP 200 means a response was received, not that every resource was parsed,
+metadata was complete, or inventory was saved. Check collection activity and the
+separate **Collected inventory saved** event. Response duration excludes audit
+database writes and retry waits; it is not Fabric server execution time.
+
+A request audit is saved before dispatch and updated after the response. An
+**Unconfirmed** row does not establish dispatch, failure, cancellation, or
+completion. A function invocation that did not return is recorded separately;
+its correlated server attempts may still finish after a browser closes or a
+stop is requested. Resume uses new invocation IDs and keeps earlier evidence.
+Audit persistence failures are surfaced rather than silently continuing without
+the required record. Inventory publication and audit writes are not one database
+transaction: after an uncertain save, reload history and review recorded events
+before repeating the run.
+
+**Not observed** does not mean deleted in Fabric. Older inventory can remain,
+especially for workspaces excluded from a new publication. A first observation
+does not mean a resource was just created. Changes identify affected fields
+without retaining full before/after provider bodies.
+
+Historical runs explicitly state **Detailed API tracing was not collected for
+this run**. Later archive or repeat actions do not retroactively create traces.
+**Export run** includes all saved audit pages and the observation manifest when
+one exists, even for failed runs without a manifest. See [Evidence](evidence.md).
+These shared editable app records are an operational aid, not an immutable
+compliance or platform audit log.
+
 **Next:** [Understand the overview](overview.md) to filter and select your endpoints.

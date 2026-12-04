@@ -1,7 +1,8 @@
 {
-  "version": "2026.11.30-r1",
+  "version": "2026.11.30-r2",
   "releasedAt": "2026-12-04",
   "notes": [
+    "Prevented per-user discovery duplicates with shared workspace primary keys, collapsed legacy inventory copies by Fabric ID, and protected known-target registrations against duplicate creation without overwriting migration evidence.",
     "Shared saved inventory, discovery history, findings, and migration evidence across all signed-in app users while retaining sign-in protection and existing saved data.",
     "Added a persistent banner explaining that Fabric API calls use the app owner's permissions and that signed-in users share edit/delete access.",
     "Documented separate UPN and SPN deployment paths, credential handling, and runtime Fabric API identity limitations.",

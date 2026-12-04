@@ -6,6 +6,8 @@ import type { DiscoverySnapshot, WorkspaceInventory } from './fabric-discovery';
 import type { FilterInput } from '@microsoft/rayfin-data';
 import { listMigrations } from './migration-store';
 import { inventoryEndpointWorkspaces } from '@/lib/inventory';
+import { discoveryInventoryChanges } from '@/lib/discovery-changes';
+import { recordDiscoveryEvent } from './discovery-audit';
 
 const runFields = ['id', 'scope', 'target', 'registrationId', 'workspaceId', 'resolvedEndpointId', 'status', 'queuedAt', 'startedAt', 'finishedAt',
   'message', 'scannedWorkspaces', 'totalWorkspaces', 'workspaceCount', 'endpointCount', 'workspaceFailures', 'added', 'changed', 'unchanged', 'archivedAt',
@@ -68,7 +70,10 @@ export async function archiveDiscoveryRun(id: string, archive: boolean) {
   const run = await getDiscoveryRun(id);
   if (!run) throw new Error('This discovery run is not available.');
   if (['Queued', 'Running'].includes(run.status)) throw new Error('Active discovery runs cannot be archived.');
-  return updateDiscovery(run, { archivedAt: archive ? new Date().toISOString() : null });
+  const saved = await updateDiscovery(run, { archivedAt: archive ? new Date().toISOString() : null });
+  await recordDiscoveryEvent(id, { kind: 'lifecycle', stage: 'run', action: archive ? 'archived' : 'restored',
+    title: archive ? 'Run archived' : 'Run restored', data: { message: archive ? 'The run was hidden from current history. Its evidence was retained.' : 'The run was restored to current history.' } });
+  return saved;
 }
 
 async function matchingRuns(filter: FilterInput<DiscoveryRun>, limit?: number) {
@@ -142,7 +147,22 @@ async function inventoryRows(): Promise<InventoryWorkspace[]> {
   return rows.map(row => ({ ...row, firstSeenAt: dateText(row.firstSeenAt), lastSeenAt: dateText(row.lastSeenAt), changedAt: dateText(row.changedAt) }));
 }
 
-export async function queueDiscovery(record?: MigrationRecord): Promise<DiscoveryRun> {
+function latestInventoryRows(rows: InventoryWorkspace[]): InventoryWorkspace[] {
+  const grouped = new Map<string, InventoryWorkspace[]>();
+  for (const row of rows) {
+    const key = row.workspaceId.toLowerCase();
+    const group = grouped.get(key) ?? [];
+    group.push(row);
+    grouped.set(key, group);
+  }
+  return [...grouped.values()].map(group => {
+    group.sort((a, b) => Date.parse(b.lastSeenAt) - Date.parse(a.lastSeenAt) || a.id.localeCompare(b.id));
+    const first = [...group].sort((a, b) => Date.parse(a.firstSeenAt) - Date.parse(b.firstSeenAt) || a.id.localeCompare(b.id))[0];
+    return { ...group[0], firstSeenAt: first.firstSeenAt, firstRunId: first.firstRunId };
+  });
+}
+
+export async function queueDiscovery(record?: MigrationRecord, retryOf?: string): Promise<DiscoveryRun> {
   const { client, owner_id } = await identity();
   const scope = record ? record.kind === 'workspace' ? 'workspace' : 'endpoint' : 'environment';
   const target = record ? (scope === 'workspace' ? record.workspaceId : record.endpointId) || record.name : '';
@@ -155,7 +175,13 @@ export async function queueDiscovery(record?: MigrationRecord): Promise<Discover
     scannedWorkspaces: 0, totalWorkspaces: 0, workspaceCount: 0, endpointCount: 0, workspaceFailures: 0,
     added: 0, changed: 0, unchanged: 0, snapshotId: null, chunkCount: 0, owner_id,
   };
-  return normalizeRun(await client.data.DiscoveryRun.create(run));
+  const saved = normalizeRun(await client.data.DiscoveryRun.create(run));
+  await recordDiscoveryEvent(saved.id, { key: 'queued', kind: 'lifecycle', stage: 'run', action: 'queued', title: 'Discovery queued',
+    data: { message: retryOf ? `A new discovery run was requested to repeat run ${retryOf}.` : 'Discovery was queued by the signed-in user.',
+      ...(retryOf ? { resourceId: retryOf } : {}) } });
+  if (retryOf) await recordDiscoveryEvent(retryOf, { key: `retry/${saved.id}`, kind: 'lifecycle', stage: 'run', action: 'retry-requested',
+    title: 'Discovery requested again', correlationId: saved.id, data: { message: `New run ${saved.id} was queued. The original run and evidence were retained.`, resourceId: saved.id } });
+  return saved;
 }
 
 export async function updateDiscovery(run: DiscoveryRun, patch: Partial<DiscoveryRun>) {
@@ -234,7 +260,7 @@ async function mapConcurrent<T, U>(values: T[], action: (value: T) => Promise<U>
 }
 
 export async function loadDiscoveryInventory(runs: DiscoveryRun[]): Promise<DiscoverySnapshot | undefined> {
-  const rows = await inventoryRows();
+  const rows = latestInventoryRows(await inventoryRows());
   const latest = runs.find(run => run.finishedAt && run.snapshotId);
   const lastFull = runs.find(run => run.scope === 'environment' && ['Completed', 'Partial'].includes(run.status)
     && run.finishedAt && run.scannedWorkspaces === run.totalWorkspaces && run.workspaceFailures === 0);
@@ -287,29 +313,41 @@ export function resolveRegistration(run: DiscoveryRun, snapshot: DiscoverySnapsh
 
 export async function persistDiscovery(run: DiscoveryRun, snapshot: DiscoverySnapshot, stopped = false): Promise<DiscoveryRun> {
   const { client, owner_id } = await identity();
-  const existing = new Map((await inventoryRows()).map(row => [row.workspaceId, row]));
+  const rows = await inventoryRows();
+  const existing = new Map(latestInventoryRows(rows).map(row => [row.workspaceId.toLowerCase(), row]));
+  const observedSources = [...snapshot.workspaces, ...(snapshot.checkedWorkspaceResults ?? [])];
+  const relevantIds = new Set(observedSources.map(source => source.workspace.id.toLowerCase()));
+  const previousSnapshots = await readSnapshots([...existing.values()].filter(row => relevantIds.has(row.workspaceId.toLowerCase())));
   const observedAt = new Date().toISOString();
+  await recordDiscoveryEvent(run.id, { kind: 'lifecycle', stage: 'inventory', action: 'saving-started',
+    title: 'Saving collected inventory', data: { message: 'Publishing snapshot chunks and inventory headers. Collection completion alone does not establish a successful save.' } });
   let added = 0; let changed = 0; let unchanged = 0;
   const versions = await mapConcurrent(snapshot.workspaces, async source => {
-    const previous = existing.get(source.workspace.id);
+    const previous = existing.get(source.workspace.id.toLowerCase());
+    const prior = previous ? await loadWorkspace(previous, previousSnapshots) : undefined;
     let item = source;
-    if (previous && source.endpointState !== 'complete') {
-      const old = await loadWorkspace(previous);
-      item = { ...source, endpoints: [...new Map([...old.endpoints, ...source.endpoints].map(endpoint => [endpoint.id, endpoint])).values()] };
+    if (prior && source.endpointState !== 'complete') {
+      item = { ...source, endpoints: [...new Map([...prior.endpoints, ...source.endpoints].map(endpoint => [endpoint.id, endpoint])).values()] };
     }
     const data = { ...item };
     delete data.observation;
     const text = JSON.stringify(data);
     const hash = await contentHash(text);
-    const id = previous?.id ?? await stableId(`workspace/${item.workspace.id}`);
+    const id = await stableId(`workspace/${item.workspace.id.toLowerCase()}`);
     const version = await stableId(`${id}/${hash}`);
-    const chunkCount = previous?.contentHash === hash ? previous.chunkCount : await writeSnapshot(id, version, text, owner_id);
+    const chunkCount = previous?.id === id && previous.snapshotId === version
+      ? previous.chunkCount : await writeSnapshot(id, version, text, owner_id);
     const header: InventoryWorkspace = { id, workspaceId: item.workspace.id, snapshotId: version, chunkCount, contentHash: hash,
       firstRunId: previous?.firstRunId ?? run.id, lastRunId: run.id, firstSeenAt: previous?.firstSeenAt ?? observedAt,
       lastSeenAt: observedAt, changedAt: previous?.contentHash === hash ? previous.changedAt : observedAt,
       endpointCount: item.endpoints.length, owner_id };
-    if (previous) await client.data.InventoryWorkspace.update({ id }, header);
+    if (rows.some(row => row.id === id)) await client.data.InventoryWorkspace.update({ id }, header);
     else await client.data.InventoryWorkspace.create(header);
+    await mapConcurrent(discoveryInventoryChanges(prior, source), async data => recordDiscoveryEvent(run.id, {
+      key: `change/${id}/${hash}/${data.resourceId}/${data.change}`, kind: 'change', stage: 'inventory', action: data.change,
+      title: `${data.resourceKind === 'workspace' ? 'Workspace' : 'Endpoint'} ${data.change}: ${data.resourceName}`,
+      workspaceId: item.workspace.id, severity: data.change === 'not-observed' || data.change === 'retained' ? 'warning' : 'info', data,
+    }));
     if (!previous || previous.firstRunId === run.id) added++; else if (previous.contentHash === hash) unchanged++; else changed++;
     return { workspaceId: item.workspace.id, snapshotId: version, previousHash: previous?.contentHash ?? null, contentHash: hash };
   });
@@ -326,26 +364,57 @@ export async function persistDiscovery(run: DiscoveryRun, snapshot: DiscoverySna
     else capacityErrors.set(key, { capacityId: item.workspace.capacityId, error: item.capacityError, workspaceIds: [item.workspace.id] });
   }
   const manifest = JSON.stringify({ runId: run.id, scope: run.scope, target: run.target, versions,
+    coverage: snapshot.coverage,
     domains: snapshot.domains ?? [], domainError: snapshot.domainError ?? null,
     workspaceErrors: snapshot.workspaceErrors, capacityErrors: [...capacityErrors.values()], resolution: resolution.match ? {
       workspaceId: resolution.match.workspace.id, endpointId: resolution.match.endpoint?.id ?? null,
     } : null, status });
   const version = await stableId(`${run.id}/${await contentHash(manifest)}`);
   const chunkCount = await writeSnapshot(run.id, version, manifest, owner_id);
-  return updateDiscovery(run, { status, finishedAt: observedAt, snapshotId: version, chunkCount,
+  const publishedIds = new Set(snapshot.workspaces.map(source => source.workspace.id.toLowerCase()));
+  for (const source of snapshot.checkedWorkspaceResults ?? []) {
+    if (publishedIds.has(source.workspace.id.toLowerCase())) continue;
+    const previous = existing.get(source.workspace.id.toLowerCase());
+    if (!previous) continue;
+    const prior = await loadWorkspace(previous, previousSnapshots);
+    for (const data of discoveryInventoryChanges(prior, source).filter(change => ['not-observed', 'retained'].includes(change.change))) {
+      await recordDiscoveryEvent(run.id, { key: `excluded-workspace/${source.workspace.id}/${data.resourceId}/${data.change}`,
+        kind: 'change', stage: 'inventory', action: data.change, title: `Endpoint ${data.change}: ${data.resourceName}`,
+        workspaceId: source.workspace.id, severity: 'warning',
+        data: { ...data, message: `${data.message} This workspace was excluded from the new inventory publication; its previous saved inventory was retained.` } });
+    }
+  }
+  if (run.scope === 'environment' && snapshot.completedAt && snapshot.observedWorkspaceIds && !snapshot.workspaceErrors.length
+    && snapshot.scannedWorkspaces === snapshot.totalWorkspaces) {
+    const observed = new Set(snapshot.observedWorkspaceIds.map(id => id.toLowerCase()));
+    for (const previous of existing.values()) if (!observed.has(previous.workspaceId.toLowerCase())) {
+      await recordDiscoveryEvent(run.id, { key: `workspace-not-observed/${previous.workspaceId}`, kind: 'change', stage: 'inventory',
+        action: 'not-observed', title: 'Workspace not observed', workspaceId: previous.workspaceId, severity: 'warning',
+        data: { message: 'Not returned by the completed workspace listing. Previous inventory was retained; deletion of the Fabric resource was not inferred.',
+          resourceKind: 'workspace', resourceId: previous.workspaceId, change: 'not-observed' } });
+    }
+  }
+  await recordDiscoveryEvent(run.id, { kind: 'lifecycle', stage: 'inventory', action: 'inventory-saved',
+    title: 'Collected inventory saved', severity: 'success',
+    data: { message: 'Snapshot chunks, inventory headers, and the run manifest are durable. Run completion is recorded separately.', retainedCount: snapshot.workspaces.length } });
+  const saved = await updateDiscovery(run, { status, finishedAt: observedAt, snapshotId: version, chunkCount,
     workspaceId: resolution.match?.workspace.id ?? run.workspaceId, resolvedEndpointId: resolution.match?.endpoint?.id ?? null,
     scannedWorkspaces: snapshot.scannedWorkspaces, totalWorkspaces: snapshot.totalWorkspaces,
     workspaceCount: snapshot.workspaces.length, endpointCount: snapshot.workspaces.reduce((sum, item) => sum + item.endpoints.length, 0),
     workspaceFailures: snapshot.workspaceErrors.length,
     added, changed, unchanged, message: stopped ? 'Stopped by user. Saved observations are incomplete.' :
       `${resolution.message} ${incomplete ? `${snapshot.workspaceErrors.length} workspace failures; ${capacityErrors.size} capacity issues; ${snapshot.domainError || snapshot.workspaces.some(item => item.domainError) ? 'domain metadata unavailable' : 'no domain lookup errors'}. Some observations are incomplete. Previous inventory was retained.` : ''}`.trim() });
+  await recordDiscoveryEvent(run.id, { kind: 'lifecycle', stage: 'run', action: 'finished', title: `Discovery ${status.toLowerCase()}`,
+    severity: status === 'Completed' ? 'success' : 'warning',
+    data: { message: stopped ? 'Stopped by the user. Saved observations are incomplete.' : `${status}. Inventory persistence completed; API and enrichment outcomes remain available separately.` } });
+  return saved;
 }
 
 export async function resolvedRegistration(recordId: string, runs: DiscoveryRun[]) {
   const run = runs.find(item => item.registrationId === recordId);
   if (!run?.snapshotId || !['Completed', 'Partial'].includes(run.status)) return undefined;
   if (!run.workspaceId || (run.scope === 'endpoint' && !run.resolvedEndpointId)) return undefined;
-  const row = (await inventoryRows()).find(item => item.workspaceId === run.workspaceId);
+  const row = latestInventoryRows(await inventoryRows()).find(item => item.workspaceId === run.workspaceId);
   if (!row) throw new Error('Resolved workspace inventory is missing.');
   const item = await loadWorkspace(row);
   const endpoint = item.endpoints.find(endpoint => endpoint.id === run.resolvedEndpointId);

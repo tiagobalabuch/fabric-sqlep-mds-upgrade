@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { DiscoveryIssue, DiscoveryRun } from '@rayfin-app/shared';
 import { archiveDiscoveryRun, countDiscoveryRuns, getDiscoveryRun, listDiscoveryPage } from '@/services/discovery-store';
@@ -13,6 +13,11 @@ vi.mock('@/services/discovery-store', async importOriginal => ({
   archiveDiscoveryRun: vi.fn(), getDiscoveryRun: vi.fn(), listDiscoveryPage: vi.fn(), countDiscoveryRuns: vi.fn(),
 }));
 vi.mock('@/services/discovery-issues', () => ({ acknowledgeIssue: vi.fn(), listIssuePage: vi.fn(), resolveIssue: vi.fn(), reopenIssue: vi.fn() }));
+vi.mock('@/services/discovery-audit', () => ({
+  loadDiscoveryAuditOverview: async () => [],
+  listDiscoveryEventPage: async () => ({ items: [], hasNextPage: false }),
+  exportDiscoveryEvents: async () => ({ version: 1, detailedTracingCollected: false, events: [] }),
+}));
 
 const run: DiscoveryRun = {
   id: '00000000-0000-0000-0000-000000000001', scope: 'environment', target: '', registrationId: null,
@@ -33,8 +38,42 @@ beforeEach(() => {
   vi.mocked(listIssuePage).mockResolvedValue({ items: [], hasNextPage: false });
   vi.mocked(countDiscoveryRuns).mockResolvedValue(12);
 });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('paged discovery destinations', () => {
+  it('keeps the selected audit view open when a running run finishes and history refreshes', async () => {
+    const active = { ...run, status: 'Running', finishedAt: '' };
+    vi.mocked(listDiscoveryPage).mockResolvedValue({ items: [active], hasNextPage: false });
+    const props = { records: [], onRetry: vi.fn() };
+    const view = render(<DiscoveryHistory {...props} runs={[active]} />);
+    fireEvent.click(await screen.findByText('Environment discovery'));
+    fireEvent.click(await screen.findByRole('tab', { name: 'API calls' }));
+    vi.mocked(listDiscoveryPage).mockResolvedValue({ items: [run], hasNextPage: false });
+    view.rerender(<DiscoveryHistory {...props} runs={[run]} />);
+    await screen.findByText('Completed', { selector: 'span' });
+    expect(screen.getByRole('tab', { name: 'API calls' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('listitem').querySelector('details')).toHaveAttribute('open');
+  });
+
+  it('exports failed-run audit evidence even when no observation manifest was saved', async () => {
+    const failed = { ...run, status: 'Failed' };
+    vi.mocked(listDiscoveryPage).mockResolvedValue({ items: [failed], hasNextPage: false });
+    const create = vi.fn<(blob: Blob) => string>().mockReturnValue('blob:discovery-audit');
+    vi.stubGlobal('URL', { createObjectURL: create, revokeObjectURL: vi.fn() });
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    render(<DiscoveryHistory runs={[]} records={[]} onRetry={vi.fn()} />);
+    fireEvent.click(await screen.findByText('Environment discovery'));
+    fireEvent.click(screen.getByRole('button', { name: 'Export run' }));
+    await waitFor(() => expect(create).toHaveBeenCalledOnce());
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result)); reader.onerror = reject;
+      reader.readAsText(create.mock.calls[0][0]);
+    });
+    expect(JSON.parse(text)).toMatchObject({ run: { status: 'Failed' }, manifestStatus: 'not-recorded', manifest: null,
+      audit: { detailedTracingCollected: false } });
+  });
+
   it('uses server cursors, reports archive failures, and only hides a run after a successful archive', async () => {
     let archived = false;
     const second = { ...run, id: '00000000-0000-0000-0000-000000000003' };

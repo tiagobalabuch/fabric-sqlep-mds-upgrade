@@ -97,7 +97,7 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
     <div id="discovery-panel" role="tabpanel" aria-labelledby={`discovery-${tab}-tab`}>
       {tab === 'history' ? <DiscoveryHistory runs={discovery.runs} records={records} focus={focus} workspaces={discovery.snapshot?.workspaces}
         totalCount={historyCount.key === countKey ? historyCount.count : undefined}
-        onRetry={record => void discovery.enqueue(record).then(() => setError('')).catch(cause => setError(`Could not queue discovery. ${String(cause)}`))} />
+        onRetry={(record, retryOf) => void discovery.enqueue(record, retryOf).then(() => setError('')).catch(cause => setError(`Could not queue discovery. ${String(cause)}`))} />
         : <DiscoveryIssues latestRunId={latest?.id} revision={discovery.revision} workspaces={discovery.snapshot?.workspaces ?? []} records={records} onWorkspace={onWorkspace} onRecord={onRecord} onRun={onRun} onChanged={review?.refresh} />}
     </div>
   </div>;

@@ -10,6 +10,7 @@ import { EvidenceChunk } from './EvidenceChunk.js';
 import { DiscoveryRun } from './DiscoveryRun.js';
 import { InventoryWorkspace } from './InventoryWorkspace.js';
 import { DiscoveryIssue } from './DiscoveryIssue.js';
+import { DiscoveryEvent } from './DiscoveryEvent.js';
 import type { UniversalAppSchema } from '@rayfin-app/shared';
 
 /**
@@ -26,6 +27,6 @@ import type { UniversalAppSchema } from '@rayfin-app/shared';
  * refused at validation time. See the `data-modeling` skill.
  */
 export type { UniversalAppSchema };
-export { MigrationRecord, EvidenceChunk, DiscoveryRun, InventoryWorkspace, DiscoveryIssue };
+export { MigrationRecord, EvidenceChunk, DiscoveryRun, InventoryWorkspace, DiscoveryIssue, DiscoveryEvent };
 
-export const schema = [MigrationRecord, EvidenceChunk, DiscoveryRun, InventoryWorkspace, DiscoveryIssue];
+export const schema = [MigrationRecord, EvidenceChunk, DiscoveryRun, InventoryWorkspace, DiscoveryIssue, DiscoveryEvent];

@@ -2,7 +2,7 @@ import type {
   CapacityPage, DiscoveryError, EndpointPage, FabricCapacity, FabricEndpoint,
   FabricTag, FabricWorkspace, WorkspacePage, FabricDomain, DomainPage,
 } from '@rayfin-app/shared';
-import { createFabricRequest, FabricFailure as DiscoveryFailure, fabricFailure as failure, fabricGuid as guid } from './fabric-request.js';
+import { createFabricRequest, FabricAuditFailure, FabricFailure as DiscoveryFailure, fabricFailure as failure, fabricGuid as guid, type FabricRequestTrace } from './fabric-request.js';
 
 function object(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw failure('InvalidResponse', 'Fabric returned an unexpected response. Retry discovery; do not treat missing data as an empty inventory.');
@@ -49,9 +49,10 @@ export function createDiscovery(
   getToken: () => string,
   fetcher: typeof fetch = fetch,
   wait: (ms: number) => Promise<void> = ms => new Promise(resolve => setTimeout(resolve, ms)),
+  trace?: (event: FabricRequestTrace) => Promise<void>,
 ) {
   const request = createFabricRequest(getToken, fetcher, wait,
-    'Access denied. Workspace discovery needs Workspace.Read.All and workspace access; capacity details need Capacity.Read.All and capacity administrator or contributor access; domain discovery needs Domain.Read.All for delegated calls.');
+    'Access denied. Workspace discovery needs Workspace.Read.All and workspace access; capacity details need Capacity.Read.All and capacity administrator or contributor access; domain discovery needs Domain.Read.All for delegated calls.', trace);
   async function get(path: string): Promise<unknown> {
     const response = await request(path);
     if (response.status === 202) throw failure('InvalidResponse', 'Fabric inventory is not a completed result. Retry discovery; no empty inventory has been inferred.', response.requestId);
@@ -61,6 +62,7 @@ export function createDiscovery(
   async function safe<T>(action: () => Promise<T>, empty: T): Promise<T & { error: DiscoveryError | null }> {
     try { return { ...await action(), error: null }; }
     catch (error) {
+      if (error instanceof FabricAuditFailure) throw error;
       if (error instanceof DiscoveryFailure) return { ...empty, error: error.details };
       console.error('Unexpected Fabric inventory failure.');
       throw new Error('Unexpected Fabric inventory failure. Check function telemetry.');

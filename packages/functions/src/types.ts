@@ -17,6 +17,10 @@
  */
 
 export type AppFunctionsSchema = {
+  discoverInventoryPage: {
+    input: { runId: string; callId: string; operation: 'workspaces' | 'endpoints' | 'capacities' | 'domains'; workspaceId: string; continuationToken: string; pageNumber: number };
+    output: { workspaces: { id: string; displayName: string; description: string; type: string; capacityId: null | string; capacityRegion: null | string; tags: null | { id: string; displayName: string }[]; domainId?: undefined | null | string }[]; continuationToken: null | string; error: null | { code: string; message: string; requestId: null | string; retryAfterSeconds: null | number }; endpoints: { id: string; displayName: string; description: string; workspaceId: string; tags: null | { id: string; displayName: string }[] }[]; capacities: { id: string; displayName: string; sku: string; region: string; state: string }[]; domains: { id: string; displayName: string; description: string; parentDomainId: null | string }[] };
+  };
   discoverWorkspaces: {
     input: { continuationToken: string };
     output: { workspaces: { id: string; displayName: string; description: string; type: string; capacityId: null | string; capacityRegion: null | string; tags: null | { id: string; displayName: string }[]; domainId?: undefined | null | string }[]; continuationToken: null | string; error: null | { code: string; message: string; requestId: null | string; retryAfterSeconds: null | number } };

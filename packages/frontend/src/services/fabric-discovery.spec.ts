@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { scanFabric } from './fabric-discovery';
+import type { DiscoveryEventDraft } from './discovery-audit';
 
-const api = vi.hoisted(() => ({ workspaces: vi.fn(), endpoints: vi.fn(), capacities: vi.fn(), domains: vi.fn() }));
+const api = vi.hoisted(() => ({ workspaces: vi.fn(), endpoints: vi.fn(), capacities: vi.fn(), domains: vi.fn(), audited: vi.fn() }));
 vi.mock('@/lib/rayfin-client', () => ({
   getRayfinClient: async () => ({ functions: {
     discoverWorkspaces: { invoke: api.workspaces }, discoverEndpoints: { invoke: api.endpoints }, discoverCapacities: { invoke: api.capacities }, discoverDomains: { invoke: api.domains },
+    discoverInventoryPage: { invoke: api.audited },
   } }),
 }));
 
@@ -20,6 +22,21 @@ describe('live inventory orchestration', () => {
     vi.resetAllMocks();
     api.capacities.mockResolvedValue({ capacities: [capacity], error: null, continuationToken: null });
     api.domains.mockResolvedValue({ domains: [], error: null, continuationToken: null });
+  });
+
+  it('uses the audited server function with fresh invocation IDs and records coverage separately from saving', async () => {
+    api.audited.mockImplementation(async ({ operation }) => ({ workspaces: operation === 'workspaces' ? [workspace] : [],
+      endpoints: operation === 'endpoints' ? [endpoint] : [], capacities: operation === 'capacities' ? [capacity] : [], domains: [],
+      continuationToken: null, error: null }));
+    const record = vi.fn<(draft: DiscoveryEventDraft) => Promise<void>>().mockResolvedValue(undefined);
+    const result = await scanFabric(vi.fn(), signal(), undefined, { runId: 'run', record });
+    expect(api.workspaces).not.toHaveBeenCalled();
+    expect(api.audited).toHaveBeenCalledTimes(4);
+    expect(new Set(api.audited.mock.calls.map(([request]) => request.callId)).size).toBe(4);
+    expect(api.audited).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run', operation: 'endpoints', workspaceId: workspace.id, pageNumber: 1 }), expect.anything());
+    expect(result.coverage).toMatchObject({ workspacesReturned: 1, checkedWorkspaces: 1, workspacesWithEndpoints: 1, endpointsReturned: 1 });
+    expect(record.mock.calls.map(([draft]) => draft.action)).toContain('collection-completed');
+    expect(record.mock.calls.map(([draft]) => draft.action)).not.toContain('inventory-saved');
   });
 
   it('narrows workspace registration enrichment and includes a verified empty workspace', async () => {
@@ -76,6 +93,9 @@ describe('live inventory orchestration', () => {
     expect(result.workspaces).toHaveLength(1);
     expect(result.workspaces[0].endpoints).toEqual([endpoint]);
     expect(result.totalWorkspaces).toBe(3);
+    expect(result.coverage).toMatchObject({ workspacesReturned: 5, personalExcluded: 2, eligibleWorkspaces: 3, checkedWorkspaces: 3,
+      workspacesWithEndpoints: 1, emptyWorkspaces: 1, filteredOnlyWorkspaces: 1, endpointsReturned: 3, endpointsExcluded: 2 });
+    expect(result.checkedWorkspaceResults).toHaveLength(3);
     for (const [snapshot] of updates.mock.calls) {
       expect(snapshot.workspaces.every((item: { endpoints: unknown[] }) => item.endpoints.length > 0)).toBe(true);
     }

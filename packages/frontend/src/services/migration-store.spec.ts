@@ -7,12 +7,16 @@ const mocks = vi.hoisted(() => ({
   createRecord: vi.fn(),
   updateRecord: vi.fn(),
   page: vi.fn(),
+  recordPage: vi.fn(),
 }));
 vi.mock('@/lib/rayfin-client', () => ({
   getRayfinClient: async () => ({
     auth: { getSession: () => ({ isAuthenticated: true, user: { id: 'test-subject' } }) },
     data: {
-      MigrationRecord: { create: mocks.createRecord, update: mocks.updateRecord },
+      MigrationRecord: { create: mocks.createRecord, update: mocks.updateRecord, select: () => {
+        const query = { where: () => query, orderBy: () => query, first: () => query, after: () => query, executePaginated: mocks.recordPage };
+        return query;
+      } },
       EvidenceChunk: {
         create: mocks.createChunk,
         select: () => {
@@ -38,6 +42,7 @@ describe('durable evidence snapshots', () => {
   beforeEach(() => {
     vi.resetAllMocks();
     mocks.createChunk.mockResolvedValue({});
+    mocks.recordPage.mockResolvedValue({ items: [], hasNextPage: false });
     mocks.createRecord.mockImplementation(async value => value);
     mocks.updateRecord.mockImplementation(async (_, value) => ({ ...record, ...value }));
   });

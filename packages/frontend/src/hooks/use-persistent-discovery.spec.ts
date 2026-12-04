@@ -19,6 +19,10 @@ vi.mock('@/services/discovery-store', () => ({
   queueDiscovery: vi.fn(),
 }));
 vi.mock('@/services/discovery-issues', () => ({ reconcileDiscoveryIssues: vi.fn(async () => {}) }));
+vi.mock('@/services/discovery-audit', () => ({
+  recordDiscoveryEvent: vi.fn(async () => {}),
+  discoveryAuditWriter: (runId: string) => ({ runId, record: vi.fn(async () => {}) }),
+}));
 vi.mock('@/services/fabric-discovery', () => ({ scanFabric: vi.fn() }));
 const empty: DiscoverySnapshot = { startedAt: '2026-11-14T10:00:00Z', completedAt: '2026-11-14T10:01:00Z',
   scannedWorkspaces: 0, totalWorkspaces: 0, workspaceErrors: [], workspaces: [] };
@@ -36,7 +40,8 @@ describe('durable browser discovery worker', () => {
   it('resumes an interrupted durable run on mount and keeps its original run identity', async () => {
     const { result, unmount } = renderHook(() => usePersistentDiscovery());
     await waitFor(() => expect(result.current.runs[0]?.status).toBe('Completed'));
-    expect(scanFabric).toHaveBeenCalledWith(expect.any(Function), expect.any(AbortSignal), { scope: 'workspace', target: 'Workspace', workspaceId: null });
+    expect(scanFabric).toHaveBeenCalledWith(expect.any(Function), expect.any(AbortSignal), { scope: 'workspace', target: 'Workspace', workspaceId: null },
+      expect.objectContaining({ runId: run.id }));
     expect(persistDiscovery).toHaveBeenCalledWith(expect.objectContaining({ id: run.id, startedAt: run.startedAt }), empty, false);
     expect(scanFabric).toHaveBeenCalledTimes(1);
     unmount();

@@ -23,7 +23,8 @@ export function inventoryEndpointWorkspaces(workspaces: WorkspaceInventory[]) {
   const endpointWorkspaces = new Map<string, string | null>();
   for (const item of workspaces) {
     for (const endpoint of item.endpoints) {
-      endpointWorkspaces.set(endpoint.id, endpointWorkspaces.has(endpoint.id) ? null : item.workspace.id);
+      const previous = endpointWorkspaces.get(endpoint.id);
+      endpointWorkspaces.set(endpoint.id, previous === undefined || previous === item.workspace.id ? item.workspace.id : null);
     }
   }
   return endpointWorkspaces;

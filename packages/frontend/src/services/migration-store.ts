@@ -1,7 +1,7 @@
 import type { MigrationRecord } from '@rayfin-app/shared';
 import { getRayfinClient } from '@/lib/rayfin-client';
 import { canRegister, parsePlan, type MigrationEvent, type MigrationPlan } from '@/lib/migration';
-import { readSnapshot } from './evidence-blobs';
+import { readSnapshot, stableId } from './evidence-blobs';
 import { parseAssessmentEvidence } from '@/lib/migration-history';
 
 export interface MigrationDocument {
@@ -65,8 +65,16 @@ export async function saveMigration(document: MigrationDocument, existing?: Migr
   const client = await getRayfinClient();
   const session = client.auth.getSession();
   if (!session.isAuthenticated || !session.user) throw new Error('Sign in before saving migration evidence.');
+  const kind = plan.kind ?? 'endpoint';
+  const targetId = kind === 'workspace' ? plan.workspaceId : plan.endpointId;
+  const previousTargetId = existing && (kind === 'workspace' ? existing.workspaceId : existing.endpointId);
+  if (targetId && !previousTargetId) {
+    const duplicate = (await listMigrations()).find(record => record.id !== existing?.id && (record.kind ?? 'endpoint') === kind
+      && (kind === 'workspace' ? record.workspaceId : record.endpointId)?.toLowerCase() === targetId.toLowerCase());
+    if (duplicate) throw new Error('This Fabric item is already registered. Reload the inventory and open its existing registration. Saved evidence was not changed.');
+  }
   const owner_id = session.user.id;
-  const id = existing?.id ?? crypto.randomUUID();
+  const id = existing?.id ?? (targetId ? await stableId(`migration/${kind}/${targetId.toLowerCase()}`) : crypto.randomUUID());
   const snapshotId = crypto.randomUUID();
   const chunks = text.match(/[\s\S]{1,4000}/g) ?? [];
   // Publish the snapshot pointer only after every bounded text chunk is durable.

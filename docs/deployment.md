@@ -28,6 +28,26 @@ update, and delete access; anonymous access remains disabled. Shared records are
 not an atomic operation lock. Coordinate upgrades across users and tabs.
 The app does not certify external freshness, report, or pipeline checks.
 
+### Discovery audit schema rollout
+
+The detailed discovery audit adds the shared authenticated `DiscoveryEvent`
+collection and the `discoverInventoryPage` function. Deploy the data schema,
+functions, and frontend from the same version; a frontend-only update cannot
+enable this feature. The normal full deployment applies the schema.
+
+For a supported local-development session against an existing approved app,
+apply the additive schema before validating writes:
+
+```shell
+npx rayfin up db apply
+```
+
+Verify the existing target first. Do not use `--force` to bypass a destructive
+change warning. Existing discovery runs, inventory snapshots, and migration
+evidence are retained; historical API attempts are not backfilled. The original
+discovery functions remain registered for compatibility, but old browser tabs
+must reload to start collecting the new detailed audit.
+
 ## Fabric API identity
 
 There are three distinct identities:
