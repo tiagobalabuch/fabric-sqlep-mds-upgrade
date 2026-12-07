@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project uses weekly date-based versions (`YYYY.MM.DD`), not Semantic Versioning.
 The date identifies Monday in UTC. Additional releases that week use `-r1`, `-r2`, and so on.
 
-## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.30-r2...HEAD)
+## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.12.07...HEAD)
+
+## [2026.12.07](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.30-r2...v2026.12.07) - 2026-12-07
+
+<!-- generated-commits:start -->
+### Added
+
+- Enhance deployment validation and release processes.
+<!-- generated-commits:end -->
 
 ### Changed
 

@@ -1,0 +1,14 @@
+{
+  "format": 1,
+  "version": "2026.12.07",
+  "sourceHash": "2d213159f1a809c1f75fa995c101b97bf3001442b74dfe379948684a033b44e5",
+  "nodeMajor": 24,
+  "gates": [
+    "typecheck",
+    "build",
+    "lint",
+    "test",
+    "validate:functions"
+  ],
+  "validatedAt": "2026-12-07T15:24:56.743Z"
+}
