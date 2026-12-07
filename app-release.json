@@ -1,6 +1,6 @@
 {
-  "version": "2026.11.30-r3",
-  "releasedAt": "2026-12-04",
+  "version": "2026.12.07",
+  "releasedAt": "2026-12-07",
   "notes": [
     "Included the detailed discovery audit already present in the r2 source, and added production build-ID verification to distinguish deployed builds that previously shared the r2 label.",
     "Added deployment stage timings, long-running Fabric progress messages, checked dependency reuse, and CI-validated release receipts; retained approval and the final target-specific build without a redundant preliminary frontend bundle.",
