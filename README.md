@@ -56,6 +56,8 @@ Choose your deployment sign-in method:
 ### What you need
 
 - **Node.js 24 LTS** with npm.
+  If you already use Node 26, keep it installed and run deployment with
+  `npm exec --yes --package=node@24 --call "npm run deploy"` instead.
 - A Fabric workspace with assigned capacity, Contributor/Admin access, and
   **Fabric Apps** enabled.
 - Your Fabric **tenant ID** and **hosting workspace ID** for the installer.
@@ -78,9 +80,18 @@ archive is a versioned app snapshot; the installer deploys it to your Fabric
 workspace. For archive extraction and checksum verification, see the
 [release archive instructions](docs/deployment.md#install-from-a-release-archive).
 
-The installer installs dependencies, runs local checks, asks for your destination
-and Microsoft sign-in, and previews the deployment. Confirm the hosting workspace
-ID to deploy, then open the app URL it prints.
+The installer prints its release, checks or installs locked dependencies, runs
+local checks, asks for your destination and Microsoft sign-in, and previews the
+deployment. Confirm the hosting workspace ID to deploy, then open the app URL it
+prints. Confirm **Help > App release** matches the installer version.
+
+Published releases with a matching CI validation receipt use focused local
+function-contract checks instead of repeating the exhaustive CI suite. Changed
+sources and older releases without a receipt use the source-validation path.
+The final target-specific production build always runs during deployment.
+Stage timings and periodic progress messages distinguish preparation from the
+Rayfin/Fabric phase; first-time provisioning can still take several minutes.
+See [deployment performance](docs/deployment.md#deployment-preparation-and-timings).
 
 **Important:** Fabric API calls, including upgrades, use the app owner's identity.
 Share the app only with users authorized to use that access. Saved records are
@@ -112,6 +123,17 @@ npm run deploy
 This uses **main**, which may include changes not yet published in a release.
 For a versioned clone, replace `main` in the command with an exact release tag.
 Use the release archive above if you just want to install the app.
+
+An exact tag such as `v2026.11.30-r2` stays on that source: it does not include
+later commits. The current r2 tag already contains the discovery audit, but a
+release label alone cannot distinguish older deployments carrying the same
+label. The next source revision is **2026.11.30-r3**; its installer also prints the
+expected build ID to compare with **Help > Technical build details**.
+Open the hosting URL printed by the latest deployment, reload old browser tabs,
+and verify both release and build ID. Run discovery again and expand
+**Discovery > Run history** for Overview, Activity, API calls, and Inventory
+changes. Historical attempts are not backfilled, and the inventory overview
+itself is not a new audit screen.
 
 ## Start using it
 

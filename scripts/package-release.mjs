@@ -4,12 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
+import { validationFile, validationReceipt } from './deployment-preparation.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const rootFiles = new Set([
   'README.md', 'CHANGELOG.md', 'LICENSE', 'SECURITY.md', 'CODE_OF_CONDUCT.md', '.gitignore',
   'app-release.json', 'package.json', 'package-lock.json', 'tsconfig.json', 'tsconfig.base.json',
   'rayfin-template.yml',
+  validationFile,
 ]);
 
 export function releaseFile(filename) {
@@ -62,6 +64,10 @@ export async function packageRelease({ cwd = root, output = path.join(cwd, 'rele
     const tar = path.join(temp, 'source.tar');
     await git(['archive', '--format=tar', `--output=${tar}`, 'HEAD', '--', ...files]);
     await run('tar', ['-xf', tar, '-C', staging], { cwd });
+    if (files.includes(validationFile)) {
+      const { receipt, reason } = await validationReceipt(staging);
+      if (!receipt) throw new Error(`Committed release validation is stale. ${reason}`);
+    }
     const config = path.join(staging, 'rayfin', 'rayfin.yml');
     await writeFile(config, cleanRedirects(await readFile(config, 'utf8')));
     const commit = (await git(['rev-parse', 'HEAD'])).trim();

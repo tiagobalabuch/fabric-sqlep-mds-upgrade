@@ -8,6 +8,7 @@ try {
   const commit = await commitReleaseChangelog({
     expectedCommit: process.env.GITHUB_SHA,
     branch: process.env.RELEASE_BRANCH,
+    requireValidation: true,
   });
   await appendFile(process.env.GITHUB_OUTPUT, `commit=${commit}\n`);
 } catch (error) {

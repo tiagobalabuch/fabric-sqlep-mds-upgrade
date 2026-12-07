@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
 import { changelogEntry, commitReleaseChangelog, prepareChangelog } from './prepare-changelog.mjs';
+import { recordValidation, sourceFingerprint, validationReceipt } from './deployment-preparation.mjs';
 
 async function fixture(t, version = '2026.11.16-r15', releasedAt = '2026-11-17') {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'mdsynclens-changelog-test-'));
@@ -202,6 +203,30 @@ test('automation rejects unverified source and dirty files without pushing', asy
   }), /clean working tree/);
   assert.equal((await h.git(['ls-remote', 'origin', 'refs/heads/main'])).split('\t')[0], h.expectedCommit);
   await assert.rejects(readFile(h.file), { code: 'ENOENT' });
+});
+
+test('publication commits a matching validation receipt and rejects missing or stale validation', async t => {
+  const h = await publishedFixture(t);
+  await mkdir(path.join(h.cwd, 'rayfin'));
+  for (const [file, contents] of Object.entries({
+    'package.json': '{"name":"release-test"}', 'package-lock.json': '{"packages":{}}',
+    'tsconfig.json': '{}', 'tsconfig.base.json': '{}', 'rayfin/tsconfig.json': '{}',
+    'rayfin/rayfin.yml': 'services: {}\n', '.gitignore': 'rayfin/.validation.json\n',
+  })) await writeFile(path.join(h.cwd, file), contents);
+  await h.commit('feat: release preparation');
+  const options = { cwd: h.cwd, expectedCommit: (await h.git(['rev-parse', 'HEAD'])).trim(),
+    branch: 'main', requireValidation: true };
+  await assert.rejects(commitReleaseChangelog(options), /requires successful --check/);
+  await recordValidation(h.cwd, await sourceFingerprint(h.cwd));
+  await writeFile(path.join(h.cwd, 'tsconfig.json'), '{"changed":true}');
+  await h.commit('fix: change after validation');
+  options.expectedCommit = (await h.git(['rev-parse', 'HEAD'])).trim();
+  await assert.rejects(commitReleaseChangelog(options), /requires successful --check/);
+  await recordValidation(h.cwd, await sourceFingerprint(h.cwd));
+  await commitReleaseChangelog(options);
+  assert.ok((await validationReceipt(h.cwd)).receipt);
+  assert.equal((await h.git(['diff', '--name-only', 'HEAD^', 'HEAD'])).trim(),
+    'CHANGELOG.md\nrelease-validation.json');
 });
 
 test('concurrent default-branch changes reject the changelog push without overwriting remote source', async (t) => {

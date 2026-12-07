@@ -28,6 +28,9 @@ async function fixture(t, changes = {}, legacy = false, {
   const files = {
     'package.json': JSON.stringify({ name: 'md-synclens', scripts: legacy ? {} : { update: 'node scripts/update.mjs' } }),
     'package-lock.json': '{"packages":{}}',
+    'tsconfig.json': '{}',
+    'tsconfig.base.json': '{}',
+    'rayfin/tsconfig.json': '{}',
     'app-release.json': JSON.stringify({ version: from, notes: ['Old release'] }),
     'rayfin/rayfin.yml': config,
     'packages/data/src/Record.ts': '@role("owner") class Record {}',
@@ -135,6 +138,10 @@ test('prepares clean release separately and preserves identity, settings, and or
   await update({
     cwd: h.cwd, nodeVersion: '24.0.0', prepare: async () => result, log: () => {},
     execute: async (_command, args) => {
+      if (args.includes('ci') || args.some(arg => arg.includes('npm ci'))) {
+        await mkdir(path.join(result.destination, 'node_modules'), { recursive: true });
+        await writeFile(path.join(result.destination, 'node_modules', '.package-lock.json'), '{}');
+      }
       if (args.includes('status') && args.includes('--json')) return JSON.stringify({
         authenticated: true, deployed: true, item: { id: target.rayfinItemId },
         workspace: { id: target.fabricWorkspaceId }, database: { id: target.fabricTenantId },
@@ -149,6 +156,10 @@ test('prepares clean release separately and preserves identity, settings, and or
       });
       if (args.includes('up')) {
         writes++;
+        await mkdir(path.join(result.destination, 'packages', 'frontend', 'dist'), { recursive: true });
+        await writeFile(path.join(result.destination, 'packages', 'frontend', 'dist', 'app-build.json'),
+          JSON.stringify({ version: '2026.11.16-r14', buildId: target.rayfinItemId,
+            builtAt: '2026-12-04T17:00:00Z' }));
         return JSON.stringify({ status: 'success', excludedServices: [], generate: [], deployment: target });
       }
       return '';

@@ -12,6 +12,8 @@ This page is the operator's checklist once the app folder is on your computer.
 
 - Use **Node.js 24 LTS** with npm. User-account sign-in requires an interactive
   terminal and browser; SPN sign-in uses client credentials.
+  Keep another installed Node version if needed: run
+  `npm exec --yes --package=node@24 --call "npm run deploy"` from the app folder.
   Git is needed for cloning and automatic updates, not release-archive installation.
   Windows users can use PowerShell; macOS users can use the built-in Terminal.
   PowerShell is not required on macOS.
@@ -199,6 +201,93 @@ Sources: installed
 [Rayfin deployment guide](../node_modules/@microsoft/rayfin-guide/assets/docs/app-backend/deploy.md)
 and [Fabric SPN tenant setting](https://learn.microsoft.com/rest/api/fabric/articles/identity-support).
 
+## Deployment preparation and timings
+
+The guided installer reports its **App release to deploy** before preparation.
+Every preparation, sign-in, preview, deployment, and health-check stage reports
+elapsed seconds, with a final timing summary even when a stage fails.
+Long local checks and the Rayfin/Fabric phase print a heartbeat every 30 seconds.
+The deployment phase combines provisioning, schema application, builds and
+uploads; the CLI's JSON mode does not expose a reliable per-service completion
+percentage. First-time provisioning can still take several minutes.
+Sign-in timing includes browser interaction; total elapsed time includes prompts.
+
+Preparation has two paths:
+
+| Source | Local checks before deployment |
+| --- | --- |
+| Published release with matching `release-validation.json` | Locked dependencies and installed tree, source fingerprint, function contracts, target preview and approval. |
+| Modified sources, a development checkout, or an older release without a matching receipt | Typecheck, lint, full tests and function contracts, then target preview and approval. |
+
+Both paths leave the production build to the full `rayfin up`, which injects
+the current target's settings and builds the configured services. The installer
+does not create a redundant frontend bundle first or upload an old build.
+Changing sources while checks or prompts are running stops deployment.
+
+The **Publish release** workflow always runs `node scripts/deploy.mjs --check`,
+including typecheck, production build, lint, tests and function validation.
+It commits a matching validation receipt alongside the changelog. Packaging
+rejects a stale receipt. The source fingerprint covers package/lock files,
+TypeScript configuration, service configuration and package/script sources;
+it tolerates CRLF, template project names and deployment-specific redirect URIs.
+Source changes invalidate the receipt and are reported explicitly.
+The receipt is an integrity/validation record from the trusted release workflow,
+not a digital signature or a replacement for verifying the release publisher.
+Obtain releases from the repository's published release page.
+
+Locked installs use npm's download cache (`--prefer-offline`) without changing
+package versions or disabling lifecycle scripts. Later runs reuse dependencies
+only when package manifests, lockfile, Node/npm identity, platform/architecture,
+installed lock and `npm ls --all` agree. Otherwise dependencies are reinstalled.
+The local marker is inside `node_modules`, is not distributed, and is not shared
+between private update folders. npm's download cache can still benefit those
+folders and CI runners. The first install on a new machine must fetch packages.
+
+To ignore a release receipt, or force dependency reinstallation:
+
+```powershell
+npm exec --yes --package=node@24 --call "npm run deploy -- --full-validation"
+npm exec --yes --package=node@24 --call "npm run deploy -- --reinstall"
+```
+
+`--full-validation` runs the source checks; the final target-specific production
+build still happens during deployment. `--check` always runs every local gate,
+including the production build, without login or deployment. Local `--check`
+records are private preparation state and do not automatically enable the
+published-release fast path. Do not copy or manufacture a release receipt.
+
+## Confirm the installed version and discovery audit
+
+An init command pinned to `#v2026.11.30-r2` installs that source, not newer
+commits. The current r2 tag already contains the audit component and audited
+function. A screenshot showing only the r2 release label does not prove which
+frontend build was deployed or loaded.
+
+The next revision, **2026.11.30-r3**, prints the expected **build ID** and UTC
+build time from the same production build metadata bundled into the frontend.
+Open the exact hosting URL printed by that deployment, reload old tabs (or test
+in a fresh signed-in browser session), and compare **Help > App release** and
+**Help > Technical build details** with the installer output. Mismatches can
+indicate an older tab, another app URL, or an incomplete/different deployment;
+the release number alone cannot establish the cause. Re-running discovery
+cannot update app code.
+
+Deploy the schema, functions and frontend together, then start a new discovery
+and expand **Discovery > Run history**.
+The views are Overview, Activity, API calls and Inventory changes, not a
+replacement inventory-overview page. Old runs do not acquire historical HTTP
+traces. The tabs still render for a legacy run or an audit-load error; missing
+audit data alone does not explain an absent tab bar. Inventory changes may
+legitimately be empty if discovery observed no changes.
+
+Older pre-audit installations lack the `DiscoveryEvent` entity. The
+schema-preserving updater blocks data-model changes and local files that do not
+match their release tag, even when an older deployment uses the same release
+label. For a blocked update, back up existing collections and use a reviewed
+manual full deployment against the **same recorded app/database**. Do not
+initialize a replacement app, copy/reset inventory, delete deployment state,
+use `--force`, or bypass the updater's schema check.
+
 ## Verify before sharing
 
 Command success is not an end-to-end app test:
@@ -287,7 +376,9 @@ The hosting workspace does not limit discovery to that workspace.
 
 | Problem | What to do |
 | --- | --- |
-| Unsupported Node version or command not found | Install Node.js 24 LTS with npm and Git, then reopen the terminal. |
+| Unsupported Node version or command not found | Use Node.js 24 LTS, or run `npm exec --yes --package=node@24 --call "npm run deploy"` without changing the default Node version. Git is required for template cloning and automatic updates. |
+| Deployment takes a long time | Use the stage timings to distinguish preparation from Rayfin/Fabric provisioning. Keep the installation folder and npm cache for retries; do not skip approval or target-specific builds. |
+| Expected discovery audit views are missing | Open the exact deployed URL, reload, and compare Help release/build details with the installer. The current r2 tag includes the audit, so the r2 label alone does not identify a stale build. Deploy schema, functions and frontend together, then run discovery again. |
 | npm cannot find the app | Open the folder containing `package.json`. Run the installer in an interactive terminal. |
 | Release lookup returns 404 or source download fails | Check the repository URL and exact published tag. Use a published release for normal installation; [cloning main](../README.md#alternative-clone-or-fork) is a development option. |
 | Package download fails | Inspect npm's error and the reported download URL; see [dependency download errors](#dependency-download-errors). |

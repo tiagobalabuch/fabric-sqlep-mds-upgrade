@@ -46,9 +46,9 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-      - name: Validate dependency access and app
+      - name: Run exhaustive release validation and record source fingerprint
         run: node scripts/deploy.mjs --check
-      - name: Generate and commit release changelog
+      - name: Generate and commit changelog and matching validation receipt
         id: changelog
         env:
           GH_TOKEN: ${{ github.token }}

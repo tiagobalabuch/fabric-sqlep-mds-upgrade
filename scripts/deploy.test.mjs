@@ -1,11 +1,21 @@
 import assert from 'node:assert/strict';
-import { realpathSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { randomUUID } from 'node:crypto';
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import { deploy, run, validateDeployment, validatePlan } from './deploy.mjs';
+import {
+  localValidationFile, recordValidation, sourceFingerprint, validationFile,
+  validationReceipt,
+  installDependencies,
+} from './deployment-preparation.mjs';
+
+const fixtures = [];
+after(async () => {
+  for (const cwd of fixtures) await rm(cwd, { recursive: true, force: true });
+});
 
 const tenant = '11111111-1111-1111-1111-111111111111';
 const workspace = '22222222-2222-2222-2222-222222222222';
@@ -43,6 +53,23 @@ function harness(overrides = {}) {
     },
     ...overrides,
   };
+  fixtures.push(options.cwd);
+  for (const folder of ['packages/frontend/dist', 'scripts', 'rayfin', 'node_modules']) {
+    mkdirSync(path.join(options.cwd, folder), { recursive: true });
+  }
+  for (const [file, contents] of Object.entries({
+    'package.json': '{"name":"installer-test","version":"0.0.0"}',
+    'package-lock.json': '{"lockfileVersion":3,"packages":{}}',
+    'app-release.json': '{"version":"2026.11.30-r3","notes":["Test release"]}',
+    'tsconfig.json': '{}',
+    'tsconfig.base.json': '{}',
+    'rayfin/tsconfig.json': '{}',
+    'rayfin/rayfin.yml': 'id: installer-test\nname: Installer test\nservices: {}\n',
+    'node_modules/.package-lock.json': '{}',
+    'packages/frontend/dist/app-build.json': JSON.stringify({
+      version: '2026.11.30-r3', buildId: item, builtAt: '2026-12-04T17:00:00Z',
+    }),
+  })) writeFileSync(path.join(options.cwd, file), contents);
   return { options, calls, messages, answers };
 }
 
@@ -97,7 +124,7 @@ test('check mode installs and validates without authentication or deployment', a
   await deploy(h.options);
   assert.equal(h.calls.length, 6);
   assert.ok(h.calls.every(({ args }) => !args.some((arg) => arg.endsWith(`${path.sep}main`))));
-  assert.match(h.messages.at(-1), /No Fabric login or deployment/);
+  assert.match(h.messages.join('\n'), /No Fabric login or deployment/);
 });
 
 test('interactive deployment previews before approval and uses explicit targets without force or yes', async () => {
@@ -124,7 +151,7 @@ test('declining confirmation does not deploy or run health checks', async () => 
   h.answers[3] = 'no';
   await deploy(h.options);
   assert.equal(h.calls.filter(({ args }) => args.includes('--json')).length, 1);
-  assert.match(h.messages.at(-1), /Cancelled/);
+  assert.match(h.messages.join('\n'), /Cancelled/);
 });
 
 test('updates default to the recorded tenant, workspace, and app name', async () => {
@@ -294,6 +321,157 @@ test('unsupported Node versions stop before installing anything', async () => {
   const h = harness({ nodeVersion: '22.0.0' });
   await assert.rejects(deploy(h.options), /Node.js 24 LTS/);
   assert.equal(h.calls.length, 0);
+});
+
+test('deployment leaves the only frontend production build to Rayfin and reports stage timings', async () => {
+  const h = harness();
+  await deploy(h.options);
+  assert.ok(!h.calls.some(({ args }) => args.includes('build') || args.some(arg => arg.endsWith(' run build'))));
+  assert.ok(h.calls.some(({ args }) => args.includes('test') || args.some(arg => arg.endsWith(' run test'))));
+  assert.match(h.messages.join('\n'), /Preparing locked dependencies passed \(\d+\.\ds\)/);
+  assert.match(h.messages.join('\n'), /Rayfin\/Fabric deployment passed \(\d+\.\ds\)/);
+  assert.match(h.messages.join('\n'), /Timing summary:[\s\S]*Total elapsed \(including prompts\)/);
+  assert.match(h.messages.join('\n'), /Deployed app release: 2026\.11\.30-r3/);
+  assert.ok(h.messages.some(message => message.includes(`Expected build ID: ${item}`)));
+});
+
+test('a stale frontend build is not reported as the expected deployed release', async () => {
+  const h = harness();
+  await writeFile(path.join(h.options.cwd, 'packages', 'frontend', 'dist', 'app-build.json'),
+    JSON.stringify({ version: '2026.11.30-r2', buildId: item, builtAt: '2026-12-04T17:00:00Z' }));
+  await assert.rejects(deploy(h.options), /build metadata is invalid or belongs to another release/);
+  assert.doesNotMatch(h.messages.join('\n'), /Deployed app release:/);
+});
+
+test('a matching release receipt uses local contract checks; changed source or explicit full validation runs the suite', async () => {
+  const h = harness();
+  await recordValidation(h.options.cwd, await sourceFingerprint(h.options.cwd));
+  await writeFile(path.join(h.options.cwd, validationFile),
+    await readFile(path.join(h.options.cwd, localValidationFile)));
+  await deploy(h.options);
+  assert.ok(!h.calls.some(({ args }) => args.includes('test') || args.some(arg => arg.endsWith(' run test'))));
+  assert.ok(h.calls.some(({ args }) => args.includes('validate:functions') ||
+    args.some(arg => arg.endsWith(' run validate:functions'))));
+  assert.match(h.messages.join('\n'), /Matching release validation/);
+  for (const modified of [false, true]) {
+    if (modified) await writeFile(path.join(h.options.cwd, 'scripts', 'custom.mjs'), 'export const modified = true;');
+    h.calls.length = 0;
+    h.answers.splice(0, h.answers.length, tenant, workspace, '', workspace);
+    await deploy({ ...h.options, fullValidation: !modified });
+    assert.ok(h.calls.some(({ args }) => args.includes('test') || args.some(arg => arg.endsWith(' run test'))));
+  }
+});
+
+test('dependency reuse validates the installed tree and invalidates on lock/runtime changes or reinstall', async () => {
+  const h = harness({ checkOnly: true });
+  const installs = () => h.calls.filter(({ args }) =>
+    args.includes('ci') || args.some(arg => arg.includes('npm ci'))).length;
+  await deploy(h.options);
+  assert.equal(installs(), 1);
+  await deploy(h.options);
+  assert.equal(installs(), 1);
+  assert.match(h.messages.join('\n'), /Reusing checked dependencies/);
+  await deploy({ ...h.options, reinstall: true });
+  assert.equal(installs(), 2);
+  await writeFile(path.join(h.options.cwd, 'package-lock.json'), '{"lockfileVersion":3,"packages":{},"changed":true}');
+  await deploy(h.options);
+  assert.equal(installs(), 3);
+  await deploy({ ...h.options, nodeVersion: '24.1.0' });
+  assert.equal(installs(), 4);
+});
+
+test('release fingerprints allow template names, redirects and CRLF but detect service and source changes', async () => {
+  const h = harness();
+  const config = 'id: template\nname: Template\nservices:\n  auth:\n    allowedRedirectUris:\n      - http://localhost:5173\n';
+  await writeFile(path.join(h.options.cwd, 'rayfin', 'rayfin.yml'), config);
+  await writeFile(path.join(h.options.cwd, 'packages', 'source.ts'), 'export const original = true;\n');
+  await recordValidation(h.options.cwd, await sourceFingerprint(h.options.cwd));
+  await writeFile(path.join(h.options.cwd, validationFile),
+    await readFile(path.join(h.options.cwd, localValidationFile)));
+  await writeFile(path.join(h.options.cwd, 'package.json'), '{"name":"customer-app","version":"0.0.0"}');
+  await writeFile(path.join(h.options.cwd, 'packages', 'source.ts'), 'export const original = true;\r\n');
+  await writeFile(path.join(h.options.cwd, 'rayfin', 'rayfin.yml'),
+    config.replace('id: template', 'id: customer').replace('name: Template', 'name: Customer')
+      .replace('      - http://localhost:5173', '      - https://customer.example.test'));
+  assert.ok((await validationReceipt(h.options.cwd)).receipt);
+  await writeFile(path.join(h.options.cwd, 'rayfin', 'rayfin.yml'), `${config}  data:\n    enabled: false\n`);
+  assert.equal((await validationReceipt(h.options.cwd)).receipt, undefined);
+  await writeFile(path.join(h.options.cwd, 'rayfin', 'rayfin.yml'), config);
+  await writeFile(path.join(h.options.cwd, 'packages', 'source.ts'), 'export const original = false;\n');
+  assert.equal((await validationReceipt(h.options.cwd)).receipt, undefined);
+});
+
+test('a damaged installed tree triggers an explicit reinstall, not a successful cache hit', async () => {
+  const h = harness({ checkOnly: true });
+  await deploy(h.options);
+  const execute = h.options.execute;
+  h.options.execute = async (command, args, settings) => {
+    if (args.includes('ls') || args.some(arg => arg.includes('npm ls'))) throw new Error('npm missing dependency');
+    return execute(command, args, settings);
+  };
+  h.calls.length = 0;
+  await deploy(h.options);
+  assert.match(h.messages.join('\n'), /Installed dependency check failed; reinstalling/);
+  assert.ok(h.calls.some(({ args }) => args.includes('ci') || args.some(arg => arg.includes('npm ci'))));
+});
+
+test('real npm reuses a locked local dependency and repairs a removed installed package', async () => {
+  const h = harness();
+  await mkdir(path.join(h.options.cwd, 'dependency'));
+  await writeFile(path.join(h.options.cwd, 'dependency', 'package.json'),
+    '{"name":"local-fixture","version":"1.0.0"}');
+  await writeFile(path.join(h.options.cwd, 'package.json'), JSON.stringify({
+    name: 'install-fixture', version: '1.0.0', dependencies: { 'local-fixture': 'file:./dependency' },
+  }));
+  const npmCli = process.env.npm_execpath ??
+    path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  let installs = 0;
+  const npm = async args => {
+    if (args[0] === 'ci') installs++;
+    return run(process.execPath, [npmCli, ...args, ...(args[0] === 'ci' ? ['--no-audit'] : [])], {
+      cwd: h.options.cwd, capture: true, captureStderr: true,
+    });
+  };
+  await npm(['install', '--package-lock-only', '--ignore-scripts', '--no-audit', '--no-fund']);
+  const options = { cwd: h.options.cwd, npm, log: h.options.log, nodeVersion: process.versions.node };
+  await installDependencies(options);
+  await installDependencies(options);
+  assert.equal(installs, 1);
+  await rm(path.join(h.options.cwd, 'node_modules', 'local-fixture'), { recursive: true, force: true });
+  await installDependencies(options);
+  assert.equal(installs, 2);
+  assert.match(h.messages.join('\n'), /Installed dependency check failed; reinstalling/);
+});
+
+test('deployment stops if sources change after approval and emits timing diagnostics on failure', async () => {
+  const h = harness();
+  const ask = h.options.ask;
+  h.options.ask = async question => {
+    if (question.startsWith('Type')) {
+      await writeFile(path.join(h.options.cwd, 'scripts', 'changed.mjs'), 'export const change = true;');
+    }
+    return ask(question);
+  };
+  await assert.rejects(deploy(h.options), /inputs changed after preparation/);
+  assert.ok(!h.calls.some(({ args }) => args.includes('up') &&
+    !args.includes('--dry-run') && !args.includes('status')));
+  assert.match(h.messages.join('\n'), /Timing summary/);
+});
+
+test('long deployment stages emit honest elapsed progress and clear their timers', async t => {
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const h = harness();
+  const execute = h.options.execute;
+  h.options.execute = async (command, args, settings) => {
+    if (args.includes('up') && args.includes('--json') &&
+        !args.includes('--dry-run') && !args.includes('status')) t.mock.timers.tick(30_000);
+    return execute(command, args, settings);
+  };
+  await deploy(h.options);
+  assert.match(h.messages.join('\n'), /Rayfin\/Fabric deployment: .* elapsed; still running/);
+  const count = h.messages.length;
+  t.mock.timers.tick(60_000);
+  assert.equal(h.messages.length, count);
 });
 
 test('preview rejects wrong targets, blocked plans, missing functions, and unexpected connectors', () => {

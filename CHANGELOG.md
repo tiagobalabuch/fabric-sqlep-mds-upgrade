@@ -8,6 +8,22 @@ The date identifies Monday in UTC. Additional releases that week use `-r1`, `-r2
 
 ## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.30-r2...HEAD)
 
+### Changed
+
+- Report deployment stage timings and periodic progress, check and reuse
+  matching dependencies, and avoid a redundant preliminary frontend build.
+- Publish source-matched CI validation receipts so unchanged releases use focused
+  local checks; preserve exhaustive CI/source checks, target approval and the
+  final target-specific build.
+- Run generated installation commands with Node.js 24 without replacing another
+  default Node version, and distinguish the installed release from newer source.
+
+### Fixed
+
+- Distinguish the next release as r3 and print the production build ID for
+  comparison with Help, since the r2 label alone cannot distinguish deployed
+  builds. The current r2 source already includes discovery auditing.
+
 ## [2026.11.30-r2](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.11.30...v2026.11.30-r2) - 2026-12-04
 
 <!-- generated-commits:start -->

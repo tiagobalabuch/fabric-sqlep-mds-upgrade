@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
+import { localValidationFile, validationFile, validationReceipt } from './deployment-preparation.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const releaseTag = /^v\d{4}\.\d{2}\.\d{2}(?:-r[1-9]\d*)?$/;
@@ -132,7 +133,7 @@ ${generatedEnd}`;
   return { version: release.version, previous, count: commits.length };
 }
 
-export async function commitReleaseChangelog({ cwd = root, expectedCommit, branch } = {}) {
+export async function commitReleaseChangelog({ cwd = root, expectedCommit, branch, requireValidation = false } = {}) {
   const git = (args) => run('git', args, { cwd, capture: true });
   if (!/^[0-9a-f]{40}$/.test(expectedCommit ?? '') || !branch) {
     throw new Error('Expected the verified workflow commit and target branch.');
@@ -144,8 +145,13 @@ export async function commitReleaseChangelog({ cwd = root, expectedCommit, branc
   if ((await git(['status', '--porcelain'])).trim()) {
     throw new Error('Release changelog generation requires a clean working tree.');
   }
+  if (requireValidation) {
+    const { receipt, reason } = await validationReceipt(cwd, localValidationFile);
+    if (!receipt) throw new Error(`Release publication requires successful --check validation. ${reason}`);
+    await writeFile(path.join(cwd, validationFile), `${JSON.stringify(receipt, null, 2)}\n`);
+  }
   await prepareChangelog({ cwd });
-  await git(['add', '--', 'CHANGELOG.md']);
+  await git(['add', '--', 'CHANGELOG.md', ...(requireValidation ? [validationFile] : [])]);
   if ((await git(['diff', '--cached', '--name-only'])).trim()) {
     await git(['-c', 'user.name=github-actions[bot]',
       '-c', 'user.email=41898282+github-actions[bot]@users.noreply.github.com',

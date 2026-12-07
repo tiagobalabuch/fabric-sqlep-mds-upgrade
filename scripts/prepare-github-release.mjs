@@ -53,7 +53,7 @@ ${changelog}
 
 ## Install in your Fabric tenant
 
-You need Node.js 24 LTS (with npm), Git, and a Fabric workspace with assigned
+You need npm, Git, and a Fabric workspace with assigned
 capacity and Contributor/Admin access. Fabric Apps (preview) must be enabled
 for your account. Approved access to the locked dependency feed is also required;
 see [setup help](${sourceUrl}/docs/deployment.md#package-feed-access).
@@ -61,18 +61,27 @@ see [setup help](${sourceUrl}/docs/deployment.md#package-feed-access).
 Run these commands in a terminal:
 
 \`\`\`powershell
-npx --yes --package=@microsoft/rayfin-cli@${cliVersion} rayfin init md-synclens --template "${templateUrl}" --skip-install
+npx --yes --package=node@24 --package=@microsoft/rayfin-cli@${cliVersion} rayfin init md-synclens --template "${templateUrl}" --skip-install
 cd md-synclens
-npm run deploy
+npm exec --yes --package=node@24 --call "npm run deploy"
 \`\`\`
 
 Follow the prompts to sign in, review your tenant and workspace, and confirm
 deployment. Keep the generated folder for updates. Before sharing the app,
 complete the [verification checklist](${sourceUrl}/docs/deployment.md#verify-before-sharing).
+The commands use Node.js 24 without replacing another installed Node version.
+The installer prints the release being deployed and per-stage elapsed times.
+Matching release validation avoids repeating the exhaustive CI suite; changed
+sources receive full source checks. The final target-specific build still runs.
 
 Prefer not to use Git? Download \`${path.basename(archive)}\` below, verify its
 SHA-256 checksum against the accompanying \`.sha256\` file, extract it, and run
-\`npm run deploy\` in the enclosed app folder.
+\`npm exec --yes --package=node@24 --call "npm run deploy"\` in the enclosed app folder.
+
+After deployment, reload the app and confirm **Help > App release** shows
+\`${release.version}\`. Initializing this tag always installs this exact release,
+not future commits or later releases. Discovery audit views require a release
+that includes them and a new discovery run; old runs are not backfilled.
 
 ## Limits and updates
 

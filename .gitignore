@@ -32,6 +32,7 @@ packages/functions/local.settings.json
 rayfin/.env
 rayfin/.env.secrets
 rayfin/.deployments.json
+rayfin/.validation.json
 packages/functions/deploymentdata.json
 
 # Added by Rayfin CLI

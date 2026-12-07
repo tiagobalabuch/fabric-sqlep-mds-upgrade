@@ -52,7 +52,9 @@ test('prepares committed source and pinned installation notes, creating only a n
   assert.deepEqual(result, { tag, templateUrl: `https://github.com/example/md-synclens.git#${tag}` });
   const notes = await readFile(path.join(h.cwd, 'release', 'RELEASE_NOTES.md'), 'utf8');
   assert.ok(notes.includes(`@microsoft/rayfin-cli@1.36.2 rayfin init md-synclens --template "${result.templateUrl}" --skip-install`));
-  assert.match(notes, /cd md-synclens\nnpm run deploy/);
+  assert.match(notes, /--package=node@24 --package=@microsoft\/rayfin-cli/);
+  assert.match(notes, /cd md-synclens\nnpm exec --yes --package=node@24 --call "npm run deploy"/);
+  assert.match(notes, /Help > App release/);
   assert.match(notes, /Generated installation changes/);
   assert.match(notes, /### Added/);
   assert.match(notes, /### Deployment notes\n\nReview schema changes/);

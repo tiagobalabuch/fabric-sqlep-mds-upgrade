@@ -15,6 +15,7 @@ import { resolve } from 'path';
 import { loadAppRelease } from './release.config.ts';
 
 const projectRoot = process.env.PROJECT_ROOT || import.meta.dirname;
+const release = loadAppRelease();
 
 // Dev-only middleware: makes the local Vite server compatible with browsers that
 // enforce Local Network Access (LNA) checks when a public origin (the Fabric portal)
@@ -51,8 +52,18 @@ const localNetworkAccessPlugin: PluginOption = {
 
 // https://vite.dev/config/
 export default defineConfig({
-  define: { __APP_RELEASE__: JSON.stringify(loadAppRelease()) },
+  define: { __APP_RELEASE__: JSON.stringify(release) },
   plugins: [
+    {
+      name: 'app-build-info',
+      generateBundle() {
+        this.emitFile({
+          type: 'asset',
+          fileName: 'app-build.json',
+          source: JSON.stringify({ version: release.version, buildId: release.buildId, builtAt: release.builtAt }),
+        });
+      },
+    },
     react(),
     tailwindcss(),
     rayfinLocalDev({ autoLogin: true }),

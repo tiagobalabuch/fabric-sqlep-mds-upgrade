@@ -6,6 +6,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { run } from './deploy.mjs';
 import { cleanRedirects, packageRelease, releaseFile } from './package-release.mjs';
+import { localValidationFile, recordValidation, sourceFingerprint, validationFile } from './deployment-preparation.mjs';
 
 test('distribution excludes local state, credentials, builds, and agent tooling', () => {
   for (const filename of [
@@ -13,11 +14,11 @@ test('distribution excludes local state, credentials, builds, and agent tooling'
     'rayfin/.deployments.json', 'rayfin/.env', 'packages/frontend/.env.local',
     'packages/functions/local.settings.json', 'packages/functions/deploymentdata.json',
     'packages/frontend/dist/index.html', 'node_modules/pkg/index.js',
-    '.github/workflows/release.yml',
+    '.github/workflows/release.yml', 'rayfin/.validation.json',
   ]) assert.equal(releaseFile(filename), false, filename);
   for (const filename of [
     'package-lock.json', 'CHANGELOG.md', 'rayfin/rayfin.yml', 'scripts/deploy.mjs', 'rayfin-template.yml',
-    'packages/functions/src/function_app.ts', 'packages/data/src/index.ts',
+    'packages/functions/src/function_app.ts', 'packages/data/src/index.ts', 'release-validation.json',
   ]) assert.equal(releaseFile(filename), true, filename);
 });
 
@@ -43,6 +44,9 @@ for (const version of ['2026.11.16-r11', '2026.11.30']) test(
     await writeFile(path.join(cwd, 'package.json'), '{}');
     await writeFile(path.join(cwd, 'CHANGELOG.md'), '# Committed release history\n');
     await writeFile(path.join(cwd, 'package-lock.json'), '{}');
+    for (const file of ['tsconfig.json', 'tsconfig.base.json', 'rayfin/tsconfig.json']) {
+      await writeFile(path.join(cwd, file), '{}');
+    }
     const manifest = 'apiVersion: v1\nmetadata:\n  name: md-synclens\nentries:\n  - path: .\n';
     await writeFile(path.join(cwd, 'rayfin-template.yml'), manifest);
     await writeFile(path.join(cwd, 'scripts', 'deploy.mjs'), 'committed installer');
@@ -65,9 +69,24 @@ for (const version of ['2026.11.16-r11', '2026.11.30']) test(
     assert.equal(await readFile(path.join(source, 'scripts', 'deploy.mjs'), 'utf8'), 'committed installer');
     assert.equal((await readFile(path.join(source, 'CHANGELOG.md'), 'utf8')).trim(), '# Committed release history');
     assert.doesNotMatch(await readFile(path.join(source, 'rayfin', 'rayfin.yml'), 'utf8'), /source.fabricapps.net/);
-    assert.deepEqual(await readdir(path.join(source, 'rayfin')), ['rayfin.yml']);
+    assert.deepEqual(await readdir(path.join(source, 'rayfin')), ['rayfin.yml', 'tsconfig.json']);
     assert.equal((await readFile(path.join(source, 'rayfin-template.yml'), 'utf8')).replace(/\r\n/g, '\n'), manifest);
     assert.match(JSON.parse(await readFile(path.join(source, 'release-manifest.json'), 'utf8')).commit, /^[0-9a-f]{40}$/);
+    await recordValidation(cwd, await sourceFingerprint(cwd));
+    await writeFile(path.join(cwd, validationFile), await readFile(path.join(cwd, localValidationFile)));
+    await git(['add', validationFile]);
+    const commit = () => git(['-c', 'user.name=Release Test', '-c', 'user.email=test@example.test',
+      '-c', 'commit.gpgsign=false', 'commit', '-m', 'validation receipt']);
+    await commit();
+    await assert.rejects(packageRelease({ cwd, output }), /Committed release validation is stale/);
+    await writeFile(path.join(cwd, 'scripts', 'deploy.mjs'), 'committed installer');
+    await recordValidation(cwd, await sourceFingerprint(cwd));
+    await writeFile(path.join(cwd, validationFile), await readFile(path.join(cwd, localValidationFile)));
+    await git(['add', validationFile]);
+    await commit();
+    await packageRelease({ cwd, output });
+    await run('tar', ['-xzf', archive, '-C', extracted], { cwd });
+    assert.equal(JSON.parse(await readFile(path.join(source, validationFile), 'utf8')).version, version);
     await git(['rm', '--cached', 'rayfin-template.yml']);
     await git(['-c', 'user.name=Release Test', '-c', 'user.email=test@example.test',
       '-c', 'commit.gpgsign=false', 'commit', '-m', 'incomplete template']);

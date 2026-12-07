@@ -9,6 +9,9 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { run } from './deploy.mjs';
 import { releaseFile } from './package-release.mjs';
 import { prepareUpdate } from './update.mjs';
+import {
+  localValidationFile, recordValidation, sourceFingerprint, validationFile, validationReceipt,
+} from './deployment-preparation.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const require = createRequire(import.meta.url);
@@ -54,6 +57,10 @@ test('Git-backed template scaffolds a new identity without copying local state o
           : releaseFile(relative);
       },
     });
+    if (!externalTemplate) {
+      await recordValidation(source, await sourceFingerprint(source));
+      await writeFile(path.join(source, validationFile), await readFile(path.join(source, localValidationFile)));
+    }
     await git(['init']);
     await git(['add', '.']);
     await git(['-c', 'user.name=Template Test', '-c', 'user.email=test@example.test',
@@ -83,6 +90,8 @@ test('Git-backed template scaffolds a new identity without copying local state o
     const generatedPackage = JSON.parse(await readFile(path.join(target, 'package.json'), 'utf8'));
     assert.equal(generatedPackage.name, 'customer-md-synclens');
     assert.deepEqual({ ...generatedPackage, name: originalPackage.name }, originalPackage);
+    const validation = await validationReceipt(target);
+    assert.ok(validation.receipt, validation.reason);
     assert.deepEqual(JSON.parse(await readFile(path.join(target, 'package-lock.json'), 'utf8')),
       JSON.parse(await readFile(path.join(source, 'package-lock.json'), 'utf8')));
     for (const filename of authoredFiles) {

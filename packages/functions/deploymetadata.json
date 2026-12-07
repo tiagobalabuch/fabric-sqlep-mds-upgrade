@@ -2,6 +2,76 @@
   "runtime": "TypeScript",
   "functionsMetadata": [
     {
+      "name": "discoverInventoryPage",
+      "scriptFile": "src\\function_app.ts",
+      "bindings": [
+        {
+          "name": "req",
+          "type": "httpTrigger",
+          "direction": "in",
+          "authLevel": "anonymous",
+          "methods": [
+            "post"
+          ],
+          "route": "discoverInventoryPage"
+        },
+        {
+          "name": "$return",
+          "type": "http",
+          "direction": "out"
+        },
+        {
+          "name": "__generic_Fabric",
+          "direction": "in",
+          "type": "FabricItem",
+          "alias": "",
+          "audienceType": "Fabric"
+        }
+      ],
+      "fabricProperties": {
+        "fabricMetadataSchemaVersion": "1.0",
+        "fabricFunctionReturnType": "Promise<AuditedDiscoveryPage>",
+        "fabricFunctionParameters": [
+          {
+            "name": "runId",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "callId",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "operation",
+            "dataType": "'workspaces' | 'endpoints' | 'capacities' | 'domains'",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "workspaceId",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "continuationToken",
+            "dataType": "string",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "pageNumber",
+            "dataType": "number",
+            "hasDefaultValue": false
+          },
+          {
+            "name": "ctx",
+            "dataType": "RayfinContext<UniversalAppSchema, AudienceType.Fabric>",
+            "hasDefaultValue": false
+          }
+        ]
+      },
+      "functionCode": "udf.func(\n  'discoverInventoryPage',\n  async (runId: string, callId: string, operation: 'workspaces' | 'endpoints' | 'capacities' | 'domains',\n    workspaceId: string, continuationToken: string, pageNumber: number,\n    ctx: RayfinContext<UniversalAppSchema, AudienceType.Fabric>): Promise<AuditedDiscoveryPage> =>\n    discoverAuditedPage(ctx.getDataClient(), () => ctx.Tokens.Fabric, { runId, callId, operation, workspaceId, continuationToken, pageNumber }),\n  []\n)"
+    },
+    {
       "name": "discoverWorkspaces",
       "scriptFile": "src\\function_app.ts",
       "bindings": [
