@@ -51,18 +51,23 @@ Choose your deployment sign-in method:
 - **[User account (UPN)](docs/deployment.md#user-account-upn-deployment):**
   use the guided installer below or the documented direct CLI commands.
 - **[Service principal (SPN)](docs/deployment.md#service-principal-spn-deployment):**
-  use the direct CLI instructions with client credentials.
+  use the direct CLI instructions with client credentials, not the guided
+  installer. **Discovery cannot list SQL endpoints under an SPN owner** because
+  the Fabric listing API does not support SPNs; use a user-account owner when
+  discovery is required.
 
 ### What you need
 
-- **Node.js 24 LTS** with npm.
-  If you already use Node 26, keep it installed and run deployment with
-  `npm exec --yes --package=node@24 --call "npm run deploy"` instead.
+- **Node.js with npm.** All installation/update commands below select
+  **Node.js 24** for that command, even if your default is Node 25, 26, or newer.
+  They download/cache Node 24 without uninstalling or changing your default
+  runtime. Verify with `npm exec --yes --package=node@24 -- node --version`
+  (expect `v24.x.x`). If npm is missing, install Node.js 24 LTS with npm.
 - A Fabric workspace with assigned capacity, Contributor/Admin access, and
   **Fabric Apps** enabled.
 - Your Fabric **tenant ID** and **hosting workspace ID** for the installer.
 
-### Recommended: install the latest release
+### Simplest: release archive + user account (UPN)
 
 1. Open the [latest published release](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest)
    and read its release notes.
@@ -71,14 +76,19 @@ Choose your deployment sign-in method:
    `MD-SyncLens-<version>` app folder, where `package.json` is located.
 4. Run:
 
-```shell
-npm run deploy
+```powershell
+npm exec --yes --package=node@24 --call "npm run deploy"
 ```
 
 **No Git or separate `npm install` is needed for this installation.** The release
 archive is a versioned app snapshot; the installer deploys it to your Fabric
 workspace. For archive extraction and checksum verification, see the
 [release archive instructions](docs/deployment.md#install-from-a-release-archive).
+This is the shortest supported route: download, verify/extract, then one
+deployment command. It is not a prebuilt one-click Fabric import; the CLI still
+installs dependencies, builds for your target, and provisions the app.
+For SPN deployment, extract the same archive and use the
+[SPN commands](docs/deployment.md#service-principal-spn-deployment) instead.
 
 The installer prints its release, checks or installs locked dependencies, runs
 local checks, asks for your destination and Microsoft sign-in, and previews the
@@ -117,7 +127,7 @@ clone your own fork:
 ```shell
 git clone --branch main https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade.git md-synclens
 cd md-synclens
-npm run deploy
+npm exec --yes --package=node@24 --call "npm run deploy"
 ```
 
 This uses **main**, which may include changes not yet published in a release.
@@ -127,7 +137,7 @@ Use the release archive above if you just want to install the app.
 An exact tag such as `v2026.11.30-r2` stays on that source: it does not include
 later commits. The current r2 tag already contains the discovery audit, but a
 release label alone cannot distinguish older deployments carrying the same
-label. The next source revision is **2026.11.30-r3**; its installer also prints the
+label. Releases from **2026.12.07** print the
 expected build ID to compare with **Help > Technical build details**.
 Open the hosting URL printed by the latest deployment, reload old browser tabs,
 and verify both release and build ID. Run discovery again and expand
@@ -151,8 +161,8 @@ Follow the [app guide](docs/app-guide.md) for the full walkthrough.
 Automatic updates require **Git**. To update to a published release, run this
 from your existing installation folder:
 
-```shell
-npm run update
+```powershell
+npm exec --yes --package=node@24 --call "npm run update"
 ```
 
 Enter the exact tag from the

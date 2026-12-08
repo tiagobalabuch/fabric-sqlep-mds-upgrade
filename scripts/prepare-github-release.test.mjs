@@ -55,6 +55,27 @@ test('prepares committed source and pinned installation notes, creating only a n
   assert.match(notes, /--package=node@24 --package=@microsoft\/rayfin-cli/);
   assert.match(notes, /cd md-synclens\nnpm exec --yes --package=node@24 --call "npm run deploy"/);
   assert.match(notes, /Help > App release/);
+  assert.ok(notes.indexOf('### Simplest installation: release archive') <
+    notes.indexOf('### Alternative: Git template'));
+  assert.match(notes, /No Git, template initialization, or separate `npm install` is needed/);
+  assert.match(notes, /### Service principal \(SPN\) installation/);
+  const spn = notes.slice(notes.indexOf('### Service principal (SPN) installation'),
+    notes.indexOf('### Verify and keep the installation'));
+  assert.match(spn, /does not support SPNs or managed identities/);
+  assert.match(spn, /app[\s\S]*item owner's identity/);
+  assert.match(spn, /not live-certified/);
+  assert.ok(spn.includes('$rayfinCli = ".\\node_modules\\@microsoft\\rayfin-cli\\scripts\\main"'));
+  assert.ok(spn.includes('npm exec --yes --package=node@24 -- node $rayfinCli login --service-principal ' +
+    '--client-id "$env:RAYFIN_DEPLOY_CLIENT_ID" --client-secret "$env:RAYFIN_DEPLOY_CLIENT_SECRET" ' +
+    '--tenant "$env:RAYFIN_DEPLOY_TENANT_ID"'));
+  assert.match(spn, /node \$rayfinCli up --dry-run/);
+  assert.match(spn, /node \$rayfinCli up status/);
+  assert.doesNotMatch(spn, /--call[^\r\n]*--client-secret/);
+  assert.match(notes, /default Node installation is[\r\n ]+unchanged/);
+  const commands = notes.split(/\r?\n/).filter(line => /^(?:npm|npx|node)\s/.test(line));
+  assert.ok(commands.length >= 10);
+  for (const command of commands) assert.match(command, /--package=node@24/, command);
+  assert.doesNotMatch(notes, /#package-feed-access|The app does not submit upgrades/);
   assert.match(notes, /Generated installation changes/);
   assert.match(notes, /### Added/);
   assert.match(notes, /### Deployment notes\n\nReview schema changes/);

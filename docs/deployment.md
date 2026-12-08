@@ -10,10 +10,8 @@ This page is the operator's checklist once the app folder is on your computer.
 
 ## Before you deploy
 
-- Use **Node.js 24 LTS** with npm. User-account sign-in requires an interactive
-  terminal and browser; SPN sign-in uses client credentials.
-  Keep another installed Node version if needed: run
-  `npm exec --yes --package=node@24 --call "npm run deploy"` from the app folder.
+- Use **Node.js 24 LTS** for deployment. User-account sign-in requires an
+  interactive terminal and browser; SPN sign-in uses client credentials.
   Git is needed for cloning and automatic updates, not release-archive installation.
   Windows users can use PowerShell; macOS users can use the built-in Terminal.
   PowerShell is not required on macOS.
@@ -30,6 +28,52 @@ update, and delete access; anonymous access remains disabled. Shared records are
 not an atomic operation lock. Coordinate upgrades across users and tabs.
 The app does not certify external freshness, report, or pipeline checks.
 
+### Node.js 24 without replacing a newer installation
+
+Already have Node 25, 26, or a later version? Keep it. Every Node/npm command on
+this page selects Node 24 explicitly through npm. npm downloads/caches that
+runtime for the command and its children; it does not change your global Node
+installation. You do not need a version manager or administrator-level downgrade.
+
+```powershell
+node --version
+npm exec --yes --package=node@24 -- node --version
+```
+
+The second command must report `v24.x.x`; the first may show a newer version.
+If npm is missing, install Node.js 24 LTS with npm. Internet access is needed for
+the initial download and project packages. Subsequent commands can reuse caches.
+
+- Use `npm exec --yes --package=node@24 --call "npm run deploy"` for the UPN
+  installer, and the same wrapper for `npm run update` or `npm run deploy:check`.
+- Direct CLI examples below use `npm exec --yes --package=node@24 -- node
+  $rayfinCli ...` in PowerShell, with `$rayfinCli` pointing to the project-local
+  CLI installed by `deploy:check`. This selects both Node 24 and the locked CLI;
+  it does not rely on a global Rayfin installation.
+- Do not put an expanded client secret inside a `--call` command string.
+  The SPN examples pass it as a separate argument, as required by the CLI.
+- PowerShell commands work in Windows PowerShell or PowerShell 7. On macOS/Linux
+  the UPN installer wrapper also works in your normal shell. For the direct SPN
+  route, use the POSIX example below; do not copy PowerShell's `$env:` syntax.
+
+### Simplest installation route
+
+For a normal **UPN** deployment, download the release archive and checksum,
+[verify and extract them](#install-from-a-release-archive), open the app folder
+containing `package.json`, and run:
+
+```powershell
+npm exec --yes --package=node@24 --call "npm run deploy"
+```
+
+This avoids Git, `rayfin init`, and a separate dependency-install step. It still
+needs npm/network access, Fabric prerequisites, sign-in and destination approval.
+The source archive is not a prebuilt one-click Fabric import; the CLI builds for
+your tenant and deploys the services. Share the deployed URL with viewers rather
+than asking everyone to install. For **SPN**, extract the same archive, then
+follow [SPN deployment](#service-principal-spn-deployment) instead of the guided
+installer. Read its discovery limitation before choosing that identity.
+
 ### Discovery audit schema rollout
 
 The detailed discovery audit adds the shared authenticated `DiscoveryEvent`
@@ -40,8 +84,8 @@ enable this feature. The normal full deployment applies the schema.
 For a supported local-development session against an existing approved app,
 apply the additive schema before validating writes:
 
-```shell
-npx rayfin up db apply
+```powershell
+npm exec --yes --package=node@24 -- node .\node_modules\@microsoft\rayfin-cli\scripts\main up db apply
 ```
 
 Verify the existing target first. Do not use `--force` to bypass a destructive
@@ -107,8 +151,8 @@ do not pass a username/password to the CLI.
 
 From the app folder containing `package.json`, run:
 
-```shell
-npm run deploy
+```powershell
+npm exec --yes --package=node@24 --call "npm run deploy"
 ```
 
 1. Wait for dependency installation and local checks to pass.
@@ -125,13 +169,14 @@ Keep the folder privately for future updates.
 If you prefer to sign in and deploy explicitly:
 
 ```powershell
-npm run deploy:check
-npx rayfin login --tenant "<tenant-id>"
-npx rayfin login status
-npx rayfin up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+npm exec --yes --package=node@24 --call "npm run deploy:check"
+$rayfinCli = ".\node_modules\@microsoft\rayfin-cli\scripts\main"
+npm exec --yes --package=node@24 -- node $rayfinCli login --tenant "<tenant-id>"
+npm exec --yes --package=node@24 -- node $rayfinCli login status
+npm exec --yes --package=node@24 -- node $rayfinCli up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
 # Review the preview before running the deployment command.
-npx rayfin up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
-npx rayfin up status
+npm exec --yes --package=node@24 -- node $rayfinCli up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+npm exec --yes --package=node@24 -- node $rayfinCli up status
 ```
 
 Replace the placeholders with your tenant and hosting workspace GUIDs. During
@@ -144,16 +189,31 @@ folder and deployment state, fix the error, and retry against the same target.
 
 ### Service principal (SPN) deployment
 
+**Read before choosing SPN:** Fabric's
+[List SQL Endpoints API](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/list-sql-endpoints#microsoft-entra-supported-identities)
+does not support SPNs or managed identities. Runtime requests use the app item
+owner's identity. If the owner is an SPN, SQL endpoint discovery will not work,
+even if deployment succeeds. Use a user-account owner when discovery is
+required. Other APIs have their own identity and permission requirements.
+These deployment instructions follow the installed CLI contract; SPN deployment
+has not been live-tested here.
+
 **Prerequisites**
 
-1. Create or use an approved Microsoft Entra app registration and its service
+1. Download, verify and extract the [release archive](#install-from-a-release-archive)
+   into a fresh folder, or initialize the release's Git template with
+   `--skip-install`. Open the app folder containing `package.json`.
+   Do not run `npm run deploy` or `npm run update` for this path: both perform
+   user-account login. The commands below use Node 24 even if a newer runtime
+   is installed; no global Node downgrade is needed.
+2. Create or use an approved Microsoft Entra app registration and its service
    principal. Have its **application (client) ID**, **directory (tenant) ID**,
    and a valid **client secret value** ready. Use the secret value, not its ID.
-2. Have a Fabric administrator enable **Service principals can use Fabric APIs**
+3. Have a Fabric administrator enable **Service principals can use Fabric APIs**
    for that principal or its approved security group.
-3. Grant the service principal Contributor/Admin access to the hosting workspace.
+4. Grant the service principal Contributor/Admin access to the hosting workspace.
    The shared capacity and Fabric Apps prerequisites above still apply.
-4. Inject `RAYFIN_DEPLOY_CLIENT_ID`, `RAYFIN_DEPLOY_CLIENT_SECRET`, and
+5. Inject `RAYFIN_DEPLOY_CLIENT_ID`, `RAYFIN_DEPLOY_CLIENT_SECRET`, and
    `RAYFIN_DEPLOY_TENANT_ID` into your shell or runner through your approved
    secret manager/CI settings. These are example shell variable names used by
    the commands below, not app configuration settings.
@@ -163,13 +223,36 @@ folder and deployment state, fix the error, and retry against the same target.
 The following commands use PowerShell environment-variable syntax:
 
 ```powershell
-npm run deploy:check
-npx rayfin login --service-principal --client-id "$env:RAYFIN_DEPLOY_CLIENT_ID" --client-secret "$env:RAYFIN_DEPLOY_CLIENT_SECRET" --tenant "$env:RAYFIN_DEPLOY_TENANT_ID"
-npx rayfin login status
-npx rayfin up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+npm exec --yes --package=node@24 --call "npm run deploy:check"
+$rayfinCli = ".\node_modules\@microsoft\rayfin-cli\scripts\main"
+foreach ($name in @("RAYFIN_DEPLOY_CLIENT_ID", "RAYFIN_DEPLOY_CLIENT_SECRET", "RAYFIN_DEPLOY_TENANT_ID")) {
+  if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+    throw "Inject $name through your approved secret manager before continuing."
+  }
+}
+npm exec --yes --package=node@24 -- node $rayfinCli login --service-principal --client-id "$env:RAYFIN_DEPLOY_CLIENT_ID" --client-secret "$env:RAYFIN_DEPLOY_CLIENT_SECRET" --tenant "$env:RAYFIN_DEPLOY_TENANT_ID"
+npm exec --yes --package=node@24 -- node $rayfinCli login status
+npm exec --yes --package=node@24 -- node $rayfinCli up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
 # Review the preview before running the deployment command.
-npx rayfin up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
-npx rayfin up status
+npm exec --yes --package=node@24 -- node $rayfinCli up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+npm exec --yes --package=node@24 -- node $rayfinCli up status
+```
+
+For **macOS/Linux (Bash)**, inject the same environment variables through your
+secret manager and use:
+
+```bash
+npm exec --yes --package=node@24 --call "npm run deploy:check"
+: "${RAYFIN_DEPLOY_CLIENT_ID:?Inject the client ID before continuing}"
+: "${RAYFIN_DEPLOY_CLIENT_SECRET:?Inject the client secret before continuing}"
+: "${RAYFIN_DEPLOY_TENANT_ID:?Inject the tenant ID before continuing}"
+rayfin_cli="./node_modules/@microsoft/rayfin-cli/scripts/main"
+npm exec --yes --package=node@24 -- node "$rayfin_cli" login --service-principal --client-id "$RAYFIN_DEPLOY_CLIENT_ID" --client-secret "$RAYFIN_DEPLOY_CLIENT_SECRET" --tenant "$RAYFIN_DEPLOY_TENANT_ID"
+npm exec --yes --package=node@24 -- node "$rayfin_cli" login status
+npm exec --yes --package=node@24 -- node "$rayfin_cli" up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+# Review the preview before running the deployment command.
+npm exec --yes --package=node@24 -- node "$rayfin_cli" up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+npm exec --yes --package=node@24 -- node "$rayfin_cli" up status
 ```
 
 Replace `<hosting-workspace-id>` with the approved workspace GUID. Confirm the
@@ -189,13 +272,6 @@ tracing, and never commit secrets or place them in frontend environment files.
 The CLI persists credentials under `~/.rayfin/`, and the secret is expanded into
 a process argument. Do not archive that profile or include it in support logs;
 dispose of the isolated runner/profile through your approved process.
-
-**Runtime limitation:** deployment authentication and API support are separate.
-Fabric's [List SQL Endpoints API](https://learn.microsoft.com/rest/api/fabric/sqlendpoint/items/list-sql-endpoints#microsoft-entra-supported-identities)
-does not support SPNs or managed identities. If runtime calls use an SPN,
-SQL endpoint discovery will not work. Other operations must meet their API's
-identity and permission requirements. These deployment instructions follow the
-installed CLI documentation; SPN deployment has not been live-tested here.
 
 Sources: installed
 [Rayfin deployment guide](../node_modules/@microsoft/rayfin-guide/assets/docs/app-backend/deploy.md)
@@ -263,7 +339,7 @@ commits. The current r2 tag already contains the audit component and audited
 function. A screenshot showing only the r2 release label does not prove which
 frontend build was deployed or loaded.
 
-The next revision, **2026.11.30-r3**, prints the expected **build ID** and UTC
+Releases from **2026.12.07** print the expected **build ID** and UTC
 build time from the same production build metadata bundled into the frontend.
 Open the exact hosting URL printed by that deployment, reload old tabs (or test
 in a fresh signed-in browser session), and compare **Help > App release** and
@@ -313,8 +389,8 @@ support details; do not share credentials or customer inventory.
 
 From the current installation folder, run:
 
-```shell
-npm run update
+```powershell
+npm exec --yes --package=node@24 --call "npm run update"
 ```
 
 Use the [README update steps](../README.md#update-an-existing-installation) to
@@ -419,13 +495,21 @@ cat "./MD-SyncLens-<version>.tar.gz.sha256"
 Replace `<version>` with the downloaded version. The hashes must match, ignoring
 letter case; otherwise stop and download both files again. This checks file
 integrity, not publisher identity. Extract into a new folder, open the enclosed
-app folder, and run `npm run deploy`. Git is not needed for this installation
-route, but is required for automatic updates.
+app folder, and choose the authentication route:
+
+- **UPN:** `npm exec --yes --package=node@24 --call "npm run deploy"`.
+- **SPN:** use [the direct CLI steps](#service-principal-spn-deployment) instead;
+  the guided installer signs in as a user.
+
+These commands select Node 24 even with a newer default runtime. Git is not
+needed for archive installation, but is required for automatic updates. Prefer
+the named `MD-SyncLens-<version>.tar.gz` asset over GitHub's automatic **Source
+code** downloads: it includes the release's packaged configuration and manifest.
 
 ### Check locally without deploying
 
-```shell
-npm run deploy:check
+```powershell
+npm exec --yes --package=node@24 --call "npm run deploy:check"
 ```
 
 This installs dependencies and runs local checks without signing in to or
