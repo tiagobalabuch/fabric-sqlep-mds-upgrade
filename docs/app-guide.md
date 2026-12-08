@@ -16,6 +16,24 @@ Follow the topics in order, or jump directly to the task you need:
 [Upgrade and results](upgrade-results.md) |
 [Evidence](evidence.md) | [Maintenance](maintenance.md).
 
+The navy application header keeps **Migration overview**, **Discovery**, and
+**Migration guide** together. Use the theme button for light or dark appearance;
+the host's explicit appearance is still respected, and the user toggle applies
+to the current document. The API identity and shared-data notice remains visible
+in both themes.
+
+Coordinated gradients distinguish the shell, cards, and group headings in both
+themes. Hover and keyboard-focus treatments highlight interactive surfaces;
+reduced-motion settings suppress lifts and transitions. Group colors are
+organizational accents, not migration outcomes.
+
+The in-app guide starts with the four-step journey. **Concise guide** collapses
+the runbook to chapter summaries; **Full guide** expands the detailed guidance
+and illustrative layouts. Individual chapters remain expandable, and chapter
+links reveal their destination even in concise mode. Defaults, blocker guidance,
+and safety boundaries remain available in either mode. Illustrations are not
+live observations or migration evidence.
+
 | Migration step | What you do |
 | --- | --- |
 | [1. Check version](version-preflight.md#step-1-check-version) | Select **Check readiness**; the app checks the version and starts preflight when safe. |
@@ -85,7 +103,7 @@ acting on another operator's work.
 
 See [API identity and SPN constraints](deployment.md#fabric-api-identity).
 
-For support, open **MD SyncLens Help** in the release footer and select
+For support, open **MD SyncLens Help** in the application header and select
 **Copy support details**. It copies app/build information, not inventory or credentials.
 
 - [Installation and updates](../README.md#install-the-app)

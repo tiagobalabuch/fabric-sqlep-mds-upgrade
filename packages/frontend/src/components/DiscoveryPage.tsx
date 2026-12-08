@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { ChevronDown, CircleHelp } from 'lucide-react';
+import { ChevronDown, CircleHelp, Radar } from 'lucide-react';
 import type { MigrationRecord } from '@rayfin-app/shared';
 import type { DiscoveryController } from '@/hooks/use-persistent-discovery';
 import type { WorkspaceInventory } from '@/services/fabric-discovery';
@@ -47,9 +47,9 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
   const workspace = workspaceId ? discovery.snapshot?.workspaces.find(item => item.workspace.id.toLowerCase() === workspaceId.toLowerCase())?.workspace : undefined;
   return <div className="min-w-0 space-y-400">
     {discovery.loading && <p role="status" className="text-200 text-metadata-foreground">Loading saved scan outcome...</p>}
-    {!discovery.loading && latest && outcome && <section aria-labelledby="latest-scan-heading" className="grid min-w-0 items-center gap-400 rounded-xl border border-border bg-card p-400 lg:grid-cols-[minmax(0,1fr)_auto]">
+    {!discovery.loading && latest && outcome && <section aria-labelledby="latest-scan-heading" className="surface-panel grid min-w-0 items-center gap-500 rounded-2xl border border-border border-t-2 border-t-primary p-400 md:p-500 lg:grid-cols-[minmax(0,1fr)_auto]">
       <div className="min-w-0">
-        <div className="flex min-w-0 flex-wrap items-center gap-200"><h2 id="latest-scan-heading" className="text-300 font-semibold">Last finished scan</h2><StatePill tone={outcome.tone}>{outcome.label}</StatePill></div>
+        <div className="flex min-w-0 flex-wrap items-center gap-200"><Radar aria-hidden="true" className="icon-size-300 text-primary" /><h2 id="latest-scan-heading" className="text-400 font-semibold">Last finished scan</h2><StatePill tone={outcome.tone}>{outcome.label}</StatePill></div>
         {latest.scope === 'workspace' && workspaceId ? <div className="mt-100 flex min-w-0 flex-wrap items-center gap-200 text-200 text-metadata-foreground">
           <span>{discoveryRunTitle(latest.scope)}</span>
           <span className="min-w-0 break-words">{workspace ? `Workspace: ${workspace.displayName}` : 'Workspace lookup:'}</span>

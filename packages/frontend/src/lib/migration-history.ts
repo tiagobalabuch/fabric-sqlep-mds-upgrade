@@ -3,6 +3,15 @@ import { isGuid, type AssessmentEventEvidence, type MigrationEvent } from './mig
 
 export const historyDisclaimer = 'User-recorded migration evidence, not an immutable platform audit log. Review saved text before sharing.';
 export type HistoryFilter = 'all' | 'attention' | 'version' | 'preflight' | 'upgrade' | 'milestone';
+export type HistoryOutcome = 'all' | AssessmentState | 'request-only' | 'unrecorded';
+export type HistoryOrder = 'newest' | 'oldest';
+export interface HistoryCriteria {
+  category: HistoryFilter;
+  search: string;
+  outcome: HistoryOutcome;
+  order: HistoryOrder;
+}
+export const defaultHistoryCriteria: HistoryCriteria = { category: 'all', search: '', outcome: 'all', order: 'newest' };
 export interface HistoryContext {
   name: string;
   kind: 'endpoint' | 'workspace';
@@ -129,10 +138,46 @@ export function matchesHistoryFilter(activity: HistoryActivity, filter: HistoryF
   return filter === 'all' || (filter === 'attention' ? activity.needsAttention : activity.category === filter);
 }
 
-export function historyEvidence(context: HistoryContext, activities: HistoryActivity[], scope: 'all' | 'filtered', filter: HistoryFilter) {
+export function selectHistoryActivities(activities: HistoryActivity[], criteria: HistoryCriteria) {
+  const search = criteria.search.trim().toLowerCase();
+  return activities.filter(item => {
+    if (!matchesHistoryFilter(item, criteria.category)) return false;
+    const outcome = item.requestOnly ? 'request-only' : item.state || 'unrecorded';
+    if (criteria.outcome !== 'all' && criteria.outcome !== outcome) return false;
+    if (!search) return true;
+    const recorded = item.entries.flatMap(({ event }) => {
+      const evidence = event.assessment;
+      return [event.action, event.detail, ...(evidence ? [
+        evidence.correlationId, evidence.attempt.workspaceId, evidence.attempt.endpointId,
+        evidence.attempt.requestId, evidence.attempt.operationId, evidence.attempt.message,
+      ] : [])];
+    });
+    return [item.title, item.summary, ...recorded].some(value => value?.toLowerCase().includes(search));
+  }).sort((a, b) => {
+    const time = (Date.parse(a.at) || 0) - (Date.parse(b.at) || 0);
+    const tie = a.entries[a.entries.length - 1].index - b.entries[b.entries.length - 1].index;
+    return (time || tie) * (criteria.order === 'oldest' ? 1 : -1);
+  });
+}
+
+export function groupHistoryActivities(activities: HistoryActivity[]) {
+  const groups = new Map<string, HistoryActivity[]>();
+  for (const item of activities) {
+    const date = new Date(item.at);
+    const day = Number.isNaN(date.getTime()) ? 'Unknown date' : date.toISOString().slice(0, 10);
+    const group = groups.get(day) || [];
+    group.push(item);
+    groups.set(day, group);
+  }
+  return [...groups].map(([day, items]) => ({ day, items }));
+}
+
+export function historyEvidence(context: HistoryContext, activities: HistoryActivity[], scope: 'all' | 'filtered', filter: HistoryFilter,
+  criteria: HistoryCriteria = { ...defaultHistoryCriteria, category: filter }) {
   return {
     schemaVersion: 1, generatedAt: new Date().toISOString(), disclaimer: historyDisclaimer,
     scope: { selection: scope, filter: scope === 'all' ? 'all' : filter },
+    criteria: { ...(scope === 'all' ? defaultHistoryCriteria : { ...criteria, category: filter }), timeZone: 'UTC', includesCollapsedGroups: true },
     item: { name: context.name, kind: context.kind, workspaceId: context.workspaceId, endpointId: context.endpointId },
     activityCount: activities.length, savedEntryCount: activities.reduce((count, item) => count + item.entries.length, 0),
     activities: activities.map(item => ({
@@ -150,6 +195,7 @@ export function historyEvidenceText(evidence: ReturnType<typeof historyEvidence>
   return [
     'MD SyncLens - migration evidence', evidence.disclaimer,
     `Exported: ${evidence.generatedAt}`, `Scope: ${evidence.scope.selection} (${evidence.scope.filter})`,
+    `Criteria: search=${JSON.stringify(evidence.criteria.search)}; outcome=${evidence.criteria.outcome}; order=${evidence.criteria.order}; timezone=UTC; includes collapsed groups`,
     `Item: ${evidence.item.name}`, `Workspace ID: ${evidence.item.workspaceId || 'Not recorded'}`,
     `SQL endpoint ID: ${evidence.item.endpointId || 'Not recorded'}`,
     `${evidence.activityCount} activities; ${evidence.savedEntryCount} saved entries`,

@@ -15,6 +15,10 @@ freshness, observation, acceptance, and recovery criteria.
 
 Open the endpoint's **Migration workflow**:
 
+The selected step has a teal signal line and a short explanation of its purpose.
+The **Next action** area separates the recommended navigation/action from
+supporting diagnostics. Step navigation itself does not run an operation.
+
 1. In **Check version**, select **Check readiness**. The app saves this intent,
    checks the current version, and then runs preflight automatically when the
    version check succeeds and no migration or preflight is active or uncertain.
@@ -52,6 +56,8 @@ app, and select **Rerun preflight** before considering an upgrade.*
 
 Completed preflight results show one outcome card with **Evaluated**, **Eligible**,
 and **Blockers**. Blocking tables show their corrective actions separately.
+Expand a table's details for its **Finding**, **Recorded evidence** when
+available, and supported remediation guidance. Missing evidence is not invented.
 **API trace details** stays collapsed by default and retains the HTTP status,
 request and operation references, timestamps, and result API URL.
 
@@ -90,6 +96,8 @@ attempts, and table failures remain visible. Successful historical attempts appe
 inside the version API trace and are not evidence of current acceptance. Legacy V1 uses a neutral
 result surface and amber version badge, not a migration-success signal.
 Use collapsed API trace disclosures for diagnostics.
+Screenshots on this page show the earlier-release styling; the underlying
+operations and evidence distinctions remain the same.
 Steps remain freely browsable; neither navigation nor API receipt records human
 review. The stepper summarizes the three API checkpoints and the automatic
 technical outcome. Operational records do not block or change that outcome.

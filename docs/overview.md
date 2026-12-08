@@ -15,7 +15,16 @@ pages. V1 indicates legacy sync; V2 identifies new metadata sync. Version alone
 does not establish table-level migration completion.
 Workspace rollups remain visible whether a group is expanded or collapsed.
 
+Summary values sit above their supporting breakdowns. Search and scope filters
+are separate from list layout controls and selection actions. With no selected
+rows, **Check unchecked versions** remains in the list toolbar. After selection,
+**Check selected versions** appears in the highlighted selection bar; it still
+requires the same preview and explicit start action.
+
 ![Migration overview showing Legacy V1, New V2, and unconfirmed-version cards above a grouped endpoint inventory](images/migration-overview.png)
+
+*This earlier-release screenshot illustrates the data and controls; the current
+navy/teal styling and selection-action placement differ.*
 
 *Use a summary card or the filters to narrow the list. The **New V2** card
 counts confirmed endpoint versions; the **Migration complete** badge on an
@@ -47,12 +56,19 @@ confirmation still applies, and no Fabric item is deleted.
 In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
 **Domains**, and **Capacities**. Search and filter to find your targets.
 
+- Only one filter popup opens at a time. Search its options, select a value,
+  click outside, or press Escape to close it. Escape returns focus to its trigger.
+  Active-filter chips let you clear one scope without resetting the others.
 - The **Workspace** filter lists each workspace ID once, even when multiple
   saved registrations target it. Filtering does not merge or delete those records.
 - Select an endpoint to open its migration workflow. For workspace details,
   open the workspace's **...** menu and select **View workspace details**.
   The workspace heading expands or collapses its endpoint list. Use
   **By workspace | Flat list** to change the layout without clearing filters.
+- Each endpoint's chevron independently reveals saved identifiers and version
+  evidence inline. Other expanded endpoints stay open. Expanding does not select,
+  register, check, or upgrade an endpoint; **Open full endpoint details** opens
+  its workflow. Rounded checkboxes retain page, workspace, and partial-selection states.
 - The same menu offers **Open in Fabric** and **Remove workspace from app**.
   Removal requires confirmation and only affects MD SyncLens inventory and
   saved evidence; it does not delete or change Fabric resources.
@@ -67,6 +83,8 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   **Migration overview** heading.
 - **Added manually** / **Discovered** describes how an item entered the app.
   It does not establish freshness or readiness.
+- Colored workspace bands distinguish groups, not readiness or success. Outcome
+  labels and semantic status pills remain the source of that information.
 - Collapsed workspace headers align endpoint-check summaries with **Sync status**.
   Their counts cover matching endpoints across pages; **+** indicates incomplete
   inventory. Capacity, provenance, and optional domain appear as secondary context.

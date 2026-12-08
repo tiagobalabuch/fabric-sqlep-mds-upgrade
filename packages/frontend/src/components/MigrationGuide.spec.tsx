@@ -14,6 +14,38 @@ describe('migration runbook', () => {
     Object.defineProperty(HTMLElement.prototype, 'animate', { configurable: true, value: vi.fn(() => ({ cancel: vi.fn() })) });
   });
 
+  it('switches reading modes without hiding safety boundaries or marking any step complete', () => {
+    const assessment = vi.fn();
+    const choose = vi.fn();
+    render(<MigrationGuide onChooseEndpoint={choose} onAssessment={assessment} />);
+    const steps = [...document.querySelectorAll<HTMLDetailsElement>('details[data-guide-step]')];
+    fireEvent.click(screen.getByRole('button', { name: 'Concise guide' }));
+    expect(steps.every(step => !step.open)).toBe(true);
+    expect(screen.getByRole('button', { name: 'Concise guide' })).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('region', { name: 'Guide safety boundaries' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'New metadata sync defaults' })).toBeVisible();
+    expect(screen.getByRole('tabpanel')).toBeVisible();
+    expect(screen.queryByText('Illustrative layout - not live evidence')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Full guide' }));
+    expect(steps.every(step => step.open)).toBe(true);
+    expect(screen.getAllByText('Illustrative layout - not live evidence')).toHaveLength(6);
+    expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+    expect(assessment).not.toHaveBeenCalled();
+    expect(choose).not.toHaveBeenCalled();
+  });
+
+  it('reveals linked chapters from a concise runbook while keeping operational callbacks idle', () => {
+    const assessment = vi.fn();
+    render(<MigrationGuide onChooseEndpoint={vi.fn()} onAssessment={assessment} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Concise guide' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Assess & upgrade' }));
+    const section = document.querySelector<HTMLElement>('#guide-execute')!;
+    expect(section).toHaveFocus();
+    expect([...section.querySelectorAll('details')].every(step => step.open)).toBe(true);
+    expect(within(section).getByText(/Do not resubmit while pending or unknown/)).toBeVisible();
+    expect(assessment).not.toHaveBeenCalled();
+  });
+
   it('keeps six chronological steps, safe blocker guidance and navigation without self-certified readiness', () => {
     const choose = vi.fn();
     const assessment = vi.fn();

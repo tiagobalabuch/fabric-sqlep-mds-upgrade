@@ -92,9 +92,11 @@ export function MigrationTableResults({ kind, rows, complete, onRemediation, blo
                   <span className="line-clamp-2 text-muted-foreground">{row.finding || (kind === 'upgrade' && row.outcome === 'pass' ? 'No migration error.' : 'No additional finding.')}</span>
                   <span className="mt-100 block font-medium text-primary">View details</span>
                 </summary>
-                <div className="mt-200 space-y-200">
-                  <p className="whitespace-pre-wrap">{row.finding || 'No finding returned.'}</p>
-                  {row.details && <p className="whitespace-pre-wrap text-muted-foreground">{row.details}</p>}
+                <div className="mt-300 space-y-300 rounded-lg bg-muted/30 p-300">
+                  <dl className="space-y-300">
+                    <div><dt className="font-semibold">Finding</dt><dd className="mt-100 whitespace-pre-wrap">{row.finding || 'No finding returned.'}</dd></div>
+                    {row.details && <div><dt className="font-semibold">Recorded evidence</dt><dd className="mt-100 whitespace-pre-wrap text-muted-foreground">{row.details}</dd></div>}
+                  </dl>
                   {onRemediation && target !== 'guide-blockers' && <button className={action} aria-label={`Review remediation guidance for ${row.name}`} onClick={() => onRemediation(target)}>Review remediation guidance</button>}
                 </div>
               </details>

@@ -44,13 +44,13 @@ export function MigrationSummary({ counts, pending, unavailable, status, assessm
   scope?: { workspaces: number; capacities: number };
   onStatus(status: string): void; onAssessment(value: V1Assessment): void; onDiscovery?(): void;
 }) {
-  const tile = 'min-h-control w-full min-w-0 rounded-lg px-300 py-200 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring motion-reduce:transition-none';
+  const tile = 'min-h-control w-full min-w-0 rounded-t-xl px-400 py-300 text-left transition-colors hover:bg-accent/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none';
   const subfilter = 'summary-subfilter min-h-control rounded-md px-100 text-left text-200 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring';
   const assessmentShortLabels = { ready: 'Ready', blocked: 'Blocked', unassessed: 'Not run', inconclusive: 'Inconclusive' };
   const percentage = counts.total ? counts.v2 / counts.total * 100 : 0;
   const percentageLabel = percentage.toLocaleString(undefined, { maximumFractionDigits: 1 });
   return <section aria-label="Migration summary" className="min-w-0">
-    <div className="grid grid-cols-2 gap-200 sm:grid-cols-4">
+    <div className="grid grid-cols-1 gap-300 sm:grid-cols-2 xl:grid-cols-4">
       {[{ id: 'all', label: 'SQL endpoints', title: 'SQL endpoints', count: counts.total, icon: Database, accent: 'border-t-primary', iconTone: 'bg-accent text-primary' },
         { id: 'v1', label: 'Legacy · V1', title: 'Legacy', count: counts.v1, icon: Clock3, accent: 'border-t-warning', iconTone: 'bg-warning-background text-warning' },
         { id: 'v2', label: 'New · V2', title: 'New', count: counts.v2, icon: RefreshCw, accent: 'border-t-success', iconTone: 'bg-success-background text-success' },
@@ -58,24 +58,24 @@ export function MigrationSummary({ counts, pending, unavailable, status, assessm
           const selected = status === item.id && assessment === 'all' || item.id === 'v1' && assessment !== 'all'
             || item.id === 'unconfirmed' && ['unassessed', 'inconclusive', 'checking'].includes(status);
           return <div key={item.id} role="group" aria-label={`${item.label} summary`}
-          className={`flex min-w-0 flex-col overflow-hidden rounded-xl border border-border border-t-[length:var(--spacing-100)] bg-card ${item.accent} ${selected ? 'ring-2 ring-primary' : ''}`}>
+          className={`surface-panel interactive-card flex min-w-0 flex-col overflow-hidden rounded-xl border border-border border-t-2 ${item.accent} ${selected ? 'ring-1 ring-primary' : ''}`}>
           <button
           className={tile}
           aria-label={item.label} aria-pressed={status === item.id && assessment === 'all'} onClick={() => onStatus(item.id)}
           title={item.id === 'v2' ? 'Confirmed V2 is not verified migration completion.' : item.id === 'unconfirmed'
             ? 'Includes checks not started, unavailable or unverified results, and checks in progress.' : 'Counts unique identified endpoints in the current filter scope, across every page.'}>
-          <span className="flex min-h-800 items-center gap-200 text-300 font-semibold text-foreground">
-            <span className={`rounded-lg p-100 ${item.iconTone}`}><item.icon aria-hidden="true" className="icon-size-300 shrink-0" /></span>
+          <span className="flex min-h-800 items-center gap-200 text-300 font-medium text-metadata-foreground">
+            <span className={`rounded-lg p-200 ${item.iconTone}`}><item.icon aria-hidden="true" className="icon-size-200 shrink-0" /></span>
             <span className="min-w-0">{item.title}</span>
             {item.id === 'v1' && <StatePill tone="warning">V1</StatePill>}
             {item.id === 'v2' && <StatePill tone="success">V2</StatePill>}
           </span>
-          <span className="mt-100 flex min-h-control flex-wrap items-center justify-between gap-100">
-            <span className={`break-words font-numeric font-semibold ${!pending && !unavailable && !item.count ? 'text-metadata-foreground' : 'text-foreground'} ${unavailable ? 'text-300' : 'text-600'}`}>{unavailable ? 'Unavailable' : pending && (item.id !== 'all' || !counts.total) ? '—' : item.count.toLocaleString()}</span>
+          <span className="mt-200 flex min-h-control flex-wrap items-center justify-between gap-100">
+            <span className={`break-words font-numeric font-semibold ${!pending && !unavailable && !item.count ? 'text-metadata-foreground' : 'text-foreground'} ${unavailable ? 'text-300' : 'text-hero-800 leading-hero-800'}`}>{unavailable ? 'Unavailable' : pending && (item.id !== 'all' || !counts.total) ? '—' : item.count.toLocaleString()}</span>
             {selected && item.id !== 'all' && <StatePill tone="neutral">Filtered</StatePill>}
           </span>
           </button>
-          <div className="flex-1 space-y-100 border-t border-border/60 px-300 py-200 text-200 text-metadata-foreground">
+          <div className="flex-1 space-y-200 border-t border-border/60 bg-muted/20 px-400 py-300 text-200 text-metadata-foreground">
           {!unavailable && item.id === 'all' && <>
             <p className="font-medium">Inventory scope</p>
             <p>{scope ? `${scope.workspaces.toLocaleString()} workspace${scope.workspaces === 1 ? '' : 's'} · ${scope.capacities.toLocaleString()} known capacit${scope.capacities === 1 ? 'y' : 'ies'}` : 'Identified endpoints across all pages'}</p>

@@ -41,7 +41,7 @@ import { automaticAssessment, postUpgradeVersionAttempt } from '@/lib/migration'
 
 const button = 'inline-flex min-h-control items-center justify-center gap-200 rounded-xl border border-border bg-card px-400 py-200 text-300 font-medium transition-colors hover:bg-muted';
 const control = 'w-full min-h-control rounded-lg border border-input bg-card px-300 py-200 text-300 text-foreground';
-const card = 'rounded-2xl border border-border bg-card';
+const card = 'surface-panel rounded-2xl border border-border';
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <label className="flex flex-col gap-200 text-200 font-medium text-muted-foreground">{label}{children}</label>;
@@ -579,9 +579,9 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
 
   return <div className="min-h-full text-300 leading-300">
     <div>
-      <header aria-label="Application header" className="flex flex-wrap items-center justify-between gap-200 border-b border-border bg-card px-400 py-200 md:px-600">
+      <header aria-label="Application header" className="flex flex-wrap items-center justify-between gap-300 border-b border-rail-active bg-rail bg-rail-sheen px-400 py-300 text-rail-foreground md:px-600">
         <div className="flex min-w-0 flex-wrap items-center gap-200">
-          <button aria-label="MD SyncLens overview" onClick={() => navigate('inventory')} className="inline-flex min-h-control items-center gap-200 rounded-lg px-100 font-heading text-300 sm:text-400 font-semibold text-foreground hover:bg-accent"><span className="flex h-800 w-800 items-center justify-center rounded-lg bg-primary text-primary-foreground"><Layers3 aria-hidden="true" className="icon-size-200" /></span><span>MD <span className="text-primary">SyncLens</span></span></button>
+          <button aria-label="MD SyncLens overview" onClick={() => navigate('inventory')} className="inline-flex min-h-control items-center gap-300 rounded-lg px-200 font-heading text-400 font-semibold hover:bg-rail-active focus-visible:outline-rail-accent"><span className="flex h-control w-control items-center justify-center rounded-xl border border-rail-accent/40 bg-rail-active text-rail-accent"><Layers3 aria-hidden="true" className="icon-size-300" /></span><span>MD <span className="text-rail-accent">SyncLens</span></span></button>
           <nav aria-label="Main navigation" className="flex flex-wrap items-center gap-100">
             {[
               { id: 'inventory', label: 'Migration overview', text: 'Migration overview', icon: Database },
@@ -589,15 +589,15 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
               { id: 'guide', label: 'Migration guide', text: 'Migration guide', icon: BookOpen },
             ].map(item => <button key={item.id} aria-label={item.label} onClick={() => navigate(item.id)}
               aria-current={(page === 'guide' ? item.id === 'guide' : page === 'discovery' ? item.id === 'discovery' : item.id === 'inventory') ? 'page' : undefined}
-              className={`inline-flex min-h-control items-center gap-200 rounded-lg px-200 py-200 text-200 font-medium transition-colors ${(page === 'guide' ? item.id === 'guide' : page === 'discovery' ? item.id === 'discovery' : item.id === 'inventory') ? 'bg-accent text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+              className={`inline-flex min-h-control items-center gap-200 rounded-lg border-b-2 px-300 py-200 text-200 font-medium transition-colors focus-visible:outline-rail-accent ${(page === 'guide' ? item.id === 'guide' : page === 'discovery' ? item.id === 'discovery' : item.id === 'inventory') ? 'border-rail-accent bg-rail-active text-rail-foreground' : 'border-transparent text-rail-muted hover:bg-rail-active hover:text-rail-foreground'}`}>
               <item.icon aria-hidden="true" className="icon-size-200" /><span className="sm:hidden">{item.id === 'guide' ? 'Guide' : item.id === 'discovery' ? 'Discovery' : 'Overview'}</span><span className="hidden sm:inline">{item.text}</span>
             </button>)}
           </nav>
         </div>
-        <div className="ml-auto flex items-center gap-200"><button className="inline-flex min-h-control items-center rounded-lg px-200 hover:bg-muted" aria-label="Toggle color theme" onClick={toggleTheme}>{isDark ? <Sun className="icon-size-200" /> : <Moon className="icon-size-200" />}</button>
+        <div className="ml-auto flex items-center gap-200"><button className="inline-flex min-h-control items-center rounded-lg px-200 text-rail-muted hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-rail-accent" aria-label="Toggle color theme" onClick={toggleTheme}>{isDark ? <Sun className="icon-size-200" /> : <Moon className="icon-size-200" />}</button>
           <details open={helpOpen} className="relative" onKeyDown={event => { if (event.key === 'Escape') { setHelpOpen(false); event.currentTarget.querySelector('summary')?.focus(); } }}>
-            <summary ref={helpTrigger} aria-label="Migration help" title="Help & support" onClick={event => { event.preventDefault(); supportCopyRequest.current += 1; setSupportCopy({ state: 'idle' }); setHelpOpen(current => !current); }} className="inline-flex min-h-control cursor-pointer list-none items-center rounded-lg px-200 text-muted-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden"><CircleHelp aria-hidden="true" className="icon-size-200" /></summary>
-            <div role="region" aria-label="MD SyncLens Help" className={`${helpOpen ? 'help-popover-enter ' : ''}absolute right-0 top-full z-30 mt-100 max-h-[60dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-card p-400 shadow-lg`}>
+            <summary ref={helpTrigger} aria-label="Migration help" title="Help & support" onClick={event => { event.preventDefault(); supportCopyRequest.current += 1; setSupportCopy({ state: 'idle' }); setHelpOpen(current => !current); }} className="inline-flex min-h-control cursor-pointer list-none items-center rounded-lg px-200 text-rail-muted hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-2 focus-visible:outline-rail-accent [&::-webkit-details-marker]:hidden"><CircleHelp aria-hidden="true" className="icon-size-200" /></summary>
+            <div role="region" aria-label="MD SyncLens Help" className={`${helpOpen ? 'help-popover-enter ' : ''}absolute right-0 top-full z-30 mt-100 max-h-[60dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-popover bg-popover-sheen p-400 text-foreground shadow-elevated`}>
               <div className="flex items-center justify-between gap-200"><h2 className="font-semibold">MD SyncLens Help</h2><button aria-label="Close migration help" className="inline-flex min-h-control items-center rounded-lg px-200 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring" onClick={event => { setHelpOpen(false); event.currentTarget.closest('details')?.querySelector('summary')?.focus(); }}><X aria-hidden="true" className="icon-size-200" /></button></div>
               <nav aria-label="Help resources" className="mt-200 space-y-100 text-200">
                 <a aria-label="Open migration documentation" className="flex min-h-control items-center justify-between gap-200 rounded-lg py-200 font-medium text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" href={guideResources[1].url} target="_blank" rel="noreferrer">Migration playbook<ArrowUpRight aria-hidden="true" className="icon-size-100 shrink-0" /></a>
@@ -648,12 +648,14 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
         <ShieldCheck aria-hidden="true" className="icon-size-200 shrink-0 text-warning" />
         <p><strong>Fabric API calls run as the app owner, not you.</strong> Discovery, checks, and upgrades use the owner's permissions. All signed-in app users share inventory, migration evidence, and edit/delete access. Coordinate changes before starting an upgrade.</p>
       </section>
-      <main className={`mx-auto ${page === 'guide' ? 'max-w-6xl' : page === 'detail' ? 'max-w-[1280px]' : 'max-w-content'} ${page === 'inventory' ? 'inventory-layout' : ''} space-y-600 p-400 md:p-800 xl:p-hero-gutter`}>
-        <header aria-label={page === 'detail' ? 'Selected item header' : 'Page header'} className="flex flex-wrap items-center justify-between gap-400">
+      <main className={`mx-auto ${page === 'guide' ? 'max-w-guide' : page === 'detail' ? 'max-w-detail' : 'max-w-content'} ${page === 'inventory' ? 'inventory-layout' : ''} space-y-600 p-400 md:p-800 xl:p-hero-gutter`}>
+        <header aria-label={page === 'detail' ? 'Selected item header' : 'Page header'} className="flex flex-wrap items-center justify-between gap-400 border-b border-border pb-500">
           <div className={`min-w-0 flex-1 ${page === 'inventory' || page === 'detail' || page === 'discovery' ? 'basis-[360px]' : ''}`}>
             {page === 'detail' && <nav aria-label="Item breadcrumb" className="mb-100 flex min-w-0 items-center gap-200 text-200 text-muted-foreground"><button aria-label="Back to overview" className="min-h-control shrink-0 rounded-lg text-primary hover:underline" disabled={busy} onClick={() => void navigate('inventory')}>Migration overview</button><span aria-hidden="true">/</span><span className="truncate">{workspaceOnly ? 'Workspace' : itemContext?.workspace.displayName || 'SQL endpoint'}</span></nav>}
             {page === 'register' && <button className="mb-300 inline-flex min-h-control items-center gap-200 rounded-lg text-primary hover:bg-accent" disabled={busy} onClick={() => void navigate('inventory')}><ArrowLeft className="icon-size-200" />Back to overview</button>}
-            <div className="flex min-w-0 items-center gap-200"><h1 ref={heading} tabIndex={-1} className={`break-words font-semibold tracking-tight ${page === 'inventory' || page === 'discovery' || page === 'guide' ? 'text-600 leading-tight' : 'text-hero-800 leading-hero-800'}`}>{page === 'guide' ? 'Migration guide' : page === 'discovery' ? 'Discovery' : page === 'inventory' ? 'Migration overview' : page === 'register' ? workspaceOnly ? 'Add existing workspace' : 'Add existing SQL endpoint' : displayName}</h1>{page === 'inventory' && <MigrationCountsHelp />}</div>
+            <div className="flex min-w-0 items-center gap-200"><h1 ref={heading} tabIndex={-1} className="break-words text-600 font-semibold leading-600 tracking-tight md:text-hero-800 md:leading-hero-800">{page === 'guide' ? 'Migration guide' : page === 'discovery' ? 'Discovery' : page === 'inventory' ? 'Migration overview' : page === 'register' ? workspaceOnly ? 'Add existing workspace' : 'Add existing SQL endpoint' : displayName}</h1>{page === 'inventory' && <MigrationCountsHelp />}</div>
+            {page === 'inventory' && <p className="mt-200 max-w-prose text-300 text-muted-foreground">Know your endpoints. Review readiness. Keep the evidence.</p>}
+            {page === 'discovery' && <p className="mt-200 max-w-prose text-300 text-muted-foreground">Explore saved inventory, resolve findings, and inspect scan evidence.</p>}
             {page === 'detail' && <div className="mt-200 flex flex-wrap items-center gap-200 text-200 text-muted-foreground">
               {(!workspaceOnly || workspaceSummary) && <span>{workspaceOnly ? workspaceSummary : 'SQL analytics endpoint'}</span>}
               <ModeBadge record={selected ?? { mode: plan.mode || 'manual' }} />
@@ -721,14 +723,20 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           {editing && (page === 'register' || (page === 'detail' && (details || detailTab === 'migration'))) && <section ref={editor} id="item-detail-panel" role={page === 'detail' ? 'tabpanel' : undefined} aria-labelledby={page === 'detail' ? `item-${detailTab}-tab` : undefined} className={card}>
             {!workspaceOnly && !details && <div className="z-20 rounded-t-2xl bg-card lg:sticky lg:top-0 lg:shadow-sm">
               <MigrationContext key={`${plan.workspaceId}/${plan.endpointId}`} workspaceName={workflowWorkspaceName} workspaceId={plan.workspaceId} endpointName={workflowEndpointName} endpointId={plan.endpointId} />
-              <nav aria-label="Migration steps" className="grid grid-cols-2 border-b border-border bg-background lg:grid-cols-4">{steps.map((item, index) => <button key={item.title} onClick={() => setStep(index)} aria-current={step === index ? 'step' : undefined} className={`flex items-center gap-200 border-b-2 p-400 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:outline-ring ${step === index ? 'border-primary bg-accent/50' : 'border-transparent hover:bg-muted'}`}><span className={`flex h-600 w-600 shrink-0 items-center justify-center rounded-full text-200 ${gates[index] ? 'bg-primary text-primary-foreground' : step === index ? 'border border-primary text-primary' : 'border border-input bg-card text-foreground'}`}>{gates[index] ? <Check aria-label="Evidence confirmed" className="icon-size-100" /> : index + 1}</span><span className="min-w-0 text-200 font-medium">{item.title}{stepEvidence[index] && <span className="block text-200 font-normal text-metadata-foreground">{stepEvidence[index]}</span>}</span></button>)}</nav>
+              <nav aria-label="Migration steps" className="grid grid-cols-2 border-b border-border bg-card lg:grid-cols-4">{steps.map((item, index) => <button key={item.title} onClick={() => setStep(index)} aria-current={step === index ? 'step' : undefined} className={`flex items-start gap-200 border-b-2 p-300 text-left motion-safe:transition-colors motion-safe:duration-150 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring md:gap-300 md:p-400 ${step === index ? 'border-primary bg-accent/50' : 'border-transparent hover:bg-muted'}`}><span className={`flex h-800 w-800 shrink-0 items-center justify-center rounded-lg font-numeric text-200 font-semibold ${gates[index] ? 'bg-accent text-accent-foreground' : step === index ? 'bg-primary text-primary-foreground' : 'border border-border bg-muted/40 text-muted-foreground'}`}>{gates[index] ? <Check aria-label="Evidence confirmed" className="icon-size-200" /> : index + 1}</span><span className="min-w-0 text-200 font-semibold">{item.title}{stepEvidence[index] && <span className="mt-100 block text-200 font-normal text-metadata-foreground">{stepEvidence[index]}</span>}</span></button>)}</nav>
             </div>}
             <fieldset disabled={busy} className="min-w-0 space-y-500 p-500 md:p-600"
               onBlur={event => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) requestAutoSave(); }}
               onChange={event => { if (event.target instanceof HTMLSelectElement || (event.target instanceof HTMLInputElement && event.target.type === 'checkbox')) requestAutoSave(); }}>
               <div key={details ? 'details' : step} className={details ? 'space-y-500' : 'workflow-step-body min-w-0 space-y-400'}>
-              {!details && <header aria-label="Current migration step">
+              {!details && <header aria-label="Current migration step" className="group-band rounded-xl p-400">
                 <p className="text-200 font-semibold tracking-wide text-primary">{`STEP ${step + 1} OF ${steps.length}`}</p><h3 className="mt-200 text-500 font-semibold">{steps[step].title}</h3>
+                <p className="mt-200 max-w-prose text-200 text-muted-foreground">{[
+                  'Establish the recorded endpoint version before choosing the next operation.',
+                  'Reconcile table coverage and address blockers before reviewing an upgrade.',
+                  'Review the target, safeguards, and saved operation state before confirming.',
+                  'Review version verification and every expected table outcome. Freshness and consumer acceptance are separate.',
+                ][step]}</p>
               </header>}
               {((plan.workspaceId && !isGuid(plan.workspaceId)) || (plan.endpointId && !isGuid(plan.endpointId))) && <p role="alert" className="rounded-lg bg-warning-background p-300 text-200 text-warning">An entered ID is not a valid GUID. Use the Fabric item ID, or leave the ID blank to register by name only.</p>}
               {details && <>
@@ -826,7 +834,7 @@ function OverviewAssessment({ plan, busy, unsaved, blocked, saving, onRun, onRev
 }) {
   const status = endpointStatus(plan, false, unsaved);
   const attempt = plan.versionAttempt;
-  return <section aria-labelledby="overview-assessment-heading" className="mb-400 rounded-2xl border border-border bg-card p-500 md:p-600">
+  return <section aria-labelledby="overview-assessment-heading" className="surface-panel mb-400 rounded-2xl border border-border p-500 md:p-600">
     <header className="assessment-header">
       <div className="assessment-title-group"><h2 id="overview-assessment-heading" className="text-400 font-semibold">Metadata sync assessment</h2><EndpointStatus plan={plan} unsaved={unsaved} /></div>
       <AssessmentAction plan={plan} kind="version" busy={busy} blocked={blocked} saving={saving} onRun={onRun} />

@@ -12,7 +12,14 @@ items, review findings, and inspect saved run history.
 3. Review the scan summary, **Issues**, and **Run history**.
 4. Return to **Migration overview** to explore the saved items.
 
+The latest finished scan is emphasized above the **Issues** and **Run history**
+views. Its status and scope describe that saved scan only. Active-task notices,
+incomplete coverage, and errors stay visible; the visual treatment does not
+change scan execution or issue recovery rules.
+
 ![Discovery page showing a completed SQL endpoint lookup and an earlier partial environment discovery in run history](images/discovery.png)
+
+*Earlier-release appearance; the current theme and scan-summary styling differ.*
 
 *Read the scope of each run. In this example, the latest endpoint lookup
 completed, but the earlier environment discovery is **Partial**. A successful
