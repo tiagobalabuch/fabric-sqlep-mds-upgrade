@@ -118,8 +118,8 @@ export function MigrationGuide({ target, endpointName, onAssessment, onChooseEnd
       <div className="grid gap-px bg-border sm:grid-cols-2 lg:grid-cols-4">
         {process.map(({ title, Icon, description, target: section }, index) => <a key={title} href={`#${section}`}
           onClick={event => { event.preventDefault(); setLocation({ target, id: section }); jump(section); }}
-          className="group min-w-0 bg-card bg-surface p-400 transition-colors hover:bg-accent hover:bg-accent-wash md:p-500">
-          <span className="flex items-center justify-between gap-200"><span className="rounded-lg bg-accent p-200 text-primary"><Icon aria-hidden="true" className="icon-size-300" /></span><span className="font-numeric text-200 text-muted-foreground">0{index + 1}</span></span>
+          className="interactive-card group min-w-0 bg-card bg-surface p-400 hover:bg-accent hover:bg-accent-wash md:p-500">
+          <span className="flex items-center justify-between gap-200"><span className="card-icon rounded-lg bg-accent p-200 text-primary"><Icon aria-hidden="true" className="icon-size-300" /></span><span className="font-numeric text-200 text-muted-foreground">0{index + 1}</span></span>
           <strong className="mt-300 block text-300">{title}</strong><span className="mt-100 block text-200 leading-300 text-metadata-foreground">{description}</span>
           <span className="mt-300 inline-flex items-center gap-100 text-200 font-semibold text-primary">Read guidance<ArrowRight aria-hidden="true" className="icon-size-100" /></span>
         </a>)}

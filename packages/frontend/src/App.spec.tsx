@@ -84,6 +84,41 @@ describe('migration cockpit', () => {
     }));
   });
 
+  it('offers independent persisted accent and appearance choices with Escape focus restoration', async () => {
+    try {
+      const first = render(<App />);
+      await screen.findByRole('heading', { name: 'Migration overview' });
+      const trigger = screen.getByRole('button', { name: 'Appearance settings' });
+      fireEvent.click(trigger);
+      const settings = screen.getByRole('dialog', { name: 'Appearance settings' });
+      fireEvent.click(within(settings).getByRole('radio', { name: 'Ocean' }));
+      fireEvent.click(within(settings).getByRole('radio', { name: 'Dark' }));
+      expect(document.documentElement).toHaveAttribute('data-palette', 'ocean');
+      expect(document.documentElement).toHaveClass('dark');
+      fireEvent.keyDown(settings, { key: 'Escape' });
+      await waitFor(() => expect(trigger).toHaveFocus());
+      first.unmount();
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.removeAttribute('data-palette');
+      document.documentElement.classList.remove('dark');
+      render(<App />);
+      await screen.findByRole('heading', { name: 'Migration overview' });
+      expect(document.documentElement).toHaveAttribute('data-palette', 'ocean');
+      expect(document.documentElement).toHaveClass('dark');
+      fireEvent.click(screen.getByRole('button', { name: 'Appearance settings' }));
+      expect(screen.getByRole('radio', { name: 'Ocean' })).toBeChecked();
+      expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked();
+      expect(saveMigration).not.toHaveBeenCalled();
+      expect(discovery.enqueue).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      localStorage.clear();
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.removeAttribute('data-palette');
+      document.documentElement.classList.remove('dark');
+    }
+  });
+
   it('keeps the API identity and shared-access warning visible across navigation', async () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });

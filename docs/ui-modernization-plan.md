@@ -10,7 +10,8 @@ preserving operational behavior and evidence integrity.
 The first-pass implementation was subsequently approved, verified locally, and deployed
 to the existing recorded app for user validation. Signed-in acceptance remains pending.
 That pass added no backend capability, data model, authentication flow, or dependency.
-The second-pass polish below is local source work and is not yet deployed.
+The second-pass polish below is now deployed to the same recorded app.
+Signed-in visual acceptance remains pending.
 
 ### First-pass implementation status
 
@@ -95,8 +96,34 @@ Completed locally with Node 24:
   read-only: no scans, version checks, upgrades, acknowledgements, or live CRUD
   were performed against the shared backend.
 
-**Status:** implemented and validated locally, **not deployed**. This pass does
-not replace the outstanding signed-in acceptance of the hosted app.
+#### Second-pass deployment
+
+- Deployed on **2026-12-08 at 22:01:07 UTC** to the existing
+  **UpdadeSQLEPV2** workspace and protected hosting URL:
+  <https://savvy-mesa-7c6f7cbf1f-westus3.webapp.fabricapps.net>.
+- App ID `38b50f65-f318-482d-804e-26ab1767293a` and database ID
+  `50c3a730-27b5-4f5e-9bde-83eab8970f65` were verified unchanged before and
+  after deployment. No workspace was created or reassigned.
+- The full `deploy:check` gate passed, including all 575 tests, and its source
+  fingerprint was verified again before and after the remote write. An initial
+  archive-test timeout passed in isolation and on the complete retry; no test
+  was skipped or changed.
+- The installed CLI's preview and deployment validators passed. Deployment
+  reported no warnings, excluded services, or connector generation entries;
+  this app declares no connectors. No forced operation was used.
+- Release remains `2026.12.07`. Expected uploaded build:
+  `639c3331-8b2d-41ec-a183-9459832eee1c`, built
+  `2026-12-08T22:00:51.272Z`.
+- Authenticated management health returned HTTP 200. This is management access,
+  not proof that every application route or function has been exercised.
+- The hosted browser displayed **Sign in to continue**, and an anonymous
+  `app-build.json` request returned HTTP 401. Protected asset access is intact.
+  The normal sign-in action was initiated, but the integrated browser remained
+  at **Opening sign in...**. No authentication bypass or live CRUD was attempted.
+
+**Status:** published to the existing protected app. Signed-in visual review,
+session-restoration checks, and any approved live-data acceptance remain pending
+the user's browser sign-in.
 
 ### Reference patterns
 
@@ -486,3 +513,151 @@ Do not interpolate missing evidence into apparent improvement.
 - Static checks have recorded results; live verification and release approval are
   complete before publication, or explicitly outstanding if access is unavailable.
 - No optional chart, video, or navigation work is silently counted as implemented.
+
+## Card interaction follow-up - local, not deployed
+
+The glow/reflection follow-up is implemented locally. The earlier deployments
+above do not contain these additional effects.
+
+- Summary, guide journey, and history cards gain an accent-tinted glow and a
+  one-shot, 800 ms diagonal reflection on fine-pointer hover or keyboard focus.
+- Only the explicit primary icon grows (14%); controls, chevrons, and dense
+  inventory rows do not scale or lift. The overlay cannot intercept clicks.
+- Reduced-motion mode removes the sweep, scaling, and lift while preserving
+  visible focus. Forced-colors mode hides the decorative overlay; touch pointers
+  do not receive hover motion.
+- Visible workspace groups cycle evenly through teal, blue, and violet rather
+  than hashing their IDs. Both gradient endpoints use the group's own accent.
+  Filtering and pagination can change these decorative colors; status meanings,
+  evidence, selection scope, and operational confirmations remain unchanged.
+- Reflection strength differs by theme to preserve text contrast. The brighter
+  light-theme reflection and restrained dark-theme reflection avoid washing out
+  evidence or making light-mode gloss disappear against pale surfaces.
+
+### Validation
+
+Commands used the documented Node 24 wrapper.
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | Passed |
+| `npm run build` | Passed, including a rebuild after contrast tuning; existing large-chunk warning remains |
+| `npm run lint` | Passed |
+| `npm test` | Passed: 75 tooling, 38 functions, and 463 frontend tests; 576 total |
+| `npm run validate:functions` | Passed: 8 authored/generated functions; zero unsafe function casts |
+
+The focused workspace regression uses 31 workspaces with IDs that collide under
+the previous hash. It checks balanced distribution across the first page, next
+page, a five-workspace filtered subset, and clearing that filter.
+
+Read-only browser validation used the supported authenticated local app:
+
+- Confirmed the real hover glow, 14% icon transform, unchanged layout position,
+  and retained semantic top-border colors. Keyboard focus receives the same
+  treatment with a visible 2 px outline.
+- Observed a moving 115-degree reflection at different animation positions; it
+  completes once and disappears while hover remains. Guide links still reach
+  and reveal their target chapter through the overlay.
+- Verified history's adjacent primary icon grows on hover/focus without scaling
+  unrelated icons. Both history and summary motion disappear under reduced motion.
+- Emulated an actual coarse/no-hover pointer: no lift, scaling, or sweep occurred,
+  even with a hovered element. Forced-colors retained native checkbox appearance
+  and suppressed the reflection.
+- Overview had no horizontal page overflow at 320, 768, 1280, and 1920 CSS pixels
+  in both themes. Fourteen visible workspace groups split 5/5/4 across the palette.
+- Sampled normal-text contrast against rendered card/group gradient stops and
+  peak reflection was at least 4.59:1 in light mode and 4.85:1 in dark mode.
+- No application errors were captured during the interaction checks.
+
+No scans, checks, upgrades, or live record mutations were performed. Persistence
+writes and deployed signed-in acceptance remain subject to the existing approved
+scope and release gates; this follow-up has not been published.
+
+## Neutral surfaces and Emerald appearance follow-up - local, not deployed
+
+The combined light-mode and inventory refinement is implemented locally:
+
+- Light mode uses a neutral `#F8FAFC` canvas without atmospheric color overlays,
+  white cards and workspace headers, neutral inset children and hover states,
+  and distinct selection. Dark mode retains depth and restrained group washes.
+- Emerald is the default brand accent. Appearance settings offer Emerald, Ocean,
+  and Violet independently of Light, Dark, or System. Validated browser-local
+  preferences persist across reloads; storage failures are reported. System
+  follows explicit host appearance before device preference.
+- Both inventory tabs use balanced teal, blue, and violet strips and folder
+  badges. Category colors remain decorative, not stable workspace identities or
+  migration outcomes, and are independent of the chosen brand palette.
+- Workspace and endpoint disclosure buttons are 40-by-40 rounded squares at the
+  far right, with explicit Expand/Collapse labels and controlled-region IDs.
+  Selection, menus, navigation, and operational actions remain independent.
+  Flat workspace rows do not gain misleading disclosure controls.
+- Counted semantic summary pills preserve failed, unavailable, follow-up, running,
+  required, pending, unchecked, unread, incomplete, and verified states. Saved V2
+  alone remains validation pending, not migration completion.
+- Glow, 14% primary-icon growth, and the one-shot diagonal reflection remain.
+  Light reflection is pearl rather than white-on-white; reduced-motion,
+  forced-colors, input borders, visible focus, and metadata readability remain
+  explicit requirements.
+
+No backend, permission, migration, or deployment behavior is changed. The
+user-owned local preview is retained; no live inventory or evidence writes are
+part of visual validation.
+
+### Read-only browser validation
+
+- Exercised all six palette/theme combinations. Light canvas remains neutral
+  with no atmospheric overlay in every palette; semantic colors do not follow
+  the decorative palette.
+- Sampled normal-text contrast against card, inset, hover, accent, semantic-pill,
+  and navigation surfaces, including peak card reflection: at least 4.71:1.
+- Grouped inventory has no horizontal page overflow or overlapping header
+  sections at 320, 768, 1280, and 1920 CSS pixels in either theme. All disclosure
+  targets remain 40-by-40. Flat-list actions also fit at all four widths.
+- Workspaces has 17 visible rows distributed 6/6/5 across organizational accents,
+  no false disclosure controls, and local table scrolling rather than page
+  overflow on narrow screens. Guide cards also fit at 320 and 1280 pixels.
+- Verified controlled-region IDs, independent endpoint expansion, retained child
+  expansion after collapsing/reopening its workspace, selection, menu Escape,
+  and distinct completion/upgrade summary counts without starting operations.
+- Confirmed 14% icon growth, accent glow, and a moving 115-degree reflection with
+  one iteration and zero ending opacity. Keyboard focus retains a 2 px outline.
+  Reduced motion removes scale, lift, and sweep; forced colors hides the overlay
+  and restores native checkboxes; a real coarse/no-hover emulation has no hover
+  motion.
+- Appearance popover fits 320 pixels without clipped radio labels, supports
+  keyboard mode selection, and restores trigger focus on Escape. System follows
+  device changes with explicit host precedence. Ocean/Dark choices survive an
+  authenticated reload; the preview is left on Emerald/Light.
+- The shared local backend intermittently returned GraphQL HTTP 502 errors after
+  reload. Existing actionable read-error states appeared; the read-only saved
+  checks retry recovered. Final inventory and evidence loading settled with no
+  visible alerts. Authentication was not bypassed or changed.
+
+Shared live records were not created, edited, or deleted. Record-write persistence
+acceptance and deployed verification are outside this visual-only local pass.
+
+### Static and regression validation
+
+Commands used `npm exec --yes --package=node@24 --call "<command>"`.
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | Passed |
+| `npm run build` | Passed; existing large-chunk warning remains |
+| `npm run lint` | Passed |
+| `npm test -- -- --pool=threads --maxWorkers=1` | 75 tooling and 38 functions tests passed; frontend had 468 passed and one saved-inventory wait failure |
+| `npm run -w @rayfin-app/frontend test -- src/App.spec.tsx --pool=threads --maxWorkers=1` | Passed: all 71 App tests, including the wait failure, without code changes |
+| `npm run validate:functions` | Passed: 8 authored/generated functions; zero unsafe function casts |
+
+Across the full campaign and App-suite rerun, all 582 tests were verified. The
+new regressions cover mixed completion/version evidence, independent disclosures,
+balanced accents in both tabs, browser-local preferences, mounted theme-consumer
+synchronization, System appearance, and blocked preference writes.
+
+Initial focused invocations intermittently failed to start Vitest workers before
+collecting tests. A single thread worker completed the full frontend suite. The
+one full-run App failure occurred while waiting for the initial saved inventory;
+the complete App suite passed on rerun. No runner configuration, application
+timeouts, or operational behavior was changed to hide these failures.
+
+This follow-up is not deployed.

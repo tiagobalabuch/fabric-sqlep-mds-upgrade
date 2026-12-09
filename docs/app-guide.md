@@ -17,15 +17,25 @@ Follow the topics in order, or jump directly to the task you need:
 [Evidence](evidence.md) | [Maintenance](maintenance.md).
 
 The navy application header keeps **Migration overview**, **Discovery**, and
-**Migration guide** together. Use the theme button for light or dark appearance;
-the host's explicit appearance is still respected, and the user toggle applies
-to the current document. The API identity and shared-data notice remains visible
-in both themes.
+**Migration guide** together. Use the theme button to switch light/dark, or open
+**Appearance settings** to choose Light, Dark, or System and an Emerald, Ocean,
+or Violet accent palette. System follows an explicit host appearance before the
+device preference. Choices are saved in this browser; blocked browser storage
+shows a warning and keeps the choice for the current page only. These preferences
+do not change shared records. The API identity and shared-data notice remains
+visible in every appearance.
 
-Coordinated gradients distinguish the shell, cards, and group headings in both
-themes. Hover and keyboard-focus treatments highlight interactive surfaces;
-reduced-motion settings suppress lifts and transitions. Group colors are
-organizational accents, not migration outcomes.
+Light mode uses a neutral canvas, white cards and workspace headers, and neutral
+inset endpoint rows. Dark mode retains restrained tinted surfaces and depth.
+Workspace strips and folder badges use evenly distributed organizational accents
+in both inventory tabs, independently of the selected brand palette and semantic
+status colors. Overview summary, guide journey, and history cards add a soft accent glow
+and a single diagonal reflection on fine-pointer hover or keyboard focus. Their
+primary icon grows slightly without changing layout. Reduced-motion settings
+suppress lifts, icon scaling, reflections, and transitions; forced-colors mode
+hides the decorative reflection. Workspace colors rotate evenly through visible
+groups, so filtering or changing pages can change a group's color. These are
+organizational accents, not stable identities or migration outcomes.
 
 The in-app guide starts with the four-step journey. **Concise guide** collapses
 the runbook to chapter summaries; **Full guide** expands the detailed guidance

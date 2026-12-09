@@ -65,7 +65,7 @@ export function MigrationSummary({ counts, pending, unavailable, status, assessm
           title={item.id === 'v2' ? 'Confirmed V2 is not verified migration completion.' : item.id === 'unconfirmed'
             ? 'Includes checks not started, unavailable or unverified results, and checks in progress.' : 'Counts unique identified endpoints in the current filter scope, across every page.'}>
           <span className="flex min-h-800 items-center gap-200 text-300 font-medium text-metadata-foreground">
-            <span className={`rounded-lg p-200 ${item.iconTone}`}><item.icon aria-hidden="true" className="icon-size-200 shrink-0" /></span>
+            <span className={`card-icon rounded-lg p-200 ${item.iconTone}`}><item.icon aria-hidden="true" className="icon-size-200 shrink-0" /></span>
             <span className="min-w-0">{item.title}</span>
             {item.id === 'v1' && <StatePill tone="warning">V1</StatePill>}
             {item.id === 'v2' && <StatePill tone="success">V2</StatePill>}

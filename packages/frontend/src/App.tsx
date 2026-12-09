@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import {
   ArrowLeft, ArrowRight, ArrowUpRight, BookOpen, Check,
   CircleHelp, Copy, Database, Layers3, LoaderCircle,
-  Moon, Radar, ShieldCheck, Square, Sun, Trash2, X,
+  Radar, ShieldCheck, Square, Trash2, X,
 } from 'lucide-react';
 import { metadataSyncMigrationOutcome, type AssessmentAttempt, type AssessmentKind, type AssessmentResult, type FabricEndpoint, type FabricWorkspace, type MigrationRecord } from '@rayfin-app/shared';
 import { EndpointInventory, ModeBadge } from '@/components/EndpointInventory';
@@ -20,7 +20,7 @@ import { MetadataProperty, RelativeTime, StatusPill } from '@/components/Metadat
 import type { DiscoveryFocus } from '@/components/DiscoveryHistory';
 import { AssessmentAction, MigrationAssessment } from '@/components/MigrationAssessment';
 import type { WorkspaceInventory } from '@/services/fabric-discovery';
-import { useAppTheme } from '@/hooks/use-theme';
+import { AppearanceSettings } from '@/components/AppearanceSettings';
 import { usePersistentDiscovery } from '@/hooks/use-persistent-discovery';
 import { useDiscoveryReview } from '@/hooks/use-discovery-review';
 import { useAssessmentPolling } from '@/hooks/use-assessment-polling';
@@ -48,7 +48,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 export default function App({ showItemDetails = false }: { showItemDetails?: boolean } = {}) {
-  const { isDark, toggleTheme } = useAppTheme();
   const discovery = usePersistentDiscovery();
   const review = useDiscoveryReview(discovery.revision);
   const [records, setRecords] = useState<MigrationRecord[]>([]);
@@ -594,7 +593,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
             </button>)}
           </nav>
         </div>
-        <div className="ml-auto flex items-center gap-200"><button className="inline-flex min-h-control items-center rounded-lg px-200 text-rail-muted hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-rail-accent" aria-label="Toggle color theme" onClick={toggleTheme}>{isDark ? <Sun className="icon-size-200" /> : <Moon className="icon-size-200" />}</button>
+        <div className="ml-auto flex items-center gap-200"><AppearanceSettings />
           <details open={helpOpen} className="relative" onKeyDown={event => { if (event.key === 'Escape') { setHelpOpen(false); event.currentTarget.querySelector('summary')?.focus(); } }}>
             <summary ref={helpTrigger} aria-label="Migration help" title="Help & support" onClick={event => { event.preventDefault(); supportCopyRequest.current += 1; setSupportCopy({ state: 'idle' }); setHelpOpen(current => !current); }} className="inline-flex min-h-control cursor-pointer list-none items-center rounded-lg px-200 text-rail-muted hover:bg-rail-active hover:text-rail-foreground focus-visible:outline-2 focus-visible:outline-rail-accent [&::-webkit-details-marker]:hidden"><CircleHelp aria-hidden="true" className="icon-size-200" /></summary>
             <div role="region" aria-label="MD SyncLens Help" className={`${helpOpen ? 'help-popover-enter ' : ''}absolute right-0 top-full z-30 mt-100 max-h-[60dvh] w-80 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl border border-border bg-popover bg-popover-sheen p-400 text-foreground shadow-elevated`}>

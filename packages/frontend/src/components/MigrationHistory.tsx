@@ -147,7 +147,7 @@ export function MigrationHistory({ events, context }: { events: MigrationEvent[]
         const { tone, Icon } = appearance(item);
         return <li key={item.id} className="relative flex min-w-0 gap-300 pb-500 last:pb-0">
           {index < items.length - 1 && <span aria-hidden="true" className="absolute bottom-0 left-400 top-400 w-px bg-border" />}
-          <span aria-hidden="true" className={`relative z-10 flex h-800 w-800 shrink-0 items-center justify-center rounded-full border ${iconTones[tone]}`}><Icon className="icon-size-200" /></span>
+          <span aria-hidden="true" className={`card-icon relative z-10 flex h-800 w-800 shrink-0 items-center justify-center rounded-full border ${iconTones[tone]}`}><Icon className="icon-size-200" /></span>
           <article className={`${categoryTones[item.category]} group-band interactive-card min-w-0 flex-1 rounded-xl border border-border p-400 text-card-foreground`}>
             <header className="flex flex-col gap-200 md:flex-row md:items-start md:justify-between">
               <div className="flex min-w-0 flex-wrap items-center gap-200">

@@ -63,9 +63,9 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   saved registrations target it. Filtering does not merge or delete those records.
 - Select an endpoint to open its migration workflow. For workspace details,
   open the workspace's **...** menu and select **View workspace details**.
-  The workspace heading expands or collapses its endpoint list. Use
+  The rounded-square control at the far right expands or collapses its endpoint list. Use
   **By workspace | Flat list** to change the layout without clearing filters.
-- Each endpoint's chevron independently reveals saved identifiers and version
+- Each endpoint's far-right rounded-square chevron independently reveals saved identifiers and version
   evidence inline. Other expanded endpoints stay open. Expanding does not select,
   register, check, or upgrade an endpoint; **Open full endpoint details** opens
   its workflow. Rounded checkboxes retain page, workspace, and partial-selection states.
@@ -83,11 +83,18 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   **Migration overview** heading.
 - **Added manually** / **Discovered** describes how an item entered the app.
   It does not establish freshness or readiness.
-- Colored workspace bands distinguish groups, not readiness or success. Outcome
-  labels and semantic status pills remain the source of that information.
+- Teal, blue, and violet workspace strips and folder badges rotate evenly through
+  visible groups in both inventory tabs. Light-mode headers stay white and
+  nested endpoints use a neutral inset surface; dark mode retains subtle group tints.
+  Their colors can change after filtering or paging; they are not permanent
+  identities, readiness, or success indicators. Outcome labels and semantic
+  status pills remain the source of that information.
 - Collapsed workspace headers align endpoint-check summaries with **Sync status**.
   Their counts cover matching endpoints across pages; **+** indicates incomplete
   inventory. Capacity, provenance, and optional domain appear as secondary context.
+  Counted status pills keep failures, unavailable checks, follow-up, running work,
+  required upgrades, validation pending, unchecked endpoints, and verified completion
+  distinct. A saved V2 version alone is not migration completion.
 - **Capacity details unavailable** means discovery could not retrieve capacity
   metadata, not that the capacity is down. Focus or hover over it for the explanation.
 - **Last attempt** includes failed or unavailable version requests.

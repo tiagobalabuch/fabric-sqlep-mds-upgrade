@@ -46,10 +46,18 @@ const link = 'inline-flex min-h-control items-center gap-100 rounded-lg px-200 t
 const primaryAction = 'inline-flex min-h-control items-center justify-center gap-200 rounded-lg bg-primary px-300 py-200 text-200 font-semibold text-primary-foreground hover:bg-primary-hover focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
 const cell = 'px-400 py-300 text-left align-middle text-200';
 const workspaceMenuItem = 'inline-flex min-h-control w-full items-center gap-200 rounded-lg px-200 py-200 text-left text-200 focus-visible:bg-muted focus-visible:outline-2 focus-visible:outline-ring disabled:text-muted-foreground';
-const workspaceSummaryTones: Partial<Record<string, StatusTone>> = {
-  'upgrades failed': 'danger', 'checks failed': 'danger', 'check unavailable': 'warning',
-  'follow-up required': 'warning', 'in progress': 'info',
-};
+const workspaceSummaryStates = {
+  'upgrades failed': { tone: 'danger', priority: 0 },
+  'checks failed': { tone: 'danger', priority: 1 },
+  'check unavailable': { tone: 'warning', priority: 2 },
+  'follow-up required': { tone: 'warning', priority: 3 },
+  'in progress': { tone: 'info', priority: 4 },
+  'upgrade required': { tone: 'warning', priority: 5 },
+  'validation pending': { tone: 'info', priority: 6 },
+  'not checked': { tone: 'neutral', priority: 7 },
+  'migration complete': { tone: 'success', priority: 8 },
+} satisfies Record<string, { tone: StatusTone; priority: number }>;
+type WorkspaceSummaryState = keyof typeof workspaceSummaryStates;
 const evidenceKey = (row: InventoryEndpoint) => `${row.record?.snapshotId}:${row.workspaceId}:${row.endpointId}`;
 const inventoryEvidenceReads = new Set<Promise<void>>();
 const statusOptions = [
@@ -60,9 +68,6 @@ const statusOptions = [
   { id: 'unverified', name: 'Check unverified' }, { id: 'followup', name: 'Migration follow-up' },
 ];
 const groupTones = ['category-teal', 'category-blue', 'category-violet'];
-function groupTone(id: string) {
-  return groupTones[[...id].reduce((sum, character) => sum + character.charCodeAt(0), 0) % groupTones.length];
-}
 
 export function EndpointInventory({ records, busy, checking, onSelect, onOpen, onWorkspace, onCheckVersion, onCheckVersions, discovery, onDiscovery, workspaceView, active = true, evidenceLoading = false, onRemove, removalBlocked = false }: Props) {
   const layoutId = useId();
@@ -269,7 +274,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   const currentPage = Math.min(page, Math.max(0, Math.ceil(total / pageSize) - 1));
   const pendingEvidence = candidates.filter(row => !evidenceFor(row)).length;
   const groupCounts = new Map<string, number>();
-  const groupProgress = new Map<string, { states: Map<string, number>; unread: number }>();
+  const groupProgress = new Map<string, { states: Map<WorkspaceSummaryState, number>; unread: number }>();
   const groupOrigins = useMemo(() => {
     const origins = new Map<string, Set<string>>();
     for (const row of endpoints) {
@@ -280,7 +285,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
   }, [endpoints]);
   if (grouped) for (const row of visibleEndpoints) {
     groupCounts.set(row.workspaceId, (groupCounts.get(row.workspaceId) || 0) + 1);
-    const summary = groupProgress.get(row.workspaceId) ?? { states: new Map<string, number>(), unread: 0 };
+    const summary = groupProgress.get(row.workspaceId) ?? { states: new Map<WorkspaceSummaryState, number>(), unread: 0 };
     const info = evidenceFor(row);
     if (row.record && !info) summary.unread++;
     else {
@@ -377,11 +382,6 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
         {onCheckVersions && <SelectionCheckbox label={`Select endpoint ${row.name} for version check`}
           checked={effectiveSelectedKeys.has(row.key)} disabled={selectionDisabled || !selectableKeys.has(row.key)}
           onChange={checked => selectEndpoints([row], checked)} />}
-        <button aria-label={`Details for endpoint ${row.name}`} aria-expanded={expanded} aria-controls={detailsId}
-          className="inline-flex min-h-control min-w-control shrink-0 items-center justify-center rounded-lg text-muted-foreground hover:bg-accent hover:text-primary"
-          onClick={() => setExpandedEndpoints(current => { const next = new Set(current); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next; })}>
-          <ChevronDown aria-hidden="true" className={`icon-size-200 transition-transform motion-reduce:transition-none ${expanded ? 'rotate-180' : ''}`} />
-        </button>
         <Database aria-hidden="true" className="icon-size-200 shrink-0 text-primary/80" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-200"><button aria-label={`Review ${row.name}`} className="break-words text-300 font-medium text-left hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring" disabled={busy} onClick={() => openEndpoint(row)}>{row.name}</button>{(!grouped || mixedOrigin) && <ModeBadge record={row.record} />}
       </div></div></div></td>
       {!grouped && !workspaceView && <td className={`${cell} endpoint-workspace`}><span className="endpoint-field-label">Workspace</span><button className="text-left hover:text-primary" disabled={busy || !row.item} onClick={() => { if (row.item) openWorkspace(row.item, index.workspaceRecords.get(row.workspaceId)); }}>{row.workspaceName}</button></td>}
@@ -404,7 +404,10 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
             {onRemove && <div role="separator" className="my-100 border-t border-border" />}
             {removeButton({ kind: 'endpoint', name: row.name, workspaceId: row.workspaceId, endpointId: row.endpointId, recordId: row.record?.id }, 'Remove endpoint from app')}
           </div>
-        </details></div></td>
+        </details>
+        <InventoryDisclosure label={`endpoint ${row.name}`} expanded={expanded} controls={detailsId}
+          onToggle={() => setExpandedEndpoints(current => { const next = new Set(current); if (next.has(row.key)) next.delete(row.key); else next.add(row.key); return next; })} />
+        </div></td>
     </tr>
     {expanded && <tr className="endpoint-detail-row"><td colSpan={!grouped && !workspaceView ? 5 : 4} className="px-400 py-400">
       <section id={detailsId} aria-label={`Endpoint details for ${row.name}`} className="min-w-0 space-y-300 [overflow-wrap:anywhere]">
@@ -546,7 +549,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
           <div className={tab === 'endpoints' ? `endpoint-list ${workspaceView ? 'endpoint-scoped' : grouped ? 'endpoint-grouped' : 'endpoint-flat'} ${onCheckVersions ? 'endpoint-selectable' : ''} max-w-full border-t border-border bg-card` : 'max-w-full overflow-x-auto border-t border-border bg-card'} tabIndex={0} role="region" aria-label={`${tabs.find(item => item.id === tab)?.label} table`}>
             {tab === 'endpoints' && (grouped ? <div>
               <div aria-hidden="true" className="endpoint-grid endpoint-headings sticky top-0 z-10 border-b border-border bg-card">{['SQL endpoint', 'Sync status', 'Last checked', 'Actions'].map(header => <div key={header} title={header === 'Last checked' ? 'Latest version check attempt, including failed or unavailable requests.' : undefined} className="whitespace-nowrap px-400 py-300 text-200 font-semibold text-metadata-foreground">{header}</div>)}</div>
-              {[...pageGroups.entries()].map(([workspaceId, rows]) => {
+              {[...pageGroups.entries()].map(([workspaceId, rows], groupIndex) => {
               const row = rows[0];
               const summary = groupProgress.get(workspaceId)!;
               const mixedOrigin = (groupOrigins.get(workspaceId)?.size ?? 0) > 1;
@@ -554,7 +557,8 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               const incomplete = Boolean(row.item && row.item.endpointState !== 'complete');
               const hasCapacity = Boolean(row.item?.capacity || row.item?.workspace.capacityId);
               const hasDomain = Boolean(row.item?.domain && !row.item.domainError);
-              return <article key={workspaceId} aria-label={`Workspace group ${row.workspaceName}`} className={`${groupTone(workspaceId)} min-w-0 border-b border-border/70 bg-card last:border-b-0`}>
+              const detailsId = `${layoutId}-workspace-${workspaceId}`;
+              return <article key={workspaceId} aria-label={`Workspace group ${row.workspaceName}`} className={`${groupTones[groupIndex % groupTones.length]} min-w-0 border-b border-border/70 bg-card last:border-b-0`}>
                 <header className="workspace-header group-band border-b border-border/60 px-400 py-200">
                   <div className="workspace-info">
                   <div className="workspace-title flex min-w-0 items-center gap-200">
@@ -565,15 +569,14 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                     mixed={selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId).some(endpoint => selectedKeys.has(endpoint.key))
                       && !selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId).every(endpoint => selectedKeys.has(endpoint.key))}
                     onChange={checked => selectEndpoints(selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId), checked)} />}
-                  <button className="inline-flex min-h-control min-w-0 items-center gap-200 rounded-lg px-100 text-left text-300 font-semibold hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Toggle workspace ${row.workspaceName}`} aria-expanded={!collapsed.has(workspaceId)}
-                    onClick={() => setCollapsed(current => { const next = new Set(current); if (next.has(workspaceId)) next.delete(workspaceId); else next.add(workspaceId); return next; })}>
-                    <ChevronDown aria-hidden="true" className={`icon-size-200 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none ${collapsed.has(workspaceId) ? '-rotate-90' : ''}`} />
-                    <FolderClosed aria-hidden="true" className="icon-size-200 shrink-0 text-primary/80" />
-                    <span title={row.workspaceName} className="min-w-0 truncate">{row.workspaceName}</span>
+                  <span className="workspace-icon inline-flex h-800 w-800 shrink-0 items-center justify-center rounded-lg"><FolderClosed aria-hidden="true" className="icon-size-200" /></span>
+                  <div className="min-w-0 text-300">
+                    <span title={row.workspaceName} className="block truncate font-semibold">{row.workspaceName}</span>
                     <span title={`Matching endpoints across all pages${incomplete ? '; + means inventory is incomplete' : ''}`} className="shrink-0 text-200 font-normal text-muted-foreground">
-                      <span aria-hidden="true">· </span>{count.toLocaleString()}{incomplete ? '+' : ''} {filtersActive ? 'matching ' : ''}{count === 1 && !incomplete ? 'endpoint' : 'endpoints'}
+                      {count.toLocaleString()}{incomplete ? '+' : ''} {filtersActive ? 'matching ' : ''}{count === 1 && !incomplete ? 'endpoint' : 'endpoints'}
                     </span>
-                  </button>
+                  </div>
+                  </div>
                   </div>
                   <div className="workspace-metadata text-200 text-muted-foreground">
                     {row.item && <CapacityDetails item={row.item} compact />}
@@ -586,16 +589,15 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                       <DomainBadge compact item={row.item} onSelect={() => { if (row.item?.workspace.domainId) { setDomainFilter(row.item.workspace.domainId); setPage(0); } }} />
                     </span>}
                   </div>
-                  </div>
                   <div className="workspace-summary text-200 text-muted-foreground" aria-label={`Migration summary for ${row.workspaceName}`}
                     title="Matching endpoints across all pages. These are endpoint check outcomes, not live synchronization monitoring. Unread evidence is not assessed.">
                     <span className="endpoint-field-label">Sync status</span>
                     <div className="flex flex-wrap items-center gap-200">
-                      {[...summary.states].sort(([left], [right]) => Number(Boolean(workspaceSummaryTones[right])) - Number(Boolean(workspaceSummaryTones[left])))
-                        .map(([label, count]) => workspaceSummaryTones[label]
-                          ? <StatePill key={label} compact tone={workspaceSummaryTones[label]}>{count} {label}</StatePill>
-                          : <span key={label}>{count} {label}</span>)}
-                      {summary.unread > 0 && <span>{summary.unread} evidence unread</span>}
+                      {[...summary.states].sort(([left], [right]) => workspaceSummaryStates[left].priority - workspaceSummaryStates[right].priority)
+                        .map(([label, count]) => <StatePill key={label} compact tone={workspaceSummaryStates[label].tone}>
+                          <span aria-hidden="true" className="h-100 w-100 shrink-0 rounded-full bg-current" />{count} {label}
+                        </StatePill>)}
+                      {summary.unread > 0 && <StatePill compact>{summary.unread} evidence unread</StatePill>}
                       {incomplete && <StatePill compact tone="warning">Inventory incomplete</StatePill>}
                     </div>
                   </div>
@@ -627,16 +629,18 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                         {removeButton({ kind: 'workspace', name: row.workspaceName, workspaceId, recordId: index.workspaceRecords.get(workspaceId)?.id }, 'Remove workspace from app')}
                       </div>
                     </details>
+                    <InventoryDisclosure label={`workspace ${row.workspaceName}`} expanded={!collapsed.has(workspaceId)} controls={detailsId}
+                      onToggle={() => setCollapsed(current => { const next = new Set(current); if (next.has(workspaceId)) next.delete(workspaceId); else next.add(workspaceId); return next; })} />
                   </div>
                 </header>
-                {!collapsed.has(workspaceId) && <div className="max-w-full" role="region" aria-label={`${row.workspaceName} endpoints`}>
+                {!collapsed.has(workspaceId) && <div id={detailsId} className="max-w-full" role="region" aria-label={`${row.workspaceName} endpoints`}>
                   <Table grouped endpoint label={`SQL endpoints in ${row.workspaceName}`} headers={['SQL endpoint', 'Sync status', 'Last checked', 'Actions']}>{rows.map(endpointRow)}</Table>
                 </div>}
               </article>;
             })}</div> : <Table endpoint label="SQL endpoints" headers={['SQL endpoint', ...(!workspaceView ? ['Workspace'] : []), 'Sync status', 'Last checked', 'Actions']}>{slice(visibleEndpoints).map(endpointRow)}</Table>)}
             {tab === 'workspaces' && <Table label="Workspaces" headers={['Workspace', 'Domain', 'SQL endpoints', 'Capacity', 'Region', 'State', 'Actions']}>
-              {slice(visibleWorkspaces).map(row => <tr key={row.key} aria-label={`Workspace ${row.name}`} className="border-t border-border">
-                <td className={cell}><p className="font-semibold">{row.name} <ModeBadge record={row.record} /></p></td><td className={cell}><DomainBadge item={row.item} /></td><td className={cell}>{row.count}{row.item && row.item.endpointState !== 'complete' ? '+' : ''}</td>
+              {slice(visibleWorkspaces).map((row, rowIndex) => <tr key={row.key} aria-label={`Workspace ${row.name}`} className={`${groupTones[rowIndex % groupTones.length]} workspace-row border-t border-border`}>
+                <td className={cell}><div className="flex items-center gap-300"><span className="workspace-icon inline-flex h-800 w-800 shrink-0 items-center justify-center rounded-lg"><FolderClosed aria-hidden="true" className="icon-size-200" /></span><div className="min-w-0"><p className="font-semibold">{row.name}</p><ModeBadge record={row.record} /></div></div></td><td className={cell}><DomainBadge item={row.item} /></td><td className={cell}>{row.count}{row.item && row.item.endpointState !== 'complete' ? '+' : ''}</td>
                 <td className={cell}>{row.item?.capacity?.displayName || 'Not returned'}</td><td className={cell}>{row.item?.capacity?.region || row.item?.workspace.capacityRegion || 'Not returned'}</td><td className={cell}>{row.item ? <CapacityState item={row.item} /> : row.record ? index.latestRuns.get(row.record.id)?.status || 'Not collected' : 'Not collected'}</td>
                 <td className={cell}><button className={link} aria-label={`Review ${row.name}`} disabled={busy} onClick={() => row.record ? onOpen(row.record) : row.item && onWorkspace?.(row.item)}>Open<ArrowUpRight className="icon-size-100" /></button>{row.record && <button className={link} disabled={busy || running} onClick={() => void discover(row.record)}>Collect info</button>}
                   {removeButton({ kind: 'workspace', name: row.name, workspaceId: row.id, recordId: row.record?.id })}</td>
@@ -656,6 +660,13 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     </div>
     {!workspaceView && <p className="text-200 text-muted-foreground">Discovery uses the Fabric app owner's access. Inventory and migration evidence are shared by all signed-in app users.</p>}
   </section>;
+}
+
+function InventoryDisclosure({ label, expanded, controls, onToggle }: { label: string; expanded: boolean; controls: string; onToggle(): void }) {
+  const action = `${expanded ? 'Collapse' : 'Expand'} ${label}`;
+  return <button aria-label={action} title={action} aria-expanded={expanded} aria-controls={controls} className="inventory-disclosure" onClick={onToggle}>
+    <ChevronDown aria-hidden="true" className={`icon-size-300 transition-transform motion-reduce:transition-none ${expanded ? '' : '-rotate-90'}`} />
+  </button>;
 }
 
 function SelectionCheckbox({ label, text, checked, mixed = false, disabled, onChange }: {
