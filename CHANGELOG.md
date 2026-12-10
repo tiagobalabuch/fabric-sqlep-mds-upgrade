@@ -8,6 +8,15 @@ The date identifies Monday in UTC. Additional releases that week use `-r1`, `-r2
 
 ## [Unreleased](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.12.07-r1...HEAD)
 
+### Documentation
+
+- Replace all 12 documentation screenshots with the current app UI, including
+  discovery, version check, ready/blocked preflight, upgrade review, completed
+  results, inventory, inspection, history, evidence and the focused guide.
+- Add a one-minute captioned, silent UI walkthrough and reproducible isolated
+  full-app media capture using generated saved states, without live operations.
+  Keep synthetic illustrations distinct from hosted validation.
+
 ## [2026.12.07-r1](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/compare/v2026.12.07...v2026.12.07-r1) - 2026-12-10
 
 <!-- generated-commits:start -->

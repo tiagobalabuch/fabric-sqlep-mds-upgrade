@@ -8,10 +8,9 @@ technical outcome, and use optional operational follow-up when needed.
 Use the in-app **Migration guide** for preparation and supported remediation.
 Start with [Version and preflight](version-preflight.md) if readiness is not established.
 
-The refreshed stepper and action panels emphasize the current stage and next
-action without changing upgrade safeguards. Screenshots below show an earlier
-visual theme; confirmation, operation tracking, and technical-completion rules
-are unchanged.
+The stepper and action panels emphasize the current stage and next action
+without changing upgrade safeguards. All screenshots below show the current
+UI with generated saved states. No live upgrade was submitted for these images.
 
 ## Step 3: Run upgrade
 
@@ -30,7 +29,7 @@ are unchanged.
 
 ![Step 3 showing V1 at the last check, two of two evaluated tables eligible, and the Ready to upgrade card with Review and confirm upgrade](images/upgrade-confirmation.png)
 
-*This shows the ready-to-upgrade screen, not the confirmation dialog. Both
+*This synthetic example shows the ready-to-upgrade screen, not the confirmation dialog. Both
 evaluated tables are eligible; select **Review and confirm upgrade** to review
 the change before submitting it.*
 
@@ -62,8 +61,9 @@ for retry intervals, session limits, and recovery behavior.
 
 ![Migration results showing V2 confirmed, Migration complete, 36 upgraded tables, no failed or unresolved tables, and four supporting tabs](images/migration-complete.png)
 
-*The technical migration is complete: V2 is confirmed and all 36 expected tables
-have successful outcomes. Only the first 25 rows are displayed on this page;
+*This synthetic saved result illustrates technical completion: V2 is confirmed
+and all 36 expected tables have successful outcomes. The table page contains
+the first 25 rows (cropped in the screenshot);
 counts and completion cover the full result. No manual completion checkbox is
 needed. **Operational follow-up** is optional and does not change this status.*
 

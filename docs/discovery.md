@@ -19,7 +19,8 @@ change scan execution or issue recovery rules.
 
 ![Discovery page showing a completed SQL endpoint lookup and an earlier partial environment discovery in run history](images/discovery.png)
 
-*Earlier-release appearance; the current theme and scan-summary styling differ.*
+*Current app UI with generated saved discovery runs. No live scan was run to
+produce this screenshot.*
 
 *Read the scope of each run. In this example, the latest endpoint lookup
 completed, but the earlier environment discovery is **Partial**. A successful

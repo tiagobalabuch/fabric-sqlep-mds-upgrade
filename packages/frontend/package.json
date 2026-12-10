@@ -11,6 +11,9 @@
     "build:fabric": "tsc -b --noCheck && vite build",
     "lint": "eslint .",
     "preview": "vite preview",
+    "perf:build": "vite build --config vite.performance.config.ts",
+    "perf:preview": "vite preview --config vite.performance.config.ts",
+    "perf:test": "npm run perf:build && node performance/run.mjs",
     "test": "vitest run",
     "test:watch": "vitest"
   },
@@ -44,6 +47,7 @@
     "eslint-plugin-react-refresh": "^0.5.2",
     "globals": "^17.6.0",
     "jsdom": "^29.1.1",
+    "playwright-core": "^1.65.2",
     "rollup-plugin-license": "^3.7.1",
     "typescript": "~5.7.2",
     "typescript-eslint": "^8.38.0",

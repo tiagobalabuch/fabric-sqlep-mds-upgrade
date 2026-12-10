@@ -28,6 +28,20 @@ npm exec --yes --package=node@24 -- node --version
 Expect `v24.x.x`. The UPN commands work in PowerShell and macOS/Linux terminals.
 SPN examples are provided separately for PowerShell and Bash.
 
+### Windows EPERM while preparing dependencies
+
+An `EPERM unlink` error for a native `.node` file can mean a running local
+process has that module loaded. Stop this app's Vite frontend, performance
+preview and Rayfin local Functions host/watchers with Ctrl+C in their terminals,
+then rerun the original command. Other processes may hold different native
+modules, so stopping only the frontend may not release every lock.
+
+Do not delete the dependency directory or assume Administrator access is
+required. If the error persists after stopping this app's processes, investigate
+the reported file's lock owner, permissions or antivirus rather than stopping
+unrelated processes. Restart the local dev services after validation completes.
+`deploy:check` performs local preparation only; it does not deploy to Fabric.
+
 ## Install from a release archive
 
 1. Open the [latest release](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest).
@@ -84,10 +98,26 @@ Keep the app folder and its deployment settings privately for updates.
 2. Use an approved Entra service principal with Contributor/Admin workspace access.
    Have an administrator enable **Service principals can use Fabric APIs** for
    that principal or its approved security group.
-3. Through your approved secret manager or CI settings, inject:
-   - `RAYFIN_DEPLOY_CLIENT_ID`: application/client ID.
-   - `RAYFIN_DEPLOY_TENANT_ID`: directory/tenant ID.
-   - `RAYFIN_DEPLOY_CLIENT_SECRET`: secret **value**, not secret ID.
+3. Obtain these values from your Entra administrator or approved secret manager:
+
+   | Value | Where to find it |
+   | --- | --- |
+   | Application (client) ID | Microsoft Entra admin center > **App registrations** > your application > **Overview**. Do not use the application's object ID. |
+   | Directory (tenant) ID | The same application's **Overview** page. |
+   | Client secret value | The approved secret store, or **Certificates & secrets** when an authorized administrator creates a secret. The **Value** is shown only when created; the **Secret ID** is not a password. If the value was not retained, ask your administrator to provide/rotate it through the approved process. |
+   | Hosting workspace ID | Open the target Fabric workspace and copy the GUID after `/groups/` in its URL. |
+
+The `RAYFIN_DEPLOY_*` names below are environment variables chosen for these
+examples. **They are not defined automatically**, and the CLI does not read
+these names on its own: the login command passes their values as arguments.
+PowerShell's `$env:NAME` syntax reads or sets a variable in the current terminal's
+environment. `$rayfinCli`, `$hostingWorkspaceId` and `$appName` are ordinary
+PowerShell variables, defined below.
+
+For a manual deployment, use the prompts below. For a CI pipeline, configure your
+approved secret manager or CI environment to supply the three `RAYFIN_DEPLOY_*`
+variables to the deployment job instead of running interactive prompts. There is
+no universal secret-manager command; it depends on your organization's provider.
 
 **Do not use the guided `deploy` or `update` installer for SPN:** it performs
 user-account login. Use the direct CLI below. SPN deployment follows the installed
@@ -95,25 +125,110 @@ CLI contract but has not been live-tested here.
 
 ### Sign in and deploy
 
-Run each command separately and **stop on any error**. Replace the workspace
-placeholder with your approved GUID. `deploy:check` installs the locked local CLI
-and validates the app; every invocation selects Node 24.
+Run each command separately and **stop on any error**, in the **same terminal**,
+from the extracted app folder containing `package.json`. `deploy:check` installs
+the locked local CLI and validates the app; every invocation selects Node 24.
 
 **Windows (PowerShell)**
 
+**1. Prepare dependencies before entering credentials:**
+
+These are **three separate PowerShell statements**. Run them one at a time,
+in order, in the same terminal.
+
+First, install dependencies and run the local checks:
+
 ```powershell
 npm exec --yes --package=node@24 --call "npm run deploy:check"
-$rayfinCli = ".\node_modules\@microsoft\rayfin-cli\scripts\main"
-npm exec --yes --package=node@24 -- node $rayfinCli login --service-principal --client-id "$env:RAYFIN_DEPLOY_CLIENT_ID" --client-secret "$env:RAYFIN_DEPLOY_CLIENT_SECRET" --tenant "$env:RAYFIN_DEPLOY_TENANT_ID"
-npm exec --yes --package=node@24 -- node $rayfinCli login status
-npm exec --yes --package=node@24 -- node $rayfinCli up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
 ```
 
-**Review the principal, tenant, workspace and app before continuing:**
+Immediately afterward, check whether that command succeeded. If this throws an
+error, stop and fix the reported failure:
 
 ```powershell
-npm exec --yes --package=node@24 -- node $rayfinCli up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
+if ($LASTEXITCODE -ne 0) { throw 'Local checks failed. Stop here.' }
+```
+
+Only if the checks passed, define the CLI path for the later commands. This
+assignment does not run the CLI or deploy anything:
+
+```powershell
+$rayfinCli = ".\node_modules\@microsoft\rayfin-cli\scripts\main"
+```
+
+**2. Define the values in this PowerShell window.** Run this block and answer
+the prompts. Paste the secret only at the masked prompt, not into a command or
+script. The conversion supplies the text required by the CLI; it does not keep
+the environment variable encrypted.
+
+```powershell
+$env:RAYFIN_DEPLOY_CLIENT_ID = (Read-Host 'Application (client) ID').Trim()
+$env:RAYFIN_DEPLOY_TENANT_ID = (Read-Host 'Directory (tenant) ID').Trim()
+$hostingWorkspaceId = (Read-Host 'Hosting workspace ID').Trim()
+$appName = (Read-Host 'App name (use the exact existing name for an update)').Trim()
+foreach ($id in @($env:RAYFIN_DEPLOY_CLIENT_ID, $env:RAYFIN_DEPLOY_TENANT_ID, $hostingWorkspaceId)) {
+    $parsedId = [guid]::Empty
+    if (-not [guid]::TryParse($id, [ref]$parsedId) -or $parsedId -eq [guid]::Empty) {
+        throw 'Client, tenant and workspace IDs must be nonempty GUIDs. Stop and re-enter the values.'
+    }
+}
+if ([string]::IsNullOrWhiteSpace($appName)) { throw 'App name is required.' }
+$secretInput = Read-Host 'Client secret VALUE (not Secret ID)' -AsSecureString
+$credential = [System.Management.Automation.PSCredential]::new($env:RAYFIN_DEPLOY_CLIENT_ID, $secretInput)
+$env:RAYFIN_DEPLOY_CLIENT_SECRET = $credential.GetNetworkCredential().Password
+Remove-Variable secretInput, credential
+if ([string]::IsNullOrWhiteSpace($env:RAYFIN_DEPLOY_CLIENT_SECRET)) { throw 'Client secret is required.' }
+```
+
+These settings last for this terminal session; they are not saved to the app
+configuration. Do not use `setx`, commit an environment file, or print the secret.
+If you open another terminal, define the values there again.
+
+**3. Sign in, check the identity, and preview the target:**
+
+```powershell
+try {
+    npm exec --yes --package=node@24 -- node $rayfinCli login --service-principal --client-id "$env:RAYFIN_DEPLOY_CLIENT_ID" --client-secret "$env:RAYFIN_DEPLOY_CLIENT_SECRET" --tenant "$env:RAYFIN_DEPLOY_TENANT_ID"
+    if ($LASTEXITCODE -ne 0) { throw 'SPN login failed. Stop here.' }
+} finally {
+    $env:RAYFIN_DEPLOY_CLIENT_SECRET = $null
+}
+npm exec --yes --package=node@24 -- node $rayfinCli login status
+if ($LASTEXITCODE -ne 0) { throw 'Cannot confirm login. Stop here.' }
+npm exec --yes --package=node@24 -- node $rayfinCli up --dry-run --workspace-id "$hostingWorkspaceId" --item-name "$appName"
+if ($LASTEXITCODE -ne 0) { throw 'Deployment preview failed. Stop here.' }
+```
+
+**4. Check the output before running the actual deployment.** "Review" means
+compare the following with the Entra application and Fabric workspace you
+intended to use, not merely check that the command succeeded:
+
+| Check | Expected result |
+| --- | --- |
+| Principal (the identity doing the deployment) | `login status` identifies the intended service principal/application, not your personal work account or a different app. Compare the client ID wherever displayed with the application chosen in step 2. |
+| Tenant | The signed-in tenant is the directory ID from step 2. |
+| Workspace | The preview targets the Fabric workspace whose ID you entered, not a similarly named workspace. |
+| App and planned changes | The app name and services match your intention. For an update, preserve the existing deployment state and confirm the existing app is reused; do not approve a replacement or unrelated app. Review every warning, especially schema/data-loss warnings. |
+
+If the output does not establish the intended identity or destination, **stop**.
+Do not continue just because the preview returned successfully. The dry run is
+not the deployment; the next `up` command creates or updates remote resources.
+
+**5. Only after those checks pass, deploy and check health:**
+
+```powershell
+npm exec --yes --package=node@24 -- node $rayfinCli up --workspace-id "$hostingWorkspaceId" --item-name "$appName"
+if ($LASTEXITCODE -ne 0) { throw 'Deployment failed. Keep the folder and investigate.' }
 npm exec --yes --package=node@24 -- node $rayfinCli up status
+if ($LASTEXITCODE -ne 0) { throw 'Deployment health check failed.' }
+```
+
+The CLI caches the login, so removing the secret environment variable after login
+does not sign it out. When finished with deployment and verification, clear the
+cached login on this dedicated deployment profile:
+
+```powershell
+npm exec --yes --package=node@24 -- node $rayfinCli logout
 ```
 
 <details>
@@ -130,7 +245,7 @@ npm exec --yes --package=node@24 -- node "$rayfin_cli" login status
 npm exec --yes --package=node@24 -- node "$rayfin_cli" up --dry-run --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"
 ```
 
-Review the principal, tenant, workspace and app, then run:
+Use the identity/destination checklist in PowerShell step 4 above, then run:
 
 ```bash
 npm exec --yes --package=node@24 -- node "$rayfin_cli" up --workspace-id "<hosting-workspace-id>" --item-name "MD SyncLens"

@@ -10,8 +10,9 @@ controlled upgrades, and keep a traceable record of what migrated.
 
 ![MD SyncLens migration overview with version summary cards, inventory filters, and endpoints grouped by workspace](docs/images/migration-overview.png)
 
-*One overview for endpoint inventory, migration states, and next actions.
-Names and counts shown are examples.*
+*Current app UI with generated examples, not live tenant data.
+[Watch the one-minute UI tour](docs/images/ui-walkthrough.webm)
+(silent, with on-screen captions).*
 
 ## Why MD SyncLens?
 

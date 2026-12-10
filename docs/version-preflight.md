@@ -5,6 +5,9 @@ read-only preflight; an upgrade still requires explicit confirmation.
 
 [Guide home](app-guide.md) | [Access and help](app-guide.md#access-and-help)
 
+All screenshots on this page show the current UI with generated saved states,
+not live version checks or preflight requests.
+
 ## Prepare the assessment
 
 Before changing anything, identify required tables, concurrent writers,
@@ -29,7 +32,7 @@ supporting diagnostics. Step navigation itself does not run an operation.
 
 ![Initial Check version step showing Not checked, the Check readiness button, and collapsed API trace details](images/check-version.png)
 
-*This is the starting state, not a successful version check. **Check readiness**
+*This generated example is the starting state, not a successful version check. **Check readiness**
 begins the version-to-preflight sequence; it does not submit an upgrade.*
 
 ## Step 2: Run preflight
@@ -41,8 +44,8 @@ Compare them with your expected inventory before deciding whether to continue.
 
 ![Saved preflight result showing 36 evaluated tables, 36 eligible tables, no blockers, and a completed migration in the stepper](images/preflight-ready.png)
 
-*All 36 evaluated tables were eligible in this saved assessment. This screenshot
-was taken **after the upgrade**: the stepper already says **Migration complete**,
+*All 36 evaluated tables are eligible in this synthetic saved assessment. It
+illustrates an **already completed upgrade**: the stepper says **Migration complete**,
 so the action is **Review results**. For a new V1 upgrade, a ready assessment
 offers **Review upgrade** instead. Do not repeat an upgrade just to match this image.*
 
@@ -96,8 +99,8 @@ attempts, and table failures remain visible. Successful historical attempts appe
 inside the version API trace and are not evidence of current acceptance. Legacy V1 uses a neutral
 result surface and amber version badge, not a migration-success signal.
 Use collapsed API trace disclosures for diagnostics.
-Screenshots on this page show the earlier-release styling; the underlying
-operations and evidence distinctions remain the same.
+The synthetic screenshots illustrate these evidence distinctions without
+submitting an assessment.
 Steps remain freely browsable; neither navigation nor API receipt records human
 review. The stepper summarizes the three API checkpoints and the automatic
 technical outcome. Operational records do not block or change that outcome.

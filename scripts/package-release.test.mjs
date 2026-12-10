@@ -13,7 +13,7 @@ test('distribution excludes local state, credentials, builds, and agent tooling'
     '.npmrc', '.env', '.agents/skills/rayfin/SKILL.md',
     'rayfin/.deployments.json', 'rayfin/.env', 'packages/frontend/.env.local',
     'packages/functions/local.settings.json', 'packages/functions/deploymentdata.json',
-    'packages/frontend/dist/index.html', 'node_modules/pkg/index.js',
+    'packages/frontend/dist/index.html', 'packages/frontend/dist-performance/index.html', 'node_modules/pkg/index.js',
     '.github/workflows/release.yml', 'rayfin/.validation.json',
   ]) assert.equal(releaseFile(filename), false, filename);
   for (const filename of [

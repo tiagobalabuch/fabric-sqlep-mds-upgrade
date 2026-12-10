@@ -16,7 +16,7 @@ const rootFiles = new Set([
 
 export function releaseFile(filename) {
   const parts = filename.split('/');
-  if (parts.some((part) => part.startsWith('.') || ['node_modules', 'dist', 'coverage'].includes(part))) {
+  if (parts.some((part) => part.startsWith('.') || ['node_modules', 'dist', 'dist-performance', 'coverage'].includes(part))) {
     return filename === '.gitignore';
   }
   if (/\.(?:local|log|tsbuildinfo)$/.test(filename) ||

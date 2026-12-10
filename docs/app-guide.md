@@ -56,6 +56,12 @@ navigation only scrolls when necessary to reveal an off-screen tab. Direct
 remediation links and full-guide contents still reveal and focus their targets.
 Illustrations are not live observations or migration evidence.
 
+![Current focused migration guide showing Check version selected and three other step tabs](images/migration-guide.png)
+
+*Current focused guide in the app shell, shown with synthetic context.
+Step selection displays guidance; it does not
+run a version check, preflight, or upgrade.*
+
 The live migration workflow also displays only its selected step. Navigation
 selection is separate from evidence-confirmed checkmarks. API traces start
 collapsed with a short route and last-observation summary; expand them for
@@ -113,12 +119,38 @@ understand the limits of saved evidence.
 [Maintenance](maintenance.md): rediscover changes and safely remove app records
 without deleting Fabric resources.
 
-## Screenshots
+## Screenshots and video
 
-This guide follows the four-step workflow in **2026.11.30**. Screenshots appear
-beside the relevant instructions on the topic pages. They show different
-endpoints and saved observations, not one continuous migration. Your names, IDs,
-counts, and timestamps will differ; do not copy example IDs into your own migration.
+The four-step workflow continues in **2026.12.07-r1**. All 12 documentation
+screenshots were recaptured on 2026-12-10 from the current app shell and views in
+an isolated local preview with generated saved states. This includes discovery,
+unchecked version, ready/blocked preflight, upgrade review, completed results,
+inventory, inspection, history, evidence and the focused guide.
+They are not captures of a signed-in hosted app. The synthetic-preview banner
+belongs to the capture tool, not the deployed application.
+
+[Watch or download the one-minute UI walkthrough](images/ui-walkthrough.webm)
+(WebM, silent, with on-screen captions; open in Edge or Chrome if your Markdown
+viewer does not play it).
+
+The tour covers:
+
+- Inventory summary counts describe saved observations, not migration completion.
+- Search and grouped/flat layouts change the view, not records.
+- Resource inspection opens saved information without starting Fabric requests.
+- Dark appearance changes presentation, not outcomes.
+- Discovery keeps a successful lookup distinct from an older partial scan.
+- Workflow examples show unchecked readiness, a blocker, upgrade review, and
+  completed results with 36 successful table outcomes. No operation is submitted.
+- Item history and its evidence panel show recorded activity, not live status.
+- Focused guide tabs explain version checks, preflight, upgrade safeguards and
+  result validation. They do not execute operations.
+
+Every screenshot now shows the current UI; none retains the older visual theme.
+Examples are not one continuous migration. Your names, IDs, counts and timestamps
+will differ; do not copy example IDs into your own migration. No real discovery,
+assessment, upgrade, authentication or shared persistence was exercised for the
+new media.
 
 ## Access and help
 

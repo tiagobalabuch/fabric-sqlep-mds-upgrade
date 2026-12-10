@@ -29,7 +29,7 @@ async function filesUnder(cwd, relative) {
   }
   const files = [];
   for (const entry of entries) {
-    if (entry.name.startsWith('.') || ['node_modules', 'dist', 'coverage'].includes(entry.name) ||
+    if (entry.name.startsWith('.') || ['node_modules', 'dist', 'dist-performance', 'coverage'].includes(entry.name) ||
         /\.(?:log|tsbuildinfo)$/.test(entry.name) ||
         ['local.settings.json', 'deploymentdata.json'].includes(entry.name)) continue;
     const name = `${relative}/${entry.name}`;

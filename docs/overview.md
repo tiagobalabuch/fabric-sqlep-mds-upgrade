@@ -23,8 +23,10 @@ requires the same preview and explicit start action.
 
 ![Migration overview showing Legacy V1, New V2, and unconfirmed-version cards above a grouped endpoint inventory](images/migration-overview.png)
 
-*This earlier-release screenshot illustrates the data and controls; the current
-navy/teal styling and selection-action placement differ.*
+*Current app UI, captured with generated saved states on 2026-12-10: four
+endpoints across two workspaces, with two V1, one V2 and one unchecked version.
+The examples include ready, blocked and completed states; none is a real
+migration observation. Backend access and writes are blocked in this preview.*
 
 *Use a summary card or the filters to narrow the list. The **New V2** card
 counts confirmed endpoint versions; the **Migration complete** badge on an
@@ -119,5 +121,19 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
 If an expected item is missing, check filters and discovery findings.
 Personal workspaces and `StagingLakehouseForDataflows` endpoints are excluded.
 Discovery alone does not establish an endpoint's sync version.
+
+## Saved resource information
+
+![Saved workspace information panel with synthetic capacity, domain, identifiers and related endpoints](images/resource-inspector.png)
+
+*The current inspector component with generated data. The panel describes saved
+inventory, not live monitoring. Opening it does not start discovery or a check.*
+
+## Dark appearance
+
+![The same four-endpoint synthetic inventory in dark appearance with unchanged version counts](images/inventory-dark.png)
+
+*The same fixture in dark appearance, selected through the actual **Theme
+settings** menu in the app header. This changes presentation, not saved outcomes.*
 
 [Previous: Discovery](discovery.md) | [Next: Version and preflight](version-preflight.md)

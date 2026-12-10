@@ -37,6 +37,16 @@ the saved record before continuing. Avoid editing one record in multiple tabs.
 History is supporting evidence, **not an immutable audit log** or proof that an
 operation is still running. Never store credentials, tokens, or confidential raw responses.
 
+![Current item-history timeline with search, outcome filters, export scope and generated activities grouped by UTC date](images/item-history.png)
+
+*Three generated activities for the synthetic completed endpoint, shown in the
+current app's Item history tab. Saved events are not live operation monitoring.*
+
+![Current evidence panel with expanded request and trace details for a generated version-check activity](images/history-evidence.png)
+
+*Generated evidence only; no Fabric request occurred. Opening evidence or its
+trace disclosure does not repeat the recorded operation.*
+
 Item-history JSON retains `schemaVersion: 1` and the existing `scope`, item,
 counts, activities, and original saved-entry fields. The additive top-level
 `criteria` object explicitly records `category`, `search`, `outcome`, `order`,

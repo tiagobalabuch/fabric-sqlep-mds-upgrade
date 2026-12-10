@@ -388,6 +388,8 @@ test('release fingerprints allow template names, redirects and CRLF but detect s
   await recordValidation(h.options.cwd, await sourceFingerprint(h.options.cwd));
   await writeFile(path.join(h.options.cwd, validationFile),
     await readFile(path.join(h.options.cwd, localValidationFile)));
+  await mkdir(path.join(h.options.cwd, 'packages', 'frontend', 'dist-performance'), { recursive: true });
+  await writeFile(path.join(h.options.cwd, 'packages', 'frontend', 'dist-performance', 'index.html'), 'synthetic build output');
   await writeFile(path.join(h.options.cwd, 'package.json'), '{"name":"customer-app","version":"0.0.0"}');
   await writeFile(path.join(h.options.cwd, 'packages', 'source.ts'), 'export const original = true;\r\n');
   await writeFile(path.join(h.options.cwd, 'rayfin', 'rayfin.yml'),
