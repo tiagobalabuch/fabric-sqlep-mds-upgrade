@@ -7,6 +7,7 @@ import type { InventoryEndpoint } from '@/lib/inventory';
 import type { DiscoveryController } from '@/hooks/use-persistent-discovery';
 import { Identifier, MetadataProperty, RelativeTime } from './MetadataPresentation';
 import type { InventoryRemovalTarget } from '@/services/discovery-store';
+import { ResourceLink } from './ResourceInspector';
 
 export function ItemOverview({ plan, records, discovery, checking, onCheckVersion, item, onRecord, onEndpoint, onWorkspace, onDiscoveryRun, busy = false, onRemove, removalBlocked }: {
   plan: MigrationPlan; record?: MigrationRecord; item?: WorkspaceInventory;
@@ -30,17 +31,15 @@ export function ItemOverview({ plan, records, discovery, checking, onCheckVersio
       <div className="resource-details-grid mt-500">
       <section aria-label="Workspace and item identifiers" className="min-w-0">
         <dl className="metadata-properties">
-          <MetadataProperty label="Workspace"><span className="inline-flex max-w-full flex-wrap items-center gap-100"><Folder aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" />{workspaceOnly && isGuid(workspaceId) ? <a className="inline-flex min-h-control max-w-full items-center gap-100 rounded-lg text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring" aria-label={`Open ${item?.workspace.displayName || plan.name} workspace in Fabric`} title="Open workspace in Fabric" href={`https://app.fabric.microsoft.com/groups/${workspaceId}/list`} target="_blank" rel="noreferrer"><span className="min-w-0 break-words">{item?.workspace.displayName || plan.name}</span><ArrowUpRight aria-hidden="true" className="icon-size-200 shrink-0" /></a> : workspaceOnly ? item?.workspace.displayName || plan.name : item
-              ? <button className="min-h-control text-left text-primary hover:underline" disabled={busy} onClick={onWorkspace}>{item.workspace.displayName}</button>
-              : plan.workspaceName || 'Not resolved yet'}
-            {!workspaceOnly && isGuid(workspaceId) && <a aria-label={`Open ${item?.workspace.displayName || 'workspace'} workspace in Fabric`} title="Open workspace in Fabric" className="inline-flex min-h-control items-center rounded-lg px-100 text-primary hover:bg-accent" href={`https://app.fabric.microsoft.com/groups/${workspaceId}/list`} target="_blank" rel="noreferrer"><ArrowUpRight aria-hidden="true" className="icon-size-200" /></a>}
+          <MetadataProperty label="Workspace"><span className="inline-flex max-w-full flex-wrap items-center gap-100"><Folder aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" /><ResourceLink resource={{ kind: 'workspace', id: workspaceId, label: item?.workspace.displayName || (workspaceOnly ? plan.name : plan.workspaceName) || 'Name unavailable' }}>{item?.workspace.displayName || (workspaceOnly ? plan.name : plan.workspaceName) || 'Not resolved yet'}</ResourceLink>
+            {isGuid(workspaceId) && <a aria-label={`Open ${item?.workspace.displayName || 'workspace'} workspace in Fabric`} title="Open workspace in Fabric" className="inline-flex min-h-control items-center rounded-lg px-100 text-primary hover:bg-accent" href={`https://app.fabric.microsoft.com/groups/${workspaceId}/list`} target="_blank" rel="noreferrer"><ArrowUpRight aria-hidden="true" className="icon-size-200" /></a>}
           </span></MetadataProperty>
           {workspaceId && <MetadataProperty label="Workspace ID"><Identifier full label="workspace ID" value={workspaceId} /></MetadataProperty>}
           {!workspaceOnly && <MetadataProperty label="SQL endpoint ID">{plan.endpointId ? <Identifier full label="endpoint ID" value={plan.endpointId} /> : 'Not resolved yet'}</MetadataProperty>}
           {workspaceOnly && item?.workspace.type && item.workspace.type !== 'Workspace' && <MetadataProperty label="Workspace type">{item.workspace.type}</MetadataProperty>}
           {(workspaceOnly ? item?.workspace.description : endpoint?.description) && <MetadataProperty label="Description">{workspaceOnly ? item?.workspace.description : endpoint?.description}</MetadataProperty>}
-          <MetadataProperty label="Domain">{item?.domain && !item.domainError
-            ? <><div className="flex min-w-0"><DomainBadge item={item} /></div>{item.domain.description && <p className="mt-100 text-200 text-muted-foreground">{item.domain.description}</p>}</>
+          <MetadataProperty label="Domain">{item?.workspace.domainId
+            ? <div className="flex min-w-0"><DomainBadge item={item} /></div>
             : <span className={`text-200 ${item?.domainError || item?.workspace.domainId ? 'text-warning' : 'text-muted-foreground'}`}>{item?.domainError ? 'Domain lookup unavailable'
               : item?.workspace.domainId === null ? 'No domain assigned'
               : item?.workspace.domainId ? 'Domain name not resolved' : 'Not reported by discovery'}</span>}</MetadataProperty>

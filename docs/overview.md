@@ -61,8 +61,20 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   Active-filter chips let you clear one scope without resetting the others.
 - The **Workspace** filter lists each workspace ID once, even when multiple
   saved registrations target it. Filtering does not merge or delete those records.
-- Select an endpoint to open its migration workflow. For workspace details,
-  open the workspace's **...** menu and select **View workspace details**.
+- Select an endpoint to open its migration workflow. Workspace, capacity and
+  domain names open a contextual information panel instead of navigating or
+  silently filtering. Desktop inspection keeps the list usable; mobile uses a
+  full-screen sheet. Related resources share one panel with **Back**, **Close**
+  and Escape support.
+- Inspector fields and related counts describe saved, loaded inventory, not live
+  health or tenant-wide totals. Unresolved metadata, incomplete inventory and
+  last-known observations remain explicit. Use **Filter inventory** to apply a
+  resource scope deliberately, **Open full details** for the workspace page, or
+  the separate **Open in Fabric** link for the external service. Saved workspace
+  history and source-run links appear where available. Opening information does
+  not register, check or collect anything.
+- For the existing workspace navigation action, open its **...** menu and select
+  **View workspace details**.
   The rounded-square control at the far right expands or collapses its endpoint list. Use
   **By workspace | Flat list** to change the layout without clearing filters.
 - Each endpoint's far-right rounded-square chevron independently reveals saved identifiers and version
@@ -91,7 +103,10 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   status pills remain the source of that information.
 - Collapsed workspace headers align endpoint-check summaries with **Sync status**.
   Their counts cover matching endpoints across pages; **+** indicates incomplete
-  inventory. Capacity, provenance, and optional domain appear as secondary context.
+  inventory. Capacity and optional domain names are secondary inspection links;
+  provenance and normal capacity state are available in the inspector rather
+  than repeated across every grouped header. Unavailable or abnormal capacity
+  states remain visible.
   Counted status pills keep failures, unavailable checks, follow-up, running work,
   required upgrades, validation pending, unchecked endpoints, and verified completion
   distinct. A saved V2 version alone is not migration completion.

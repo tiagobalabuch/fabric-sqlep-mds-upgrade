@@ -245,7 +245,7 @@ function ConfirmUpgrade({ plan, blocked, onCancel, onConfirm }: {
     </label>
     <div className="mt-400 flex flex-wrap justify-end gap-200">
       <button ref={cancel} className="min-h-control rounded-lg border border-border px-300 py-200 text-200 hover:bg-accent" onClick={onCancel}>Cancel</button>
-      <button className="min-h-control rounded-lg bg-primary px-300 py-200 text-200 font-semibold text-primary-foreground disabled:opacity-50"
+      <button className="min-h-control rounded-lg bg-foreground px-300 py-200 text-200 font-semibold text-background enabled:hover:bg-foreground/90 focus-visible:outline-2 focus-visible:outline-ring disabled:bg-muted disabled:text-muted-foreground"
         disabled={!approved || blocked} onClick={onConfirm}>Start upgrade</button>
     </div>
   </dialog>;

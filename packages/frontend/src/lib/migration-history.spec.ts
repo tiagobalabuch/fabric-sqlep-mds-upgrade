@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AssessmentAttempt } from '@rayfin-app/shared';
 import { defaultHistoryCriteria, groupHistoryActivities, historyActivities, historyEvidence, historyEvidenceText, matchesHistoryFilter, parseAssessmentEvidence, selectHistoryActivities } from './migration-history';
-import type { MigrationEvent } from './migration';
+import { initialPlan, recordPreflightRecovery, type MigrationEvent } from './migration';
 
 const workspaceId = '00000000-0000-0000-0000-000000000001';
 const endpointId = '00000000-0000-0000-0000-000000000002';
@@ -19,6 +19,29 @@ function pair(): MigrationEvent[] {
 }
 
 describe('recorded migration history', () => {
+  it('keeps operator recovery separate from API outcomes and retains its exact original attempt in exports', () => {
+    const original = { ...attempt, kind: 'preflight' as const };
+    const { recovery } = recordPreflightRecovery({ ...initialPlan, workspaceId, endpointId, preflightAttempt: original }, original,
+      { action: 'close', operationId: '', note: 'Investigated original request; no cancellation or success was verified.', confirmed: true },
+      'recovery-operator', '2026-11-16T19:00:00Z');
+    const events: MigrationEvent[] = [
+      { at, action: 'Preflight assessment: Unknown', detail: 'Original unknown response.',
+        assessment: { correlationId, phase: 'result', attempt: original } },
+      { at: recovery.recordedAt, action: 'Unresolved preflight closed by operator', detail: recovery.note, preflightRecovery: recovery },
+    ];
+    const items = historyActivities(events);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ category: 'preflight', needsAttention: true });
+    expect(items[0].state).toBeUndefined();
+    expect(items[0].summary).toContain('original Fabric outcome remains unknown');
+    expect(items[1].state).toBe('Unknown');
+    const exported = historyEvidence({ name: 'Recovery endpoint', kind: 'endpoint', workspaceId, endpointId }, items, 'all', 'all');
+    expect(exported.activities[0].savedEntries[0].preflightRecovery).toEqual(recovery);
+    expect(historyEvidenceText(exported)).toContain('recovery-operator');
+    expect(historyEvidenceText(exported)).toContain(original.message);
+    expect(selectHistoryActivities(items, { ...defaultHistoryCriteria, search: 'recovery-operator' })).toHaveLength(1);
+  });
+
   it('pairs only explicit correlation while preserving both original entries and their full target', () => {
     const events = pair();
     const [item] = historyActivities(events);

@@ -1,7 +1,81 @@
 import { describe, expect, it } from 'vitest';
-import { automaticAssessment, canRegister, endpointStatus, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, reconcileTables, recordOperatorValidation, technicalMigrationState, validationState, type MigrationPlan } from './migration';
+import { assessmentNeedsTracking, automaticAssessment, canRecoverPreflight, canRegister, closedPreflightRecovery, endpointStatus, initialPlan, migrationGates, migrationStatus, newTable, parseNotebookDiscovery, parsePlan, parsePreflightRecovery, reconcileTables, recordOperatorValidation, recordPreflightRecovery, technicalMigrationState, validationState, type MigrationPlan } from './migration';
 
 const now = Date.parse('2026-11-13T20:00:00Z');
+
+describe('legacy preflight recovery evidence', () => {
+  const at = '2026-11-13T18:00:00Z', recoveredAt = '2026-11-13T19:00:00Z';
+  const operationId = '00000000-0000-0000-0000-000000000005';
+  function unresolved(): MigrationPlan {
+    const workspaceId = '00000000-0000-0000-0000-000000000003', endpointId = '00000000-0000-0000-0000-000000000001';
+    return { ...initialPlan, name: 'Recovery endpoint', workspaceId, endpointId, readinessRequestedAt: at,
+      preflightAttempt: { kind: 'preflight', workspaceId, endpointId, requestedAt: at, observedAt: at, state: 'Unknown',
+        httpStatus: null, requestId: null, operationId: null, retryAfterSeconds: null, message: 'Original outcome unknown.' } };
+  }
+  const input = { action: 'close' as const, operationId: '', note: 'Investigated the original request and addressed the owner token error.', confirmed: true };
+
+  it('closes only the exact unknown preflight while preserving its outcome and disabling automatic follow-on submission', () => {
+    const original = unresolved();
+    const { plan, recovery } = recordPreflightRecovery(original, original.preflightAttempt!, input, 'operator', recoveredAt);
+    expect(plan.preflightAttempt).toEqual(original.preflightAttempt);
+    expect(recovery).toMatchObject({ action: 'close', attempt: original.preflightAttempt, recordedBy: 'operator', recordedAt: recoveredAt, confirmed: true });
+    expect(assessmentNeedsTracking(original, 'preflight')).toBe(false);
+    expect(assessmentNeedsTracking(plan, 'preflight')).toBe(false);
+    expect(canRecoverPreflight(plan)).toBe(false);
+    expect(migrationGates(plan, now)[1]).toBe(false);
+    expect(automaticAssessment(plan)).toBeUndefined();
+    expect(parsePlan(JSON.stringify(plan))).toEqual(plan);
+    expect(closedPreflightRecovery({ ...plan, endpointId: operationId })).toBeUndefined();
+    for (const change of [{ observedAt: recoveredAt }, { operationId }, { message: 'A different request trace.' }]) {
+      expect(closedPreflightRecovery({ ...plan, preflightAttempt: { ...original.preflightAttempt!, ...change } })).toBeUndefined();
+    }
+  });
+
+  it('attaches an operator-confirmed original reference without fabricating a pending or successful observation', () => {
+    const original = unresolved();
+    const { plan, recovery } = recordPreflightRecovery(original, original.preflightAttempt!,
+      { ...input, action: 'track', operationId: operationId.toUpperCase() }, 'operator', recoveredAt);
+    expect(plan.preflightAttempt).toEqual({ ...original.preflightAttempt, operationId });
+    expect(recovery.attempt).toEqual(original.preflightAttempt);
+    expect(recovery.operationId).toBe(operationId);
+    expect(plan.preflightAttempt?.state).toBe('Unknown');
+    expect(assessmentNeedsTracking(plan, 'preflight')).toBe(true);
+    expect(automaticAssessment(plan)).toBeUndefined();
+    expect(closedPreflightRecovery(plan)).toBeUndefined();
+  });
+
+  it('rejects stale attempts and never bypasses pending, uncertain or active upgrade protection', () => {
+    const original = unresolved();
+    expect(() => recordPreflightRecovery(original, { ...original.preflightAttempt!, observedAt: recoveredAt }, input, 'operator', recoveredAt)).toThrow('changed');
+    for (const state of ['Pending', 'Unknown', 'Unmapped'] as const) {
+      const plan = { ...original, upgradeAttempt: { ...original.preflightAttempt!, kind: 'upgrade' as const, state,
+        operationId: state === 'Pending' ? operationId : null } };
+      expect(canRecoverPreflight(plan)).toBe(false);
+      expect(() => recordPreflightRecovery(plan, original.preflightAttempt!, input, 'operator', recoveredAt)).toThrow('cannot be recovered');
+      expect(assessmentNeedsTracking(plan, 'upgrade')).toBe(true);
+    }
+    for (const operation of ['Running', 'Unknown'] as const) expect(canRecoverPreflight({ ...original, operation })).toBe(false);
+    expect(canRecoverPreflight({ ...original, migrationStatusResult: { syncArchitectureVersion: 'V1',
+      itemMigrationDirection: 'MigratingToV2', tableFailures: [], lastMigrationAttempt: null } })).toBe(false);
+    expect(canRecoverPreflight({ ...original, preflightAttempt: { ...original.preflightAttempt!, operationId } })).toBe(false);
+    const closed = recordPreflightRecovery(original, original.preflightAttempt!, input, 'operator', recoveredAt).plan;
+    expect(assessmentNeedsTracking({ ...closed, upgradeAttempt: { ...original.preflightAttempt!, kind: 'upgrade' } }, 'upgrade')).toBe(true);
+  });
+
+  it('requires bounded notes, an authenticated operator, an acknowledgement and a valid original operation reference', () => {
+    const original = unresolved();
+    for (const change of [
+      { note: ' ' }, { note: 'x'.repeat(1001) }, { confirmed: false }, { operationId },
+      { action: 'track' as const, operationId: 'not-an-id' },
+    ]) expect(() => recordPreflightRecovery(original, original.preflightAttempt!, { ...input, ...change }, 'operator', recoveredAt)).toThrow();
+    expect(() => recordPreflightRecovery(original, original.preflightAttempt!, input, '', recoveredAt)).toThrow();
+    const { plan, recovery } = recordPreflightRecovery(original, original.preflightAttempt!, input, 'operator', recoveredAt);
+    expect(() => parsePreflightRecovery({ ...recovery, attempt: { ...recovery.attempt, kind: 'upgrade' } })).toThrow();
+    expect(() => parsePlan(JSON.stringify({ ...plan, preflightRecoveries: [recovery, recovery] }))).toThrow('Duplicate');
+    expect(() => parsePlan(JSON.stringify({ ...plan, preflightRecoveries: [{ ...recovery,
+      attempt: { ...recovery.attempt, endpointId: operationId } }] }))).toThrow('mismatched');
+  });
+});
 
 function complete(): MigrationPlan {
   return {

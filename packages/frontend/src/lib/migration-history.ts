@@ -1,5 +1,5 @@
 import { assertAssessmentAttempt, type AssessmentState } from '@rayfin-app/shared';
-import { isGuid, type AssessmentEventEvidence, type MigrationEvent } from './migration';
+import { isGuid, parsePreflightRecovery, type AssessmentEventEvidence, type MigrationEvent } from './migration';
 
 export const historyDisclaimer = 'User-recorded migration evidence, not an immutable platform audit log. Review saved text before sharing.';
 export type HistoryFilter = 'all' | 'attention' | 'version' | 'preflight' | 'upgrade' | 'milestone';
@@ -58,6 +58,7 @@ export function parseAssessmentEvidence(value: unknown): AssessmentEventEvidence
 }
 
 function category(event: MigrationEvent): HistoryActivity['category'] {
+  if (event.preflightRecovery) return 'preflight';
   if (event.assessment) return event.assessment.attempt.kind;
   if (/^Version (API check requested|check: )/.test(event.action)) return 'version';
   if (/^Preflight (API assessment requested|assessment: )/.test(event.action)) return 'preflight';
@@ -86,7 +87,10 @@ function activity(entries: HistoryActivity['entries'], correlationIssue: boolean
   const state = requestOnly ? undefined : recordedState(last);
   const codes = [...new Set([...last.detail.matchAll(/\bHTTP\s+([1-5]\d{2})\b/g)].map(match => Number(match[1])))];
   const httpStatus = last.assessment ? last.assessment.attempt.httpStatus ?? undefined : codes.length === 1 ? codes[0] : undefined;
-  const summary = requestOnly ? 'A request was recorded, but no correlated outcome is recorded. This does not prove an operation is running.'
+  const summary = last.preflightRecovery ? last.preflightRecovery.action === 'close'
+    ? 'An operator closed an untrackable preflight. Its original Fabric outcome remains unknown; no cancellation or success was verified.'
+    : 'An operator associated an operation ID with the original preflight. This association is operator-confirmed, not API-verified; check progress using GET.'
+    : requestOnly ? 'A request was recorded, but no correlated outcome is recorded. This does not prove an operation is running.'
     : state === 'Unavailable' ? 'This API may not be available. The recorded check did not establish a verified result.'
     : state === 'Unknown' ? 'The recorded outcome is uncertain. Investigate before submitting another assessment.'
     : state === 'Unmapped' ? 'The recorded response could not be verified against the configured mapping.'
@@ -102,7 +106,7 @@ function activity(entries: HistoryActivity['entries'], correlationIssue: boolean
     : 'Saved evidence is available in the details below.';
   return { id: `entry-${entries[0].index}`, at: last.at, title: requestOnly ? `${kind === 'preflight' ? 'Preflight' : kind === 'version' ? 'Version check' : kind === 'upgrade' ? 'Upgrade' : 'Assessment'} request recorded` : last.action,
     summary, category: kind, state, httpStatus, requestOnly, correlationIssue, entries,
-    needsAttention: kind === 'upgrade' || correlationIssue || requestOnly || ['Unavailable', 'Unknown', 'Unmapped', 'Failed'].includes(state || '') };
+    needsAttention: Boolean(last.preflightRecovery) || kind === 'upgrade' || correlationIssue || requestOnly || ['Unavailable', 'Unknown', 'Unmapped', 'Failed'].includes(state || '') };
 }
 
 export function historyActivities(events: MigrationEvent[]): HistoryActivity[] {
@@ -150,7 +154,8 @@ export function selectHistoryActivities(activities: HistoryActivity[], criteria:
       return [event.action, event.detail, ...(evidence ? [
         evidence.correlationId, evidence.attempt.workspaceId, evidence.attempt.endpointId,
         evidence.attempt.requestId, evidence.attempt.operationId, evidence.attempt.message,
-      ] : [])];
+      ] : []), ...(event.preflightRecovery ? [event.preflightRecovery.recordedBy, event.preflightRecovery.note,
+        event.preflightRecovery.operationId, event.preflightRecovery.attempt.message] : [])];
     });
     return [item.title, item.summary, ...recorded].some(value => value?.toLowerCase().includes(search));
   }).sort((a, b) => {
@@ -186,6 +191,7 @@ export function historyEvidence(context: HistoryContext, activities: HistoryActi
       savedEntries: item.entries.map(({ index, event }) => ({
         sourceIndex: index, at: event.at, action: event.action, detail: event.detail,
         ...(event.assessment ? { assessment: parseAssessmentEvidence(event.assessment) } : {}),
+        ...(event.preflightRecovery ? { preflightRecovery: parsePreflightRecovery(event.preflightRecovery) } : {}),
       })),
     })),
   };
@@ -208,6 +214,13 @@ export function historyEvidenceText(evidence: ReturnType<typeof historyEvidence>
           `Requested: ${entry.assessment.attempt.requestedAt}; observed: ${entry.assessment.attempt.observedAt}`,
           `Request ID: ${entry.assessment.attempt.requestId || 'Not recorded'}; operation ID: ${entry.assessment.attempt.operationId || 'Not recorded'}`,
           `Recorded response: ${entry.assessment.attempt.message}`] : []),
+        ...(entry.preflightRecovery ? [
+          `Operator recovery: ${entry.preflightRecovery.action}; recorded by ${entry.preflightRecovery.recordedBy} at ${entry.preflightRecovery.recordedAt}`,
+          `Original preflight: ${entry.preflightRecovery.attempt.requestedAt}; outcome ${entry.preflightRecovery.attempt.state}`,
+          `Operator-supplied operation ID: ${entry.preflightRecovery.operationId || 'Not supplied'}`,
+          `Investigation note: ${entry.preflightRecovery.note}`,
+          `Original response: ${entry.preflightRecovery.attempt.message}`,
+        ] : []),
       ]),
     ]),
   ].join('\n');

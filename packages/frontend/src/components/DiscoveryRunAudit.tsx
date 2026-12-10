@@ -1,5 +1,5 @@
 import { useDeferredValue, useEffect, useMemo, useState, type ReactNode } from 'react';
-import { Activity, ArrowLeftRight, ListChecks, RefreshCw, Waypoints } from 'lucide-react';
+import { Activity, ArrowDownToLine, ArrowLeftRight, Building2, ChevronDown, CircleAlert, Database, FileDiff, Link2, ListChecks, ListFilter, RefreshCw, Save, UserRound, Waypoints, type LucideIcon } from 'lucide-react';
 import type { DiscoveryCoverage, DiscoveryRun } from '@rayfin-app/shared';
 import { listDiscoveryEventPage, loadDiscoveryAuditOverview, type ParsedDiscoveryEvent } from '@/services/discovery-audit';
 import type { WorkspaceInventory } from '@/services/fabric-discovery';
@@ -15,12 +15,17 @@ const views = [
   { id: 'changes', label: 'Inventory changes', icon: ArrowLeftRight },
 ] as const;
 type View = typeof views[number]['id'];
+type EventView = Exclude<View, 'overview'>;
+interface AuditPage { items: ParsedDiscoveryEvent[]; next?: string; error: string }
 const stageNames: Record<string, string> = { run: 'Run lifecycle', workspaces: 'List workspaces', endpoints: 'List SQL endpoints',
   capacities: 'Capacity enrichment', domains: 'Domain enrichment', inventory: 'Save inventory' };
+const returnedLabels: Record<string, string> = { workspaces: 'Workspaces returned', endpoints: 'Endpoints returned',
+  capacities: 'Capacities returned', domains: 'Domains returned' };
 
 export function DiscoveryRunAudit({ run, workspaces }: { run: DiscoveryRun; workspaces: WorkspaceInventory[] }) {
   const [view, setView] = useState<View>('overview');
-  const [attention, setAttention] = useState(true);
+  const [attention, setAttention] = useState(false);
+  const [keyEvents, setKeyEvents] = useState(true);
   const [stage, setStage] = useState('all');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
@@ -28,11 +33,17 @@ export function DiscoveryRunAudit({ run, workspaces }: { run: DiscoveryRun; work
   const [navigation, setNavigation] = useState<{ cursor?: string; previous: (string | undefined)[] }>({ previous: [] });
   const overviewKey = JSON.stringify([run.id, run.status, run.finishedAt, revision]);
   const [overview, setOverview] = useState<{ key: string; items: ParsedDiscoveryEvent[]; error: string }>({ key: '', items: [], error: '' });
-  const filter = useMemo(() => ({ runId: run.id, view, attention: view === 'api' && attention, stage, query: deferredQuery }),
-    [run.id, view, attention, stage, deferredQuery]);
+  const filter = useMemo(() => ({ runId: run.id, view, attention: view === 'api' && attention,
+    keyEvents: view === 'activity' && keyEvents, stage, query: deferredQuery }),
+    [run.id, view, attention, keyEvents, stage, deferredQuery]);
   const key = JSON.stringify([filter, navigation.cursor, overviewKey]);
   const [response, setResponse] = useState<{ key: string; items: ParsedDiscoveryEvent[]; next?: string; error: string }>({ key: '', items: [], error: '' });
-  const pending = response.key !== key;
+  const [samples, setSamples] = useState<{ key: string; pages: Partial<Record<EventView, AuditPage>> }>({ key: '', pages: {} });
+  const pages = samples.key === overviewKey ? samples.pages : {};
+  const baseline = view === 'overview' ? undefined : pages[view];
+  const unfiltered = stage === 'all' && !deferredQuery.trim() && !(view === 'api' && attention) && !(view === 'activity' && keyEvents);
+  const page = unfiltered && !navigation.cursor ? baseline : response.key === key ? response : undefined;
+  const pending = !page;
   const overviewPending = overview.key !== overviewKey;
   useEffect(() => {
     let active = true;
@@ -44,29 +55,51 @@ export function DiscoveryRunAudit({ run, workspaces }: { run: DiscoveryRun; work
     return () => { active = false; };
   }, [run.id, overviewKey]);
   useEffect(() => {
-    if (view === 'overview') return;
+    let active = true;
+    for (const target of ['activity', 'api', 'changes'] as const) {
+      listDiscoveryEventPage({ runId: run.id, view: target }).then(result => {
+        if (active) setSamples(current => ({ key: overviewKey, pages: { ...(current.key === overviewKey ? current.pages : {}),
+          [target]: { items: result.items, next: result.hasNextPage ? result.endCursor ?? undefined : undefined, error: '' } } }));
+      }).catch(cause => {
+        if (active) setSamples(current => ({ key: overviewKey, pages: { ...(current.key === overviewKey ? current.pages : {}),
+          [target]: { items: [], error: auditError(cause) } } }));
+      });
+    }
+    return () => { active = false; };
+  }, [run.id, overviewKey]);
+  useEffect(() => {
+    if (view === 'overview' || unfiltered && !navigation.cursor) return;
     let active = true;
     listDiscoveryEventPage(filter, navigation.cursor).then(result => {
       if (active) setResponse({ key, items: result.items, next: result.hasNextPage ? result.endCursor ?? undefined : undefined, error: '' });
     }).catch(cause => { if (active) setResponse({ key, items: [], error: auditError(cause) }); });
     return () => { active = false; };
-  }, [filter, key, navigation.cursor, view]);
+  }, [filter, key, navigation.cursor, view, unfiltered]);
   useEffect(() => {
-    if (!['Running', 'Queued'].includes(run.status) || overview.error || response.error) return;
+    if (!['Running', 'Queued'].includes(run.status) || overview.error || page?.error) return;
     const timer = setInterval(() => setRevision(value => value + 1), 5000);
     return () => clearInterval(timer);
-  }, [run.status, overview.error, response.error]);
-  const detailed = overview.items.some(event => ['started', 'resumed', 'collection-completed'].includes(event.action));
-  const newest = [...overview.items].reverse();
+  }, [run.status, overview.error, page?.error]);
+  const detailed = !overviewPending && !overview.error && overview.items.some(event => ['started', 'resumed', 'collection-completed'].includes(event.action));
+  const newest = overviewPending || overview.error ? [] : [...overview.items].reverse();
   const coverageEvent = newest.find(event => event.details.coverage);
   const saved = newest.find(event => event.action === 'inventory-saved');
-  const error = !overviewPending && overview.error || view !== 'overview' && !pending && response.error;
+  const error = view === 'overview' ? !overviewPending && overview.error : page?.error;
   function choose(next: View) { setView(next); setStage('all'); setQuery(''); setNavigation({ previous: [] }); }
-  const groups = new Map<string, ParsedDiscoveryEvent[]>();
-  for (const event of response.items) {
-    const groupKey = event.workspaceId || event.stage;
-    const group = groups.get(groupKey) ?? [];
-    group.push(event); groups.set(groupKey, group);
+  const active = ['Running', 'Queued'].includes(run.status);
+  const noRecords = baseline && !baseline.error && !baseline.items.length && !baseline.next;
+  const showFilters = !noRecords || Boolean(query || stage !== 'all' || attention && view === 'api');
+  function emptyMessage() {
+    if (page?.next) return 'No records on this page. Use Next to continue through saved history.';
+    if ((!unfiltered && !noRecords) || query.trim() || stage !== 'all' || navigation.cursor) return view === 'api' ? 'No recorded attempts match these filters.'
+      : view === 'changes' ? 'No recorded changes match these filters.' : 'No activity matches these filters.';
+    if (view === 'api') return active ? 'No API attempts have been recorded yet.'
+      : !overviewPending && !overview.error && !detailed ? 'Detailed API tracing is unavailable for this run.'
+        : 'No API attempts were recorded.';
+    if (view === 'changes') return active ? 'No inventory changes have been recorded yet.'
+      : !overviewPending && !overview.error && !detailed ? 'Detailed inventory-change history is unavailable for this run.'
+        : saved ? 'No resource changes recorded.' : 'No change events recorded; inventory save is unconfirmed.';
+    return 'No activity was recorded for this run.';
   }
   return <section aria-label={`Audit for discovery run ${run.id}`} className="space-y-300 rounded-xl border border-border bg-card p-300">
     <div className="flex flex-wrap items-center justify-between gap-200 border-b border-border pb-200">
@@ -87,38 +120,46 @@ export function DiscoveryRunAudit({ run, workspaces }: { run: DiscoveryRun; work
       </button>
     </div>
     {error && <p role="alert" className="text-warning">Could not load discovery audit. {error} Use Refresh audit to retry.</p>}
-    {overviewPending && <p role="status" className="text-metadata-foreground">Loading run audit...</p>}
-    {!overviewPending && !overview.error && !detailed && <p className="rounded-lg bg-muted p-300 text-metadata-foreground">
-      {run.status === 'Queued' ? 'Detailed API tracing begins when this queued run starts.' : 'Detailed API tracing was not collected for this run.'}
-      {' '}Saved summary counts and any later lifecycle actions remain available.
-    </p>}
+    {overviewPending && view === 'overview' && <p role="status" className="text-metadata-foreground">Loading run audit...</p>}
     <div role="tabpanel" id={`audit-panel-${run.id}`} aria-labelledby={`audit-${run.id}-${view}`} tabIndex={0} className="min-w-0 focus-visible:outline-2 focus-visible:outline-ring">
       {view === 'overview' ? <div className="space-y-400">
-        <dl className="grid gap-300 sm:grid-cols-2 lg:grid-cols-3">
-          <Property label="Started by (saved initiator)"><Identifier label="discovery initiator ID" value={run.owner_id} /></Property>
-          <Property label="Fabric API identity">App item owner, not the viewer</Property>
-          <Property label="Inventory persistence">{saved ? <span className="text-success">Recorded saved · {utc(saved.at)}</span>
-            : detailed ? 'No successful save event recorded. Review activity before retrying.' : 'Detailed save audit unavailable; see the saved run summary.'}</Property>
-          <Property label="Queued">{utc(run.queuedAt)}</Property>
-          <Property label="Started">{utc(run.startedAt)}</Property>
-          <Property label="Finished">{utc(run.finishedAt)}</Property>
+        <dl className="grid gap-300 sm:grid-cols-2 lg:grid-cols-4">
           <Property label="Observed run duration">{duration(run.startedAt, run.finishedAt)}</Property>
           <Property label="Workspaces checked">{run.scannedWorkspaces} / {run.totalWorkspaces}</Property>
-          <Property label="Saved run scope">{run.workspaceCount} workspaces · {run.endpointCount} endpoints</Property>
+          <Property label="Included inventory">{run.workspaceCount} workspace{run.workspaceCount === 1 ? '' : 's'} · {run.endpointCount} endpoint{run.endpointCount === 1 ? '' : 's'}</Property>
+          <Property label="Inventory save">{overviewPending ? 'Checking saved audit...' : overview.error ? 'Save audit could not be loaded.'
+            : saved ? <span className="text-success">Confirmed</span>
+              : detailed ? <span className="text-warning">Unconfirmed</span> : 'Audit unavailable'}</Property>
         </dl>
-        {coverageEvent?.details.coverage && <section aria-label="Discovery coverage" className="space-y-200 border-t border-border pt-300">
-          <h4 className="font-semibold">Coverage and exclusions</h4>
-          <p className="text-metadata-foreground">Last collected {utc(coverageEvent.at)}. Unique resource counts, not HTTP request counts.</p>
+        {coverageEvent?.details.coverage && <details aria-label="Discovery coverage" className="border-t border-border pt-200">
+          <summary className="flex min-h-control cursor-pointer list-none flex-wrap items-center justify-between gap-200 text-primary focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <span className="flex items-center gap-200"><ChevronDown aria-hidden="true" className="disclosure-chevron icon-size-200" />Collection breakdown</span>
+            <time dateTime={coverageEvent.at} className="text-200 text-metadata-foreground">{utc(coverageEvent.at)}</time>
+          </summary>
           <Coverage coverage={coverageEvent.details.coverage} />
-          <p className="text-metadata-foreground">Empty and staging-only workspaces are omitted from environment inventory. Explicit workspace lookups can retain empty workspaces.
-            Workspaces with returned endpoints can also have an incomplete scan.</p>
-        </section>}
-        {detailed && !coverageEvent && <p className="text-warning">No completed collection coverage was recorded. This run may be queued, active, interrupted, or failed.</p>}
+        </details>}
+        {!overviewPending && !overview.error && detailed && !coverageEvent && <p className="text-warning">Completed collection coverage not recorded.</p>}
+        {!overviewPending && !overview.error && !detailed && <p className="text-metadata-foreground">Detailed collection audit is unavailable for this run.</p>}
+        <details className="border-t border-border pt-200"><summary className="min-h-control cursor-pointer text-primary">Technical run details</summary>
+          <dl className="grid gap-300 py-200 sm:grid-cols-2">
+            <Property label="Run ID"><Identifier label="discovery run ID" value={run.id} /></Property>
+            <Property label="Initiated by"><Identifier label="discovery initiator ID" value={run.owner_id} /></Property>
+            <Property label="Fabric API identity">App owner</Property>
+            <Property label="Queued">{utc(run.queuedAt)}</Property><Property label="Started">{utc(run.startedAt)}</Property>
+            <Property label="Finished">{utc(run.finishedAt)}</Property>
+            {saved && <Property label="Save event recorded">{utc(saved.at)}</Property>}
+            {run.message && <Property label="Saved outcome message">{run.message}</Property>}
+          </dl>
+        </details>
       </div> : <div className="space-y-300">
-        <div className="flex flex-wrap items-end gap-200">
+        {showFilters && <div className="flex flex-wrap items-end gap-200">
           {view === 'api' && <label className="grid gap-100">Show<select aria-label="API attempt filter" className={control} value={attention ? 'attention' : 'all'}
             onChange={event => { setAttention(event.target.value === 'attention'); setNavigation({ previous: [] }); }}>
-            <option value="attention">Failures, retries and unconfirmed</option><option value="all">All API attempts</option>
+            <option value="all">All recorded attempts</option><option value="attention">Needs attention</option>
+          </select></label>}
+          {view === 'activity' && <label className="grid gap-100">Show<select aria-label="Activity event filter" className={control} value={keyEvents ? 'key' : 'all'}
+            onChange={event => { setKeyEvents(event.target.value === 'key'); setNavigation({ previous: [] }); }}>
+            <option value="all">All recorded activity</option><option value="key">Key events</option>
           </select></label>}
           {view !== 'changes' && <label className="grid gap-100">Stage<select aria-label="Audit stage" className={control} value={stage} onChange={event => {
             setStage(event.target.value); setNavigation({ previous: [] });
@@ -126,60 +167,56 @@ export function DiscoveryRunAudit({ run, workspaces }: { run: DiscoveryRun; work
               .map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>}
           <label className="grid min-w-0 flex-1 gap-100">Search<input aria-label="Search run audit" className={control} value={query} maxLength={200} placeholder="Resource, error, request ID or correlation ID"
             onChange={event => { setQuery(event.target.value); setNavigation({ previous: [] }); }} /></label>
-        </div>
-        {view === 'api' && <p className="text-metadata-foreground">Actual server-observed HTTP attempts, grouped on this page by workspace or shared metadata stage.
-          Successful HTTP responses do not prove complete inventory or successful persistence.</p>}
-        {view === 'changes' && <p className="text-metadata-foreground">Changes to saved observations, not proof of resource creation or deletion in Fabric.
-          Incomplete scans retain previous endpoint observations.</p>}
+        </div>}
         {pending && <p role="status" className="text-metadata-foreground">Loading audit events...</p>}
-        {!pending && !response.error && !response.items.length && <p className="rounded-lg bg-muted p-300 text-metadata-foreground">
-          {view === 'api' && attention ? 'No failed, retried or unconfirmed attempts match this page filter. Select All API attempts to review successful responses.'
-            : view === 'changes' ? 'No inventory changes were recorded for these filters. Check collection and save activity before concluding there were no changes.'
-              : 'No activity matches these filters.'}
-        </p>}
-        {!pending && !response.error && (view === 'api' ? [...groups].map(([groupKey, events]) => {
-          const workspace = workspaces.find(item => item.workspace.id === groupKey);
-          const name = workspace?.workspace.displayName || stageNames[groupKey] || 'Workspace endpoint discovery';
-          return <section key={groupKey} aria-label={`API calls: ${name}`} className="space-y-200 rounded-lg border border-border p-300">
-            <div className="flex flex-wrap items-center justify-between gap-200"><h4 className="font-semibold">{name}</h4>
-              {events[0].workspaceId && <Identifier label="API workspace ID" value={events[0].workspaceId} />}</div>
-            {events.map(event => <ApiAttempt key={event.id} event={event} />)}
-          </section>;
-        }) : <ol aria-label={view === 'changes' ? 'Recorded inventory changes' : 'Discovery activity timeline'} className="space-y-300 border-l border-border pl-300">
-          {response.items.map(event => <li key={event.id} className="space-y-100 rounded-lg bg-muted/40 p-300">
-            <div className="flex flex-wrap items-center gap-200"><StatePill tone={tone(event)} compact>{event.kind === 'change' ? event.details.change : stageNames[event.stage]}</StatePill>
-              <span className="min-w-0 break-words font-medium">{event.title}</span><time dateTime={event.at} className="text-metadata-foreground">{utc(event.at)}</time></div>
-            <p className="text-metadata-foreground">{event.details.message}</p>
-            <EventDetails event={event} />
+        {!pending && !page.error && !page.items.length && <p className="py-200 text-metadata-foreground">{emptyMessage()}</p>}
+        {!pending && !page.error && <div>
+          {view === 'api' && page.items.length > 0 && <div aria-hidden="true" className="audit-api-heading gap-200 border-b border-border py-200 text-200 text-metadata-foreground">
+            <span>Time · UTC</span><span>API</span><span>Workspace</span><span>Result</span><span>Duration</span><span />
+          </div>}
+          <ol aria-label={view === 'api' ? 'Recorded API attempts' : view === 'changes' ? 'Recorded inventory changes' : 'Discovery activity timeline'} className="divide-y divide-border">
+          {page.items.map((event, index) => <li key={event.id}>
+            {(!index || utcDay(event.at) !== utcDay(page.items[index - 1].at)) && <h5 className="pt-300 font-semibold">{utcDay(event.at)} · UTC</h5>}
+            {view === 'api' ? <ApiAttempt event={event} workspaces={workspaces} run={run} />
+              : <EventDetails event={event} workspaces={workspaces} run={run} />}
           </li>)}
-        </ol>)}
-        <CursorPagination label={`${view} audit`} noun={view === 'api' ? 'attempts' : 'events'} page={navigation.previous.length}
-          count={pending ? 0 : response.items.length} pending={pending} hasNext={!pending && Boolean(response.next)}
+          </ol>
+        </div>}
+        {(Boolean(page?.items.length || page?.next) || !unfiltered && !noRecords || Boolean(navigation.previous.length)) && <CursorPagination label={`${view} audit`} noun={view === 'api' ? 'attempts' : 'events'} page={navigation.previous.length}
+          count={page?.items.length ?? 0} pending={pending} hasNext={!pending && Boolean(page?.next)}
           onFirst={() => setNavigation({ previous: [] })}
           onPrevious={() => setNavigation(current => ({ cursor: current.previous.at(-1), previous: current.previous.slice(0, -1) }))}
-          onNext={() => { if (response.next) setNavigation(current => ({ cursor: response.next, previous: [...current.previous, current.cursor] })); }} />
+          onNext={() => { if (page?.next) setNavigation(current => ({ cursor: page.next, previous: [...current.previous, current.cursor] })); }} />}
       </div>}
     </div>
-    <p className="border-t border-border pt-200 text-metadata-foreground">Operational audit trail in shared editable app records, not an immutable compliance log.
-      No credentials, authorization headers, raw provider bodies or continuation-token values are collected. Older request details are never reconstructed.</p>
   </section>;
 }
 
-function ApiAttempt({ event }: { event: ParsedDiscoveryEvent }) {
+function ApiAttempt({ event, workspaces, run }: { event: ParsedDiscoveryEvent; workspaces: WorkspaceInventory[]; run: DiscoveryRun }) {
   const data = event.details;
   const state = data.phase === 'request' ? 'Unconfirmed' : data.httpStatus != null ? `HTTP ${data.httpStatus}` : 'No HTTP response';
-  return <details className="rounded-lg border border-border bg-card">
-    <summary className="flex min-h-control cursor-pointer flex-wrap items-center gap-200 px-300 py-200">
-      <span className="min-w-0 flex-1 break-words font-monospace">{event.title}</span>
-      <span className="text-metadata-foreground">Page {data.page} · Attempt {data.attempt}</span>
-      <StatePill tone={tone(event)} compact>{state}</StatePill>
-      {data.willRetry && <StatePill tone="warning" compact>Retry scheduled</StatePill>}
-      <span className="text-metadata-foreground">{data.phase !== 'result' ? 'No result recorded' : data.durationMs == null ? 'Duration unavailable' : `${data.durationMs} ms`}</span>
+  const workspace = workspaces.find(item => item.workspace.id === event.workspaceId);
+  const route = data.path?.replace(/^(\/workspaces\/)[0-9a-f-]{36}(\/sqlEndpoints)/i, '$1{id}$2');
+  return <details>
+    <summary className="audit-api-summary min-h-control cursor-pointer list-none gap-200 py-200 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+      <time dateTime={event.at} aria-label={utc(event.at)} className="text-200 text-metadata-foreground">{new Date(event.at).toLocaleTimeString(undefined, { timeZone: 'UTC', hour12: false })}</time>
+      <span className="min-w-0 break-all font-monospace text-200" title="Saved route; expand for actual URL">{data.method && route ? `${data.method} /v1${route}` : event.title}</span>
+      <span className="min-w-0 truncate text-200 text-metadata-foreground" title={workspace?.workspace.displayName || event.workspaceId || undefined}>{workspace?.workspace.displayName || (event.workspaceId ? event.workspaceId : 'Shared metadata')}</span>
+      <span className="min-w-0 justify-self-start">
+        <StatePill tone={tone(event)} compact>{state}</StatePill>
+        {data.willRetry && <span className="block text-200 text-warning">Retry scheduled</span>}
+      </span>
+      <span className="text-200 text-metadata-foreground">{data.phase === 'result' && data.durationMs != null ? `${data.durationMs} ms` : 'Not recorded'}</span>
+      <ChevronDown aria-hidden="true" className="disclosure-chevron icon-size-200 shrink-0" />
     </summary>
     <div className="space-y-200 border-t border-border p-300">
-      <p className="text-metadata-foreground">{data.message}</p>
+      {(event.severity === 'warning' || event.severity === 'error' || !['Response received', 'Fabric API response recorded.', 'Fabric API request attempt recorded.'].includes(data.message))
+        && <p className="break-words text-metadata-foreground">{data.message}</p>}
       {data.path && <Identifier label="Fabric API URL" value={`https://api.fabric.microsoft.com/v1${data.path}`} full />}
       <dl className="grid gap-300 sm:grid-cols-2">
+        <Property label="Page">{data.page ?? 'Not recorded'}</Property><Property label="Attempt">{data.attempt ?? 'Not recorded'}</Property>
+        {workspace && <Property label="Workspace">{workspace.workspace.displayName}</Property>}
+        {event.workspaceId && <Property label="Workspace ID"><Identifier label="API workspace ID" value={event.workspaceId} /></Property>}
         <Property label="Attempt prepared">{utc(data.requestedAt)}</Property>
         <Property label="Response observed">{utc(data.observedAt)}</Property>
         <Property label="Returned resources">{data.returnedCount ?? 'Not established'}</Property>
@@ -187,28 +224,50 @@ function ApiAttempt({ event }: { event: ParsedDiscoveryEvent }) {
         {data.retryDelaySeconds != null && <Property label="Scheduled retry delay">{data.retryDelaySeconds}s</Property>}
         {data.errorCode && <Property label="Error code">{data.errorCode}</Property>}
         <Property label="Fabric request ID">{data.requestId ? <Identifier label="Fabric request ID" value={data.requestId} full /> : 'Not returned'}</Property>
-        <Property label="Invocation correlation ID"><Identifier label="invocation correlation ID" value={event.correlationId} full /></Property>
+        {event.correlationId !== run.id && <Property label="Invocation correlation ID"><Identifier label="invocation correlation ID" value={event.correlationId} full /></Property>}
+        {event.owner_id !== run.owner_id && <Property label="Recorded by"><Identifier label="API event actor ID" value={event.owner_id} /></Property>}
       </dl>
-      <p className="text-metadata-foreground">Duration measures server-observed transport and response handling, excluding audit writes and retry waits.
-        It is not Fabric server execution time. An unfinished attempt does not prove a request was dispatched or cancelled.</p>
     </div>
   </details>;
 }
-function EventDetails({ event }: { event: ParsedDiscoveryEvent }) {
+function EventDetails({ event, workspaces, run }: { event: ParsedDiscoveryEvent; workspaces: WorkspaceInventory[]; run: DiscoveryRun }) {
   const data = event.details;
-  return <details><summary className="min-h-control cursor-pointer text-primary">Event details</summary>
+  const workspace = workspaces.find(item => item.workspace.id === event.workspaceId);
+  const exceptional = event.severity === 'warning' || event.severity === 'error';
+  const hasDetails = Boolean(!exceptional && data.message && data.message !== event.title || event.owner_id !== run.owner_id
+    || event.correlationId !== run.id || event.workspaceId || data.resourceId || data.returnedCount != null
+    || data.retainedCount != null || data.excludedCount != null || data.fields?.length || data.errorCode || data.coverage);
+  const Summary = hasDetails ? 'summary' : 'div';
+  const summary = <Summary className={`audit-event-summary min-h-control list-none gap-200 py-200 ${hasDetails ? 'cursor-pointer focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden' : ''}`}>
+      <time dateTime={event.at} aria-label={utc(event.at)} className="text-metadata-foreground">{new Date(event.at).toLocaleTimeString(undefined, { timeZone: 'UTC', hour12: false })} UTC</time>
+      <StatePill tone={tone(event)} compact>{event.kind === 'change' ? data.change : stageNames[event.stage]}</StatePill>
+      <span className="min-w-0 break-words">
+        <span className="font-medium">{event.title}</span>
+        {workspace && !event.title.includes(workspace.workspace.displayName) && <span className="block text-metadata-foreground">{workspace.workspace.displayName}</span>}
+        {exceptional && <span className="block text-warning">{data.message}</span>}
+      </span>
+      {hasDetails && <ChevronDown aria-hidden="true" className="disclosure-chevron icon-size-200 shrink-0" />}
+    </Summary>;
+  if (!hasDetails) return summary;
+  return <details>
+    {summary}
+    <div className="rounded-lg bg-muted/40 p-300">
+    {!exceptional && <p className="text-metadata-foreground">{data.message}</p>}
     <dl className="grid gap-200 py-200 sm:grid-cols-2">
-      <Property label="Recorded by"><Identifier label="event actor ID" value={event.owner_id} /></Property>
-      <Property label="Correlation ID"><Identifier label="event correlation ID" value={event.correlationId} /></Property>
-      {event.workspaceId && <Property label="Workspace ID"><Identifier label="event workspace ID" value={event.workspaceId} /></Property>}
-      {data.resourceId && <Property label="Resource ID"><Identifier label="event resource ID" value={data.resourceId} /></Property>}
-      {data.returnedCount != null && <Property label="Returned">{data.returnedCount}</Property>}
-      {data.retainedCount != null && <Property label="Retained">{data.retainedCount}</Property>}
-      {data.excludedCount != null && <Property label="Excluded">{data.excludedCount}</Property>}
-      {data.fields?.length ? <Property label="Changed observation fields">{data.fields.join(', ')}</Property> : null}
-      {data.errorCode && <Property label="Error code">{data.errorCode}</Property>}
+      {event.workspaceId && <Property label="Workspace ID" icon={Building2}><Identifier label="event workspace ID" value={event.workspaceId} full /></Property>}
+      {event.correlationId !== run.id && <Property label="Correlation ID" icon={Link2}><Identifier label="event correlation ID" value={event.correlationId} full /></Property>}
+      {event.owner_id !== run.owner_id && <Property label="Recorded by" icon={UserRound}><Identifier label="event actor ID" value={event.owner_id} full /></Property>}
+      {data.resourceId && <Property label="Resource ID" icon={Database}><Identifier label="event resource ID" value={data.resourceId} full /></Property>}
+      {data.fields?.length ? <Property label="Changed observation fields" icon={FileDiff}>{data.fields.join(', ')}</Property> : null}
+      {data.errorCode && <Property label="Error code" icon={CircleAlert}>{data.errorCode}</Property>}
     </dl>
+    {(data.returnedCount != null || data.retainedCount != null || data.excludedCount != null) && <dl className="grid gap-300 py-200 sm:grid-cols-3">
+      {data.returnedCount != null && <Property label={returnedLabels[event.stage] || 'Resources returned'} icon={ArrowDownToLine}>{data.returnedCount}</Property>}
+      {data.retainedCount != null && <Property label={event.action === 'inventory-saved' ? 'Workspaces saved' : event.stage === 'endpoints' ? 'Endpoints retained' : 'Resources retained'} icon={event.action === 'inventory-saved' ? Save : ListChecks}>{data.retainedCount}</Property>}
+      {data.excludedCount != null && <Property label={event.action === 'workspace-completed' ? 'Staging endpoints excluded' : 'Resources excluded'} icon={ListFilter}>{data.excludedCount}</Property>}
+    </dl>}
     {data.coverage && <Coverage coverage={data.coverage} />}
+    </div>
   </details>;
 }
 function Coverage({ coverage }: { coverage: DiscoveryCoverage }) {
@@ -218,21 +277,28 @@ function Coverage({ coverage }: { coverage: DiscoveryCoverage }) {
     emptyWorkspaces: 'Empty workspaces', filteredOnlyWorkspaces: 'Staging-only workspaces', failedWorkspaces: 'Failed workspace scans',
     endpointsReturned: 'Unique endpoints returned', endpointsExcluded: 'Staging endpoints excluded',
   };
-  return <dl className="grid gap-200 sm:grid-cols-2 lg:grid-cols-3">{(Object.keys(labels) as (keyof DiscoveryCoverage)[]).map(key =>
-    <div key={key} className="flex items-center justify-between gap-200 rounded-lg bg-muted/50 px-300 py-200">
-      <dt className="text-metadata-foreground">{labels[key]}</dt><dd className={`font-numeric font-semibold ${key === 'failedWorkspaces' && coverage[key] ? 'text-warning' : ''}`}>{coverage[key]}</dd>
-    </div>)}</dl>;
+  return <div className="grid gap-400 sm:grid-cols-2">{(['Workspaces', 'SQL endpoints'] as const).map(group =>
+    <section key={group} aria-label={`${group} coverage`} className="min-w-0">
+      <h5 className="mb-200 font-semibold">{group}</h5>
+      <dl className="divide-y divide-border">{(Object.keys(labels) as (keyof DiscoveryCoverage)[])
+        .filter(key => group === 'SQL endpoints' ? key.startsWith('endpoints') : !key.startsWith('endpoints')).map(key =>
+        <div key={key} className="flex items-center justify-between gap-200 py-200">
+          <dt className="text-metadata-foreground">{labels[key]}</dt>
+          <dd className={`font-numeric font-semibold ${key === 'failedWorkspaces' && coverage[key] ? 'text-warning' : 'text-foreground'}`}>{coverage[key]}</dd>
+        </div>)}</dl>
+    </section>)}</div>;
 }
-function Property({ label, children }: { label: string; children: ReactNode }) {
-  return <div className="min-w-0"><dt className="text-metadata-foreground">{label}</dt><dd className="mt-100 break-words">{children}</dd></div>;
+function Property({ label, children, icon: Icon }: { label: string; children: ReactNode; icon?: LucideIcon }) {
+  return <div className="min-w-0"><dt className="flex items-center gap-200 text-metadata-foreground">{Icon && <Icon aria-hidden="true" className="icon-size-200 shrink-0" />}{label}</dt><dd className="mt-100 break-words">{children}</dd></div>;
 }
 function utc(value: string | null | undefined) {
   return value && Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(undefined, { timeZone: 'UTC' }) + ' UTC' : 'Not recorded';
 }
+function utcDay(value: string) { return new Date(value).toISOString().slice(0, 10); }
 function duration(start: string, end: string) {
   const elapsed = (Date.parse(end) - Date.parse(start)) / 1000;
   if (!Number.isFinite(elapsed) || elapsed < 0) return 'Not established';
-  return `${Math.floor(elapsed / 60)}m ${Math.floor(elapsed % 60)}s (includes client, waiting and save time)`;
+  return elapsed < 60 ? `${Math.floor(elapsed)}s` : `${Math.floor(elapsed / 60)}m ${Math.floor(elapsed % 60)}s`;
 }
 function tone(event: ParsedDiscoveryEvent) {
   return event.severity === 'error' ? 'danger' : event.severity === 'warning' ? 'warning' : event.severity === 'success' ? 'success' : 'info';

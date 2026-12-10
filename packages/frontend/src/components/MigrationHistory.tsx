@@ -234,6 +234,7 @@ function EvidencePanel({ item, onClose, openerRef, fallbackRef }: {
 }
 
 function HistoryDetails({ item, inline = false }: { item: HistoryActivity; inline?: boolean }) {
+  const recovery = item.entries.find(entry => entry.event.preflightRecovery)?.event.preflightRecovery;
   const request = item.entries.find(entry => entry.event.assessment?.phase === 'request')?.event;
   const result = item.entries.find(entry => entry.event.assessment?.phase === 'result')?.event;
   const evidence = result?.assessment || request?.assessment;
@@ -245,7 +246,22 @@ function HistoryDetails({ item, inline = false }: { item: HistoryActivity; inlin
   const savedIds = evidence ? [] : [...new Set(item.entries.flatMap(entry =>
     entry.event.detail.match(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi) || []))].slice(0, 8);
   const content = <div className="mt-200 min-w-0 space-y-300 rounded-xl border border-border bg-background p-300">
-      {evidence && snapshot ? <>
+      {recovery ? <>
+        <p className="text-muted-foreground">Operator-recorded recovery, not a Fabric completion or cancellation result.</p>
+        <dl className="grid min-w-0 gap-300 sm:grid-cols-2">
+          <HistoryField label="Recovery action">{recovery.action === 'close' ? 'Close unresolved attempt' : 'Track original operation'}</HistoryField>
+          <HistoryField label="Recorded by">{recovery.recordedBy}</HistoryField>
+          <HistoryField label="Original request time">{utc(recovery.attempt.requestedAt)}</HistoryField>
+          <HistoryField label="Original Fabric outcome">{recovery.attempt.state}</HistoryField>
+          <HistoryField label="Recorded workspace ID"><Identifier value={recovery.attempt.workspaceId} label="Recorded workspace ID" /></HistoryField>
+          <HistoryField label="Recorded SQL endpoint ID"><Identifier value={recovery.attempt.endpointId} label="Recorded SQL endpoint ID" /></HistoryField>
+          <HistoryField label="Operator-supplied operation ID">{recovery.operationId
+            ? <Identifier value={recovery.operationId} label="Operator-supplied operation ID" /> : 'Not supplied'}</HistoryField>
+        </dl>
+        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{recovery.note}</p>
+        <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">Original response: {recovery.attempt.message}</p>
+        <SavedEntries item={item} />
+      </> : evidence && snapshot ? <>
         <p className="text-muted-foreground">{item.entries.length === 2 ? 'These saved entries share an app-generated attempt ID, not a Fabric request ID.' : 'Only this saved entry is available. It does not establish a complete request/response history.'} Request bodies and authorization headers are not captured here.</p>
         <dl className="grid min-w-0 gap-300 sm:grid-cols-2">
           <HistoryField label="App attempt ID"><Identifier value={evidence.correlationId} label="App attempt ID" /></HistoryField>

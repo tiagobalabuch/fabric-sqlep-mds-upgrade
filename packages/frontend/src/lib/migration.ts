@@ -74,6 +74,25 @@ export interface MigrationPlan {
   pipelinesTested: boolean;
   acceptanceEvidence: string;
   validationEvidence?: ValidationEvidence[];
+  preflightRecoveries?: PreflightRecovery[];
+}
+
+export interface PreflightRecovery {
+  id: string;
+  action: 'track' | 'close';
+  attempt: AssessmentAttempt;
+  operationId: string | null;
+  recordedAt: string;
+  recordedBy: string;
+  note: string;
+  confirmed: true;
+}
+
+export interface PreflightRecoveryInput {
+  action: 'track' | 'close';
+  operationId: string;
+  note: string;
+  confirmed: boolean;
 }
 
 export interface MigrationEvent {
@@ -81,6 +100,7 @@ export interface MigrationEvent {
   action: string;
   detail: string;
   assessment?: AssessmentEventEvidence;
+  preflightRecovery?: PreflightRecovery;
 }
 
 export interface AssessmentEventEvidence {
@@ -166,6 +186,91 @@ export const guideSteps = [
 
 export function isGuid(value: string) {
   return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+}
+
+export function sameAssessmentAttempt(a?: AssessmentAttempt, b?: AssessmentAttempt): boolean {
+  return Boolean(a && b && ([
+    'kind', 'workspaceId', 'endpointId', 'requestedAt', 'observedAt', 'state', 'httpStatus',
+    'requestId', 'operationId', 'retryAfterSeconds', 'message',
+  ] as const).every(key => a[key] === b[key]));
+}
+
+export function closedPreflightRecovery(plan: MigrationPlan): PreflightRecovery | undefined {
+  if (plan.kind === 'workspace' || plan.preflightAttempt?.workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()
+    || plan.preflightAttempt?.endpointId.toLowerCase() !== plan.endpointId.toLowerCase()) return;
+  return plan.preflightRecoveries?.find(entry => entry.action === 'close' && sameAssessmentAttempt(entry.attempt, plan.preflightAttempt));
+}
+
+export function hasUnresolvedUpgrade(plan: MigrationPlan): boolean {
+  return ['Running', 'Unknown'].includes(upgradeOperationState(plan))
+    || ['Pending', 'Unknown', 'Unmapped'].includes(plan.upgradeAttempt?.state ?? '')
+    || Boolean(plan.migrationStatusResult?.itemMigrationDirection);
+}
+
+export function assessmentNeedsTracking(plan: MigrationPlan, kind: AssessmentKind): boolean {
+  const attempt = kind === 'version' ? plan.versionAttempt : kind === 'preflight' ? plan.preflightAttempt : plan.upgradeAttempt;
+  if (kind === 'preflight') return Boolean(attempt?.operationId && ['Pending', 'Unknown', 'Unmapped'].includes(attempt.state));
+  return attempt?.state === 'Pending' || kind !== 'version' && (
+    attempt?.state === 'Unknown'
+    || attempt?.state === 'Unmapped' && (kind === 'upgrade' || Boolean(attempt.operationId))
+    || kind === 'upgrade' && attempt?.state === 'Succeeded' && Boolean(plan.upgradeResult
+      && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Unknown'));
+}
+
+export function untrackedPreflightAttempt(plan: MigrationPlan): AssessmentAttempt | undefined {
+  const attempt = plan.preflightAttempt;
+  return attempt && !attempt.operationId && ['Pending', 'Unknown', 'Unmapped'].includes(attempt.state) ? attempt : undefined;
+}
+
+export function canRecoverPreflight(plan: MigrationPlan): boolean {
+  const attempt = plan.preflightAttempt;
+  return Boolean(plan.kind !== 'workspace' && isGuid(plan.workspaceId) && isGuid(plan.endpointId)
+    && attempt?.kind === 'preflight' && attempt.state === 'Unknown' && !attempt.operationId
+    && attempt.workspaceId.toLowerCase() === plan.workspaceId.toLowerCase()
+    && attempt.endpointId.toLowerCase() === plan.endpointId.toLowerCase()
+    && !hasUnresolvedUpgrade(plan) && !closedPreflightRecovery(plan)
+    && (plan.preflightRecoveries?.length ?? 0) < 50);
+}
+
+export function parsePreflightRecovery(value: unknown): PreflightRecovery {
+  if (!value || typeof value !== 'object' || !('id' in value) || typeof value.id !== 'string' || !isGuid(value.id)
+    || !('action' in value) || (value.action !== 'track' && value.action !== 'close')
+    || !('attempt' in value) || !('operationId' in value)
+    || !('recordedAt' in value) || typeof value.recordedAt !== 'string' || !validDate(value.recordedAt)
+    || !('recordedBy' in value) || typeof value.recordedBy !== 'string' || !value.recordedBy.trim() || value.recordedBy.length > 200
+    || !('note' in value) || typeof value.note !== 'string' || !value.note.trim() || value.note.length > 1000
+    || !('confirmed' in value) || value.confirmed !== true) throw new Error('Invalid preflight recovery evidence.');
+  assertAssessmentAttempt(value.attempt);
+  const a = value.attempt;
+  if (a.kind !== 'preflight' || a.state !== 'Unknown' || a.operationId !== null
+    || Date.parse(value.recordedAt) < Date.parse(a.observedAt)
+    || (value.action === 'close' ? value.operationId !== null : typeof value.operationId !== 'string' || !isGuid(value.operationId))) {
+    throw new Error('Invalid preflight recovery scope or operation reference.');
+  }
+  return {
+    id: value.id, action: value.action,
+    attempt: { kind: a.kind, workspaceId: a.workspaceId, endpointId: a.endpointId,
+      requestedAt: a.requestedAt, observedAt: a.observedAt, state: a.state, httpStatus: a.httpStatus,
+      requestId: a.requestId, operationId: a.operationId, retryAfterSeconds: a.retryAfterSeconds, message: a.message },
+    operationId: typeof value.operationId === 'string' ? value.operationId.toLowerCase() : null,
+    recordedAt: value.recordedAt, recordedBy: value.recordedBy, note: value.note, confirmed: true,
+  };
+}
+
+export function recordPreflightRecovery(plan: MigrationPlan, expected: AssessmentAttempt, input: PreflightRecoveryInput,
+  recordedBy: string, recordedAt: string): { plan: MigrationPlan; recovery: PreflightRecovery } {
+  if (!sameAssessmentAttempt(plan.preflightAttempt, expected) || !canRecoverPreflight(plan)) {
+    throw new Error('This preflight changed or cannot be recovered here. Reload the item and review its current operation.');
+  }
+  if (!input.confirmed || (input.action === 'close' && input.operationId.trim())) {
+    throw new Error('Confirm the recovery acknowledgement. Closing an attempt cannot attach an operation ID.');
+  }
+  const recovery = parsePreflightRecovery({ id: crypto.randomUUID(), action: input.action, attempt: expected,
+    operationId: input.action === 'track' ? input.operationId.trim() : null,
+    recordedAt, recordedBy, note: input.note.trim(), confirmed: input.confirmed });
+  return { recovery, plan: { ...plan, readinessRequestedAt: undefined,
+    preflightAttempt: recovery.action === 'track' ? { ...expected, operationId: recovery.operationId } : plan.preflightAttempt,
+    preflightRecoveries: [...(plan.preflightRecoveries ?? []), recovery] } };
 }
 
 export function canRegister(plan: MigrationPlan) {
@@ -388,6 +493,17 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
   if (object.preflightResult !== undefined) mapPreflight(object.preflightResult);
   if (object.upgradeResult !== undefined) mapUpgrade(object.upgradeResult);
   if (object.validationEvidence !== undefined) assertValidationEvidence(object.validationEvidence);
+  if (object.preflightRecoveries !== undefined) {
+    if (!Array.isArray(object.preflightRecoveries) || object.preflightRecoveries.length > 50) throw new Error('Invalid preflight recovery history.');
+    const recoveries = object.preflightRecoveries.map(parsePreflightRecovery);
+    if (new Set(recoveries.map(entry => entry.id)).size !== recoveries.length
+      || recoveries.some((entry, index) => entry.attempt.workspaceId.toLowerCase() !== String(object.workspaceId).toLowerCase()
+        || entry.attempt.endpointId.toLowerCase() !== String(object.endpointId).toLowerCase()
+        || recoveries.slice(0, index).some(previous => sameAssessmentAttempt(previous.attempt, entry.attempt)))) {
+      throw new Error('Duplicate or mismatched preflight recovery evidence.');
+    }
+    object.preflightRecoveries = recoveries;
+  }
   if (!Array.isArray(object.tables) || object.tables.length > metadataSyncTableLimit) throw new Error('Invalid table inventory.');
   const outcomes = ['unknown', 'pass', 'fail'];
   const versions = ['Unknown', 'V1', 'V2'];
@@ -410,7 +526,7 @@ function assertPlan(parsed: unknown): asserts parsed is MigrationPlan {
   }
 }
 import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadataSyncMigrationOutcome, metadataSyncTableLimit, metadataSyncTableName, metadataSyncTableNameLimit,
-  type AssessmentAttempt, type MetadataSyncStatus, type MetadataSyncPreflight, type MetadataSyncUpgrade } from '@rayfin-app/shared';
+  type AssessmentAttempt, type AssessmentKind, type MetadataSyncStatus, type MetadataSyncPreflight, type MetadataSyncUpgrade } from '@rayfin-app/shared';
 
 export function upgradeBlockers(plan: MigrationPlan): string[] {
   const reasons: string[] = [];

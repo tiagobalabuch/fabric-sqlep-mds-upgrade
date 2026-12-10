@@ -912,8 +912,8 @@ describe('compact endpoint-first inventory', () => {
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBe(within(group).getByRole('region', { name: 'Advisor endpoints' }));
     expect(group).toHaveTextContent('Analytics capacity');
     expect(group).toHaveTextContent('F64');
-    expect(group).toHaveTextContent('West US 3');
-    expect(within(group).getByTitle('Capacity state: Active')).toHaveTextContent('Active');
+    expect(within(group).getByTitle('Analytics capacity · F64 · West US 3')).toBeVisible();
+    expect(within(group).queryByTitle('Capacity state: Active')).not.toBeInTheDocument();
     expect(within(group).getByLabelText('Migration summary for Advisor')).toHaveTextContent('2 not checked');
     expect(within(group).queryByText(/0 verified/)).not.toBeInTheDocument();
     expect(within(table).queryByText('Discovered')).not.toBeInTheDocument();
@@ -1034,7 +1034,7 @@ describe('compact endpoint-first inventory', () => {
     expect(summary).not.toHaveTextContent('2 migration complete');
   });
 
-  it('retains the domain filter action and qualifies filtered incomplete counts in compact headers', () => {
+  it('retains explicit domain filtering and qualifies filtered incomplete counts in compact headers', () => {
     const domain = { id: id(800), displayName: 'Finance', description: '', parentDomainId: null };
     const data: DiscoverySnapshot = { ...snapshot, domains: [domain], workspaces: [
       { ...snapshot.workspaces[0], workspace: { ...snapshot.workspaces[0].workspace, domainId: domain.id },
@@ -1042,7 +1042,7 @@ describe('compact endpoint-first inventory', () => {
       snapshot.workspaces[1],
     ] };
     const view = setup({ snapshot: data });
-    fireEvent.click(screen.getByRole('button', { name: 'Domain: Finance' }));
+    fireEvent.click(within(openInventoryFilter('Domain')).getByRole('button', { name: `Finance ${domain.id}` }));
     expect(screen.getAllByRole('article', { name: /^Workspace group / })).toHaveLength(1);
     const toggle = workspaceDisclosure('Advisor');
     expect(workspaceCount('Advisor')).toHaveTextContent('2+ matching endpoints');

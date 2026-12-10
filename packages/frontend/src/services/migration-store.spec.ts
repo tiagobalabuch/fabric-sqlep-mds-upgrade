@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { initialPlan, type MigrationEvent } from '@/lib/migration';
+import { initialPlan, recordPreflightRecovery, type MigrationEvent, type MigrationPlan } from '@/lib/migration';
 import { loadMigration, parseDocument, saveMigration } from './migration-store';
 
 const mocks = vi.hoisted(() => ({
@@ -8,13 +8,15 @@ const mocks = vi.hoisted(() => ({
   updateRecord: vi.fn(),
   page: vi.fn(),
   recordPage: vi.fn(),
+  snapshotPage: vi.fn(),
 }));
 vi.mock('@/lib/rayfin-client', () => ({
   getRayfinClient: async () => ({
     auth: { getSession: () => ({ isAuthenticated: true, user: { id: 'test-subject' } }) },
     data: {
-      MigrationRecord: { create: mocks.createRecord, update: mocks.updateRecord, select: () => {
-        const query = { where: () => query, orderBy: () => query, first: () => query, after: () => query, executePaginated: mocks.recordPage };
+      MigrationRecord: { create: mocks.createRecord, update: mocks.updateRecord, select: (fields: string[]) => {
+        const query = { where: () => query, orderBy: () => query, first: () => query, after: () => query,
+          executePaginated: fields.length === 2 && fields.includes('snapshotId') ? mocks.snapshotPage : mocks.recordPage };
         return query;
       } },
       EvidenceChunk: {
@@ -45,6 +47,7 @@ describe('durable evidence snapshots', () => {
     mocks.recordPage.mockResolvedValue({ items: [], hasNextPage: false });
     mocks.createRecord.mockImplementation(async value => value);
     mocks.updateRecord.mockImplementation(async (_, value) => ({ ...record, ...value }));
+    mocks.snapshotPage.mockResolvedValue({ items: [{ id: record.id, snapshotId: record.snapshotId }], hasNextPage: false });
   });
 
   it('does not publish an incomplete snapshot when a chunk write fails', async () => {
@@ -110,5 +113,63 @@ describe('durable evidence snapshots', () => {
     const malformed = structuredClone(events);
     malformed[1].assessment!.correlationId = 'invalid';
     expect(() => parseDocument(JSON.stringify({ plan, events: malformed }))).toThrow('Invalid');
+  });
+
+  it('round-trips recovery decisions and their original unknown attempt through published snapshot chunks', async () => {
+    const at = '2026-11-13T18:00:00Z';
+    const original: MigrationPlan = { ...initialPlan, name: record.name, workspaceId: record.workspaceId, endpointId: record.endpointId,
+      preflightAttempt: { kind: 'preflight', workspaceId: record.workspaceId, endpointId: record.endpointId, state: 'Unknown',
+        requestedAt: at, observedAt: at, httpStatus: null, requestId: null, operationId: null, retryAfterSeconds: null, message: 'Uncertain original request.' } };
+    const { plan, recovery } = recordPreflightRecovery(original, original.preflightAttempt!,
+      { action: 'close', operationId: '', note: 'Investigated before permitting a new assessment.', confirmed: true }, 'test-subject', record.updatedAt);
+    const events: MigrationEvent[] = [{ at: recovery.recordedAt, action: 'Unresolved preflight closed by operator',
+      detail: recovery.note, preflightRecovery: recovery }];
+    const saved = await saveMigration({ plan, events }, record, true);
+    mocks.page.mockResolvedValue({ items: mocks.createChunk.mock.calls.map(([chunk]) => chunk), hasNextPage: false });
+    expect(await loadMigration(saved)).toEqual({ plan, events });
+    expect(mocks.snapshotPage).toHaveBeenCalledTimes(2);
+    expect(() => parseDocument(JSON.stringify({ plan, events: [{ ...events[0], preflightRecovery: { ...recovery, confirmed: false } }] }))).toThrow('Invalid');
+  });
+
+  it('reloads a captured operation ID alongside the original untracked attempt and automatic retry history', async () => {
+    const original = { kind: 'preflight' as const, workspaceId: record.workspaceId!, endpointId: record.endpointId!,
+      requestedAt: '2026-11-13T18:00:00Z', observedAt: '2026-11-13T18:01:00Z', state: 'Unknown' as const,
+      httpStatus: null, requestId: null, operationId: null, retryAfterSeconds: null, message: 'Original request could not be tracked.' };
+    const accepted = { ...original, requestedAt: '2026-11-13T19:00:00Z', observedAt: '2026-11-13T19:01:00Z',
+      state: 'Pending' as const, httpStatus: 202, operationId: '00000000-0000-0000-0000-000000000003', retryAfterSeconds: 10 };
+    const document = { plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId!, endpointId: record.endpointId!, preflightAttempt: accepted },
+      events: [{ at: accepted.requestedAt, action: 'Preflight retry requested', detail: 'Operator test-subject requested a new assessment.',
+        assessment: { correlationId: '00000000-0000-0000-0000-000000000004', phase: 'result' as const, attempt: original } }] };
+    const saved = await saveMigration(document, record, true);
+    mocks.page.mockResolvedValue({ items: mocks.createChunk.mock.calls.map(([chunk]) => chunk), hasNextPage: false });
+    expect(await loadMigration(saved)).toEqual(document);
+  });
+
+  it('checks the explicitly selected revision without requiring timestamps or other implicitly returned fields', async () => {
+    const document = { plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId, endpointId: record.endpointId }, events: [] };
+    await expect(saveMigration(document, record, true)).resolves.toMatchObject({ id: record.id });
+    expect(mocks.snapshotPage).toHaveBeenCalledTimes(2);
+    expect(mocks.updateRecord).toHaveBeenCalledOnce();
+  });
+
+  it('rejects a missing saved record before writing any retry evidence', async () => {
+    mocks.snapshotPage.mockResolvedValueOnce({ items: [], hasNextPage: false });
+    const document = { plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId, endpointId: record.endpointId }, events: [] };
+    await expect(saveMigration(document, record, true)).rejects.toThrow('changed before the retry');
+    expect(mocks.createChunk).not.toHaveBeenCalled();
+    expect(mocks.updateRecord).not.toHaveBeenCalled();
+  });
+
+  it('rejects stale retry snapshots before writing and detects concurrent changes while chunks are being saved', async () => {
+    const document = { plan: { ...initialPlan, name: record.name, workspaceId: record.workspaceId, endpointId: record.endpointId }, events: [] };
+    const changed = { ...record, snapshotId: '00000000-0000-0000-0000-000000000099' };
+    mocks.snapshotPage.mockResolvedValueOnce({ items: [changed], hasNextPage: false });
+    await expect(saveMigration(document, record, true)).rejects.toThrow('changed before the retry');
+    expect(mocks.createChunk).not.toHaveBeenCalled();
+    mocks.snapshotPage.mockResolvedValueOnce({ items: [record], hasNextPage: false })
+      .mockResolvedValueOnce({ items: [changed], hasNextPage: false });
+    await expect(saveMigration(document, record, true)).rejects.toThrow('changed before the retry');
+    expect(mocks.createChunk).toHaveBeenCalled();
+    expect(mocks.updateRecord).not.toHaveBeenCalled();
   });
 });

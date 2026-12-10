@@ -17,13 +17,14 @@ Follow the topics in order, or jump directly to the task you need:
 [Evidence](evidence.md) | [Maintenance](maintenance.md).
 
 The navy application header keeps **Migration overview**, **Discovery**, and
-**Migration guide** together. Use the theme button to switch light/dark, or open
-**Appearance settings** to choose Light, Dark, or System and an Emerald, Ocean,
-or Violet accent palette. System follows an explicit host appearance before the
+**Migration guide** together. Open **Theme settings** in the header to choose
+Light, Dark, or System. The separate **Accent color settings** menu offers
+Emerald (the default), Ocean, or Violet. Only one of these menus opens at a time.
+System follows an explicit host appearance before the
 device preference. Choices are saved in this browser; blocked browser storage
 shows a warning and keeps the choice for the current page only. These preferences
-do not change shared records. The API identity and shared-data notice remains
-visible in every appearance.
+do not change shared records. The API identity and shared-data notice supports
+every appearance and can be dismissed until the app is reopened or reloaded.
 
 Light mode uses a neutral canvas, white cards and workspace headers, and neutral
 inset endpoint rows. Dark mode retains restrained tinted surfaces and depth.
@@ -37,12 +38,34 @@ hides the decorative reflection. Workspace colors rotate evenly through visible
 groups, so filtering or changing pages can change a group's color. These are
 organizational accents, not stable identities or migration outcomes.
 
-The in-app guide starts with the four-step journey. **Concise guide** collapses
-the runbook to chapter summaries; **Full guide** expands the detailed guidance
-and illustrative layouts. Individual chapters remain expandable, and chapter
-links reveal their destination even in concise mode. Defaults, blocker guidance,
-and safety boundaries remain available in either mode. Illustrations are not
-live observations or migration evidence.
+Select a workspace, capacity, or domain name to inspect its saved information
+without leaving your list. The inspector sits on the right on desktop and fills
+the screen on mobile. Related resources open in the same panel; **Back** returns
+to the previous resource. Close it or press Escape to return focus to the name.
+Inspection does not register items, collect metadata, or run checks.
+
+The in-app guide shows one of four focused panels: **Check version**,
+**Preflight**, **Upgrade**, and **Validate results**. Select a step to change the
+visible content, or use arrow keys within the step tabs. **Read full guide**
+provides a secondary end-to-end reading view and contents list; **Return to
+focused guide** restores the focused view. Remediation links reveal their
+relevant guidance. Safety boundaries remain available in either mode.
+Focused step selection keeps the page and step navigation in place, including
+when the next panel is shorter. Focus remains on the selected tab. Keyboard
+navigation only scrolls when necessary to reveal an off-screen tab. Direct
+remediation links and full-guide contents still reveal and focus their targets.
+Illustrations are not live observations or migration evidence.
+
+The live migration workflow also displays only its selected step. Navigation
+selection is separate from evidence-confirmed checkmarks. API traces start
+collapsed with a short route and last-observation summary; expand them for
+identifiers, timestamps, HTTP observations and raw result details. Missing
+upgrade operation IDs and mismatched targets remain visible outside the disclosure.
+An untrackable preflight instead shows one concise status and an enabled
+**Run preflight** action; its missing-ID diagnostics stay inside the trace.
+Observed elapsed time includes polling and delays, not just server execution.
+A saved operation ID is used to check progress rather than resubmit. An uncertain
+upgrade still requires investigation and cannot use the preflight retry path.
 
 | Migration step | What you do |
 | --- | --- |
@@ -107,7 +130,9 @@ run remediation notebooks or change downstream pipelines.
 Fabric requests use the **app owner's identity**, not each viewer's. Administrators
 must share only with approved users. All signed-in app users can see, edit, and
 delete the same saved inventory, discovery history, findings, and migration
-evidence. The persistent banner reminds users of both boundaries. Shared records
+evidence. The banner reminds users of both boundaries whenever the app is opened
+or reloaded. Dismiss it with the close button; it stays hidden across navigation
+until the next open or reload. Shared records
 are not an atomic cross-user operation lock; coordinate changes and reload before
 acting on another operator's work.
 

@@ -11,6 +11,7 @@ import { VersionCheckBatch } from '@/components/VersionCheckBatch';
 import { MigrationGuide } from '@/components/MigrationGuide';
 import { MigrationExecution } from '@/components/MigrationExecution';
 import { MigrationContext } from '@/components/MigrationContext';
+import { ResourceInspectorProvider } from '@/components/ResourceInspector';
 import { guideResources } from '@/lib/migration-guide';
 import { appRelease, supportDetails } from '@/lib/app-release';
 import { runVersionQueue, type VersionCheckOutcome, type VersionQueueItem } from '@/lib/version-queue';
@@ -27,13 +28,14 @@ import { useAssessmentPolling } from '@/hooks/use-assessment-polling';
 import { getDiscoveryRun, InventoryRemovalError, removeInventoryItem, resolvedRegistration, type InventoryRemovalTarget } from '@/services/discovery-store';
 import { RemoveInventoryItem } from '@/components/RemoveInventoryItem';
 import {
-  canRegister, canUpgrade, endpointStatus, initialPlan, isGuid, migrationGates, migrationStatus, steps, upgradeOperationState, upgradeResultsComplete,
+  assessmentNeedsTracking, canRegister, canUpgrade, endpointStatus, hasUnresolvedUpgrade,
+  initialPlan, isGuid, migrationGates, migrationStatus, steps, untrackedPreflightAttempt, upgradeResultsComplete,
   recordOperatorValidation, type MigrationEvent, type MigrationPlan, type OperatorCheckId,
 } from '@/lib/migration';
 import { getRayfinClient } from '@/lib/rayfin-client';
 import { listMigrations, loadMigration, saveMigration, type MigrationDocument } from '@/services/migration-store';
 import type { InventoryEndpoint } from '@/lib/inventory';
-import { applyAssessment, runMigrationAssessment } from '@/services/migration-assessment';
+import { applyAssessment, AssessmentServiceError, runMigrationAssessment } from '@/services/migration-assessment';
 import { parseAssessmentEvidence } from '@/lib/migration-history';
 import { MigrationHistory } from '@/components/MigrationHistory';
 import { MigrationCountsHelp } from '@/components/MigrationSummary';
@@ -62,6 +64,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const [discoveryFocus, setDiscoveryFocus] = useState<DiscoveryFocus>();
   const sourceFocusRevision = useRef(0);
   const [helpOpen, setHelpOpen] = useState(false);
+  const [identityNoticeOpen, setIdentityNoticeOpen] = useState(true);
   const helpTrigger = useRef<HTMLElement>(null);
   const [supportCopy, setSupportCopy] = useState<{ state: 'idle' | 'copying' | 'copied' | 'failed' }>({ state: 'idle' });
   const supportCopyRequest = useRef(0);
@@ -283,7 +286,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       }
       return { document, enriched };
   }
-  async function openRecord(record: MigrationRecord) {
+  async function openRecord(record: MigrationRecord, initialTab: 'overview' | 'history' = 'overview') {
     if (busy || writing.current || versionController.current || !canDiscard()) return;
     setAutoSaveRequested(false); setSaveState('idle'); setBusy(true); setError(''); setNotice('');
     try {
@@ -293,7 +296,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       setEditing(true); setDirty(enriched); setAutoSaveRequested(enriched);
       setStep(document.plan.upgradeAttempt ? document.plan.upgradeResult && document.plan.upgradeAttempt.state === 'Succeeded' ? 3 : 2
         : canUpgrade(document.plan) ? 2 : document.plan.preflightAttempt ? 1 : 0);
-      setDetailTab('overview'); setPage('detail');
+      setDetailTab(initialTab); setPage('detail');
     } catch (cause) { setError(`Could not open this migration. ${message(cause)}`); }
     finally { setBusy(false); }
   }
@@ -421,33 +424,45 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
         throw new Error("Fabric's retry interval is still active. Wait before requesting another observation.");
       }
       if (kind === 'upgrade' && !operationId && !canUpgrade(currentPlan)) throw new Error('Review a successful current preflight and resolve active or uncertain migrations before upgrading.');
-      if (kind === 'preflight' && ['Running', 'Unknown'].includes(upgradeOperationState(currentPlan))) throw new Error('New preflight is paused until the last upgrade finishes or its saved result is verified. Check upgrade progress first.');
-      if ((previous?.state === 'Pending' || kind !== 'version' && (previous?.state === 'Unknown'
-        || previous?.state === 'Unmapped' && (kind === 'upgrade' || Boolean(previous.operationId)))) && !operationId) {
+      if (kind === 'preflight' && hasUnresolvedUpgrade(currentPlan)) throw new Error('New preflight is paused until the last upgrade finishes or its saved result is verified. Check upgrade progress first.');
+      if (assessmentNeedsTracking(currentPlan, kind) && !operationId) {
         throw new Error('An assessment is still pending or its outcome is unknown. Track its operation or investigate before resubmitting.');
       }
       if (operationId && operationId !== previous?.operationId) throw new Error('This operation does not match the saved assessment.');
       const at = new Date().toISOString();
       const correlationId = crypto.randomUUID();
+      const retryingPreflight = kind === 'preflight' && !operationId ? untrackedPreflightAttempt(currentPlan) : undefined;
+      if (retryingPreflight) {
+        const client = await getRayfinClient();
+        const session = client.auth.getSession();
+        if (!session.isAuthenticated || !session.user) throw new Error('Sign in before retrying preflight.');
+        nextEvents = [...nextEvents, { at, action: 'Preflight retry requested',
+          detail: `Operator ${session.user.id} requested a new preflight. The previous attempt is retained below; its outcome was not resolved and no cancellation was verified.`,
+          assessment: parseAssessmentEvidence({ correlationId: crypto.randomUUID(), phase: 'result', attempt: retryingPreflight }) }];
+        working = { ...working, readinessRequestedAt: undefined };
+      }
       const attempt: AssessmentAttempt = { kind, workspaceId: currentPlan.workspaceId.toLowerCase(), endpointId: currentPlan.endpointId.toLowerCase(),
         requestedAt: operationId && previous ? previous.requestedAt : at, observedAt: at, state: 'Unknown',
         httpStatus: null, requestId: null, operationId: operationId || null, retryAfterSeconds: null,
-        message: `${kind === 'upgrade' ? 'Upgrade request' : 'API check'} prepared. No terminal result has been recorded. Investigate an unresolved request before submitting again.` };
+        message: `${kind === 'upgrade' ? 'Upgrade request' : 'API check'} prepared. No terminal result has been recorded.${kind === 'preflight' && !operationId
+          ? ' If no operation reference is saved, preflight can be retried explicitly.' : ' Investigate an unresolved request before submitting again.'}` };
       working = applyAssessment(readiness ? { ...working, readinessRequestedAt: at } : working, { attempt, version: null, tables: null });
       nextEvents = [...nextEvents, { at, action: operationId ? 'Assessment progress requested' : kind === 'version' ? 'Version API check requested' : kind === 'upgrade' ? 'Upgrade API request prepared' : 'Preflight API assessment requested',
         detail: `${kind}; workspace ${attempt.workspaceId}; endpoint ${attempt.endpointId}${operationId ? `; GET operation ${operationId}` : ''}.`,
         assessment: parseAssessmentEvidence({ correlationId, phase: 'request', attempt }) }];
-      const traced = await saveMigration({ plan: working, events: nextEvents }, currentRecord);
+      const traced = retryingPreflight
+        ? await saveMigration({ plan: working, events: nextEvents }, currentRecord, true)
+        : await saveMigration({ plan: working, events: nextEvents }, currentRecord);
       setSelected(traced); setPlan(working); setEvents(nextEvents);
       setRecords(current => [traced, ...current.filter(record => record.id !== traced.id)]);
       setDirty(false); setActivityNote('');
       submitted = true;
       let result: AssessmentResult;
       try { result = await runMigrationAssessment(working, kind, operationId); }
-      catch {
+      catch (cause) {
         result = { attempt: { ...attempt, observedAt: new Date().toISOString(), state: kind !== 'version' || operationId ? 'Unknown' : 'Failed',
-          message: kind !== 'version' || operationId ? 'The migration service did not return a usable result. The operation outcome is unknown; investigate before submitting another request.'
-            : 'The version-check service did not return a usable result. Check the deployed function, sign-in and connection, then retry this read-only check.' }, version: null, tables: null };
+          message: cause instanceof AssessmentServiceError ? cause.message
+            : 'Assessment response validation failed. No usable Fabric result was confirmed. Check the Functions response contract and telemetry before retrying.' }, version: null, tables: null };
       }
       try { working = applyAssessment(working, result); }
       catch (cause) {
@@ -484,7 +499,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
   const preflightPolling = useAssessmentPolling({
     attempt: plan.preflightAttempt,
     enabled: page === 'detail' && !workspaceOnly && Boolean(selected),
-    blocked: busy || dirty || saveState === 'failed' || Boolean(removalTarget) || versionActive || ['Running', 'Unknown'].includes(plan.operation),
+    blocked: busy || dirty || saveState === 'failed' || Boolean(removalTarget) || versionActive || hasUnresolvedUpgrade(plan),
     onPoll: async operationId => (await executeAssessment('preflight', operationId)).ok,
   });
   const upgradePolling = useAssessmentPolling({
@@ -576,7 +591,10 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
       : <input className={control} value={String(plan[key] ?? '')} disabled={Boolean(selected && ((key === 'workspaceId' && selected.workspaceId) || (key === 'endpointId' && selected.endpointId)))} maxLength={key === 'name' || key === 'workspaceName' ? 200 : 1000} placeholder={placeholder} onChange={event => update({ [key]: key === 'workspaceId' || key === 'endpointId' ? event.target.value.trim() : event.target.value })} />}
   </Field>;
 
-  return <div className="min-h-full text-300 leading-300">
+  return <ResourceInspectorProvider workspaces={discovery.snapshot?.workspaces ?? []} records={records} domains={discovery.snapshot?.domains}
+    busy={busy || versionActive} onOpenWorkspace={selectWorkspace} onOpenHistory={record => void openRecord(record, 'history')}
+    onSourceRun={id => void showDiscoveryRun(id)}>
+  <div className="app-inspection-frame min-h-full text-300 leading-300">
     <div>
       <header aria-label="Application header" className="flex flex-wrap items-center justify-between gap-300 border-b border-rail-active bg-rail bg-rail-sheen px-400 py-300 text-rail-foreground md:px-600">
         <div className="flex min-w-0 flex-wrap items-center gap-200">
@@ -643,10 +661,11 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           </details>
         </div>
       </header>
-      <section aria-label="API identity and shared data" className="flex items-start gap-200 border-b border-border bg-warning-background px-400 py-300 text-200 text-foreground md:px-600">
+      {identityNoticeOpen && <section aria-label="API identity and shared data" className="flex items-start gap-200 border-b border-border bg-warning-background px-400 py-300 text-200 text-foreground md:px-600">
         <ShieldCheck aria-hidden="true" className="icon-size-200 shrink-0 text-warning" />
-        <p><strong>Fabric API calls run as the app owner, not you.</strong> Discovery, checks, and upgrades use the owner's permissions. All signed-in app users share inventory, migration evidence, and edit/delete access. Coordinate changes before starting an upgrade.</p>
-      </section>
+        <p className="flex-1"><strong>Fabric API calls run as the app owner, not you.</strong> Discovery, checks, and upgrades use the owner's permissions. All signed-in app users share inventory, migration evidence, and edit/delete access. Coordinate changes before starting an upgrade.</p>
+        <button type="button" aria-label="Dismiss API identity notice" title="Dismiss notice" className="inline-flex min-h-control w-control shrink-0 items-center justify-center self-center rounded-lg hover:bg-muted" onClick={() => setIdentityNoticeOpen(false)}><X aria-hidden="true" className="icon-size-200" /></button>
+      </section>}
       <main className={`mx-auto ${page === 'guide' ? 'max-w-guide' : page === 'detail' ? 'max-w-detail' : 'max-w-content'} ${page === 'inventory' ? 'inventory-layout' : ''} space-y-600 p-400 md:p-800 xl:p-hero-gutter`}>
         <header aria-label={page === 'detail' ? 'Selected item header' : 'Page header'} className="flex flex-wrap items-center justify-between gap-400 border-b border-border pb-500">
           <div className={`min-w-0 flex-1 ${page === 'inventory' || page === 'detail' || page === 'discovery' ? 'basis-[360px]' : ''}`}>
@@ -728,8 +747,8 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
               onBlur={event => { if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLSelectElement) requestAutoSave(); }}
               onChange={event => { if (event.target instanceof HTMLSelectElement || (event.target instanceof HTMLInputElement && event.target.type === 'checkbox')) requestAutoSave(); }}>
               <div key={details ? 'details' : step} className={details ? 'space-y-500' : 'workflow-step-body min-w-0 space-y-400'}>
-              {!details && <header aria-label="Current migration step" className="group-band rounded-xl p-400">
-                <p className="text-200 font-semibold tracking-wide text-primary">{`STEP ${step + 1} OF ${steps.length}`}</p><h3 className="mt-200 text-500 font-semibold">{steps[step].title}</h3>
+              {!details && <header aria-label="Current migration step" className="rounded-xl border border-border bg-card p-400">
+                <h3 className="text-500 font-semibold">{steps[step].title}</h3>
                 <p className="mt-200 max-w-prose text-200 text-muted-foreground">{[
                   'Establish the recorded endpoint version before choosing the next operation.',
                   'Reconcile table coverage and address blockers before reviewing an upgrade.',
@@ -815,7 +834,7 @@ export default function App({ showItemDetails = false }: { showItemDetails?: boo
           {page !== 'guide' && <button aria-label="Open Migration guide" className="inline-flex min-h-control items-center gap-200 rounded-lg text-primary" onClick={() => navigate('guide')}>Migration guide <ArrowRight aria-hidden="true" className="icon-size-100" /></button>}
         </footer>
     </div>
-  </div>;
+  </div></ResourceInspectorProvider>;
 }
 
 function message(cause: unknown) {

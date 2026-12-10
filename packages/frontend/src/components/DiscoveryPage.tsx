@@ -10,16 +10,13 @@ import { isGuid } from '@/lib/migration';
 import type { DiscoveryRun } from '@rayfin-app/shared';
 import { countDiscoveryRuns } from '@/services/discovery-store';
 import type { IssueSummary } from '@/services/discovery-issues';
-import { discoveryRunTitle } from '@/lib/discovery-issues';
+import { discoveryRunReason, discoveryRunTitle } from '@/lib/discovery-issues';
 
 function runOutcome(run: DiscoveryRun) {
-  if (run.status === 'Failed') return { label: 'Scan failed', description: 'Previously saved inventory remains available.', tone: 'danger' as const };
-  if (run.status === 'Cancelled') return { label: 'Scan stopped', description: 'Saved observations may be incomplete. Previously saved inventory remains available.', tone: 'warning' as const };
-  if (run.status === 'Completed') return { label: 'Discovery succeeded', description: 'Discovery finished for this scope. Metadata-sync version, readiness, and migration acceptance require separate checks.', tone: 'success' as const };
-  if (run.status === 'Partial') return run.workspaceFailures === 0 && run.scannedWorkspaces === run.totalWorkspaces
-    ? { label: 'Finished with metadata findings', description: 'Endpoint discovery finished for this scope, but some capacity or domain details were unavailable.', tone: 'warning' as const }
-    : { label: 'Endpoint inventory incomplete', description: 'Some workspace inventories could not be confirmed. Previously saved inventory was retained.', tone: 'warning' as const };
-  return { label: run.status, description: run.message || 'Item lookup did not establish a confirmed identity. Review the source run.', tone: 'warning' as const };
+  if (run.status === 'Failed') return { label: 'Scan failed', description: discoveryRunReason(run), tone: 'danger' as const };
+  if (run.status === 'Cancelled') return { label: 'Scan stopped', description: run.message || 'Saved observations may be incomplete.', tone: 'warning' as const };
+  if (run.status === 'Completed') return { label: 'Discovery succeeded', description: '', tone: 'success' as const };
+  return { label: run.status, description: discoveryRunReason(run), tone: 'warning' as const };
 }
 
 export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, onRecord, onRun }: {
@@ -55,7 +52,7 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
           <span className="min-w-0 break-words">{workspace ? `Workspace: ${workspace.displayName}` : 'Workspace lookup:'}</span>
           <Identifier label="workspace ID" value={workspaceId} />
         </div> : <p className="mt-100 break-words text-200 text-metadata-foreground">{discoveryRunTitle(latest.scope)}{latest.target ? `: ${latest.target}` : ''}</p>}
-        <p className="mt-100 text-200 text-metadata-foreground">{outcome.description}</p>
+        {outcome.description && <p className="mt-100 break-words text-200 text-metadata-foreground">{outcome.description}</p>}
       </div>
       <div className="grid min-w-0 grid-cols-2 items-center gap-x-400 gap-y-200 border-t border-border pt-300 text-200 sm:grid-cols-3 lg:border-l lg:border-t-0 lg:pl-400 lg:pt-0">
         <p><strong className="block font-numeric text-400 font-semibold">{latest.scannedWorkspaces.toLocaleString()} / {latest.totalWorkspaces.toLocaleString()}</strong>{' '}<span className="text-metadata-foreground">{latest.totalWorkspaces === 1 ? 'Workspace' : 'Workspaces'} checked</span></p>
@@ -90,12 +87,22 @@ export function DiscoveryPage({ discovery, review, records, focus, onWorkspace, 
         <p>Findings are grouped by resource and error code. Acknowledgement changes review state, not resolution. Record resolution saves a user-reported closure with a reason; only a newer successful observation confirms recovery. A newer failure reopens a resolved finding.</p>
         <p>Latest scan findings are deduplicated findings last reported by the last finished scan. Source-run details retain its original trace. All unresolved findings can include earlier scans.</p>
         <p>Last reported is the finding's latest discovery observation, not a synchronization or capacity health-check timestamp.</p>
+        <h3 className="font-semibold text-foreground">Run evidence</h3>
+        <p>History is shared editable app data, not an immutable compliance audit. Refresh audit only reloads saved evidence; Discover again and Repeat lookup start new discovery operations.</p>
+        <p>Workspace snapshots count first observations, updates and unchanged saved snapshots, not Fabric resource creation or deletion. Resource change events compare selected metadata; incomplete scans retain prior observations.</p>
+        <p>Coverage counts unique resources, not HTTP attempts. Environment inventory omits empty and staging-only workspaces; explicit lookups may retain empty workspaces. Expected exclusions do not explain Partial by themselves.</p>
+        <p>Run duration includes client work, waits and saving. API duration measures observed transport/response handling, excluding audit writes and retry waits; neither is Fabric execution time. An HTTP response does not establish complete collection or a successful save, and an unconfirmed attempt does not establish dispatch or cancellation.</p>
+        <p>API rows shorten saved routes using {'{id}'} for workspace IDs; expand for the actual saved URL. Workspace names come from currently loaded inventory. Key events hides routine collection ticks; All activity and exports retain them.</p>
+        <p>No credentials, raw provider bodies or continuation tokens are collected. Missing historical traces cannot be reconstructed.</p>
       </div>
     </details>
     </div>
     {historyCount.key === countKey && historyCount.error && <p role="alert" className="text-200 text-warning">{historyCount.error}<button className="ml-200 min-h-control rounded-lg text-primary hover:underline" onClick={() => setCountRevision(value => value + 1)}>Retry history count</button></p>}
     <div id="discovery-panel" role="tabpanel" aria-labelledby={`discovery-${tab}-tab`}>
       {tab === 'history' ? <DiscoveryHistory runs={discovery.runs} records={records} focus={focus} workspaces={discovery.snapshot?.workspaces}
+        findingsRunId={latest?.id} onFindings={() => {
+          setChoice({ tab: 'issues', focus }); document.getElementById('discovery-issues-tab')?.focus();
+        }}
         totalCount={historyCount.key === countKey ? historyCount.count : undefined}
         onRetry={(record, retryOf) => void discovery.enqueue(record, retryOf).then(() => setError('')).catch(cause => setError(`Could not queue discovery. ${String(cause)}`))} />
         : <DiscoveryIssues latestRunId={latest?.id} revision={discovery.revision} workspaces={discovery.snapshot?.workspaces ?? []} records={records} onWorkspace={onWorkspace} onRecord={onRecord} onRun={onRun} onChanged={review?.refresh} />}

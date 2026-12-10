@@ -7,11 +7,132 @@ inspired by SQL Server Evolution Atlas without copying its artwork or implementa
 Improve the overview, item history, migration workflow, discovery, and guide while
 preserving operational behavior and evidence integrity.
 
-The first-pass implementation was subsequently approved, verified locally, and deployed
-to the existing recorded app for user validation. Signed-in acceptance remains pending.
-That pass added no backend capability, data model, authentication flow, or dependency.
-The second-pass polish below is now deployed to the same recorded app.
-Signed-in visual acceptance remains pending.
+## Current status - consolidated 2026-12-09
+
+The approved UI implementation is complete locally. Release acceptance is not.
+This section, the current design decisions, and the remaining-work checklist
+take precedence over historical descriptions later in this document.
+Consolidating this plan does not authorize deployment or live-data changes.
+
+| Workstream | Implemented locally | Recorded deployment | Acceptance status |
+| --- | --- | --- | --- |
+| Foundation, shell, overview, history, discovery, workflow and illustrated guide | Yes | First pass deployed 2026-12-08 | Signed-in hosted acceptance pending |
+| Gradient, filter, checkbox and disclosure polish | Yes | Second pass deployed 2026-12-08 | Signed-in hosted acceptance pending |
+| Glow, primary-icon growth and diagonal reflection | Yes | Not deployed | Local checks recorded; hosted acceptance pending |
+| Neutral light surfaces, Emerald appearance and browser-local preferences | Yes | Not deployed | Local checks recorded; hosted acceptance pending |
+| Resource inspector, focused guide and calmer workflow diagnostics | Yes | Not deployed | Local checks recorded; hosted acceptance pending |
+| Scannable discovery history, compact activity and explicit audit availability | Yes | Not deployed | Local checks recorded below; hosted acceptance pending |
+| Discovery evidence simplification: two-line headers, key-event defaults and flat API rows | Yes | Not deployed | Static/regression and read-only local browser checks passed; hosted acceptance pending |
+| Expanded event icons, full identifiers and stationary guide step selection | Yes | Not deployed | Static/regression and read-only local browser checks passed; hosted acceptance pending |
+| Historical trends, video, permanent navigation rail and compact density | Deferred | Not applicable | Optional; not part of current delivery |
+
+### Latest recorded evidence
+
+- Static checks passed: typecheck, production build, lint and functions validation.
+  The existing large JavaScript chunk warning remains visible.
+- The latest event-detail and guide-position campaign passed **646 tests**:
+  75 tooling, 40 functions and 531 frontend tests. Regression coverage includes
+  full event identifiers, contextual count units, stationary local guide
+  selection and keyboard visibility. Earlier totals and worker-start timeouts
+  remain historical evidence, not failures in this campaign.
+- Local read-only browser checks covered responsive layouts, themes, contrast,
+  reduced motion, keyboard navigation, focus handling and resource inspection.
+  The earlier 32-sample discovery matrix passed; ten text-contrast samples had
+  a minimum of 4.7159:1. Desktop API rows were 40px high.
+- The guide follow-up passed 40 pointer/keyboard samples across four widths
+  and both themes, with a maximum scroll-position change of 0px for visible-tab
+  selection. Offscreen keyboard selection, full-guide navigation and external
+  blocker deep links retained intentional scrolling and focus behavior.
+  Expanded event details passed eight responsive/theme samples; full workspace
+  identifiers wrapped without clipping and displayed counts matched the saved
+  event (9 endpoints returned, 8 retained, 1 staging endpoint excluded).
+  Twenty-four text/icon contrast samples had a minimum of 6.4695:1.
+- This evidence does not establish screen-reader acceptance, cross-browser
+  coverage, actual browser-chrome zoom, performance budgets, hosted sign-in,
+  or safe CRUD/second-user acceptance.
+- The latest recorded deployment is the second pass, built
+  `2026-12-08T22:00:51.272Z`, build
+  `639c3331-8b2d-41ec-a183-9459832eee1c`, release `2026.12.07`.
+  This is historical deployment evidence, not a new verification of remote state.
+
+Older test totals and build identifiers below describe their own revisions;
+they are not the current local test total or proof that later changes are hosted.
+
+## Remaining work and acceptance checklist
+
+Use this as the single open-work checklist. Record the revision/build, environment,
+exact command or manual scenario, result, and any blocker when closing an item.
+Do not mark blocked or unexecuted checks as passed.
+
+- [x] **P0 - Consolidate the plan.** Establish current status, superseding design
+  decisions, one remaining-work checklist and preserved historical evidence.
+- [ ] **P1 - Complete local accessibility and browser acceptance.**
+  Test screen-reader announcements for guide selection, resource navigation,
+  disabled-action reasons and async status/error updates. Verify keyboard focus,
+  native dialog modality, popovers and sticky controls in current stable Edge
+  and Chrome as the initial desktop acceptance matrix; record versions and
+  limitations. This is a validation target, not a claim of existing browser
+  certification. Include other browsers/devices if required by the actual host.
+  Perform real browser-chrome 200% zoom in both themes on overview, guide,
+  workflow, history and inspector. Pass when content and actions remain usable,
+  focus is not obscured, and wide tables scroll locally.
+- [ ] **P2 - Establish representative performance evidence.**
+  Use sanitized local fixtures, not a new tenant scan. Record fixture size,
+  browser/device, load time, filtering latency and scrolling responsiveness for
+  grouped/flat inventory and history. Establish explicit budgets before judging
+  the measurements; fix measured usability regressions rather than treating the
+  bundle warning alone as a failure. No performance guarantee is recorded yet.
+- [ ] **P3 - Resolve validation reliability.**
+  Investigate recurring Vitest worker-start timeouts independently of UI behavior.
+  Record a reproducible cause/fix or a documented environment limitation.
+  Do not hide failures by weakening tests or increasing operational timeouts.
+  Keep the original failures and successful reruns in the evidence.
+- [ ] **R1 - Prepare the exact release candidate.**
+  Resolve P1-P3 or explicitly document an accepted limitation. Run
+  `npm run deploy:check` on the intended final revision and preserve its result.
+  Confirm the existing app/database identities, release procedure and target;
+  obtain separate authorization for the remote write. Earlier validation
+  receipts do not certify a changed revision.
+- [ ] **R2 - Deploy and validate the approved hosted revision.**
+  Depends on R1 and deployment authorization. Verify the emitted build identity
+  and protected asset access, signed-out behavior, valid-session restoration,
+  stale-session handling, and actual Fabric host handoff/appearance where
+  applicable. Repeat core UI paths against the hosted build; local auto-login
+  is not hosted authentication evidence.
+- [ ] **R3 - Complete safe persistence and shared-access acceptance.**
+  Depends on R2 and an approved disposable test scope with approved test users.
+  Exercise registration/create, reload, edit, reload, delete and reload; verify
+  saved evidence and intended second-user visibility. Do not write to shared
+  production records or run scans, checks or upgrades merely to validate styling.
+  If no safe scope is available, record the blocker and obtain an explicit
+  acceptance deferral rather than silently counting this as passed.
+- [ ] **R4 - Close documentation and user acceptance.**
+  Depends on R2 and completion or explicit disposition of R3. Refresh affected
+  screenshots using sanitized examples, check user documentation against the
+  final UI, and record user-facing changes through the existing release process.
+  Record signed-in visual acceptance and remaining limitations before publication.
+  Do not invent a release number or count optional work as delivered.
+
+P1-P3 can be investigated independently. R1 follows their disposition; R2
+requires R1; R3 requires R2 and a safe scope; R4 closes the release. No additional
+decorative effects or new product features are required to complete this scope.
+
+### Superseded decisions
+
+| Earlier direction | Current decision |
+| --- | --- |
+| Broad navy/teal gradients and pastel row fills | Neutral light canvas and rows; restrained dark depth and selective decorative accents |
+| Document-scoped theme toggle without persistence | Approved browser-local Light/Dark/System and Emerald/Ocean/Violet preferences; explicit host precedence in System |
+| Sticky six-category chapter navigation as the default | Four focused guide panels, with secondary full-guide reading and contents |
+| Decorative green competing with warning surfaces | Neutral workflow containers and high-contrast primary actions; semantic alerts carry outcome meaning |
+| Resource names mainly acting as labels | One saved-information inspector; filtering and operational navigation remain explicit separate actions |
+
+## Historical delivery record - first and second passes
+
+The following records retain the decisions and evidence for those revisions.
+The first and second passes were deployed to the existing protected app; their
+signed-in acceptance remains pending. They do not include the later local
+follow-ups described at the end of this document.
 
 ### First-pass implementation status
 
@@ -19,8 +140,8 @@ Signed-in visual acceptance remains pending.
 | --- | --- |
 | 0 - Baseline | Reviewed the reference, existing screenshots, source, and baseline tests |
 | 1-2 - Visual foundation and shell | Implemented navy/teal themes, typography, semantic surfaces, focus treatment, and navigation |
-| 3 - Overview and inventory | Implemented clearer metrics, filter hierarchy, and selection-scoped version-check actions |
-| 4 - Item history | Implemented UTC date groups, combined filters, ordering, evidence panels, and explicit export criteria |
+| 3 - Item history | Implemented UTC date groups, combined filters, ordering, evidence panels, and explicit export criteria |
+| 4 - Overview and inventory | Implemented clearer metrics, filter hierarchy, and selection-scoped version-check actions |
 | 5 - Workflow and discovery | Implemented stronger step, finding, evidence, and next-action hierarchy |
 | 6 - Guide | Implemented journey cards, concise/full reading modes, structured chapter guidance, and schematic illustrations |
 | 7 - Validation | Local checks, the full release gate, deployment, and identity checks passed; signed-in acceptance remains outstanding |
@@ -55,7 +176,7 @@ remain distinct from organizational teal/blue/violet accents.
 - Guide chapters use differentiated gradient bands and centered chevrons.
 
 No schema, authentication, API, confirmation, or shared-data policy changed.
-The deployment evidence later in this document refers to the first pass only.
+The deployment records below identify first- and second-pass evidence separately.
 
 #### Second-pass validation
 
@@ -136,25 +257,39 @@ the user's browser sign-in.
 | [Timeline](https://evo.mssql.biz/timeline/) | Date groups, connected cards, filters, ordering, detail panel | Category colors organize cards; explicit labels establish outcomes |
 | [Evolution](https://evo.mssql.biz/evolution/) | Coordinated chart/legend styling and honest metric definitions | Do not imply historical trends from activity counts |
 
-## Design decisions
+## Current design decisions
 
 - **Tone:** Precision.
-- **Signature:** coordinated navy/teal gradients with restrained accent edges for
-  selected navigation, active scope, and the current workflow step.
-- **Palette:** navy identity surfaces, teal interaction accents, neutral content
-  surfaces; reserve green, amber, and red for meaningful operational states.
-- **Themes:** first-class light and dark themes. Preserve existing host appearance
-  handling and the document-scoped user toggle; do not silently add persistence.
-- **Typography:** retain Manrope as the base, use a complementary heading treatment,
-  and preserve distinct numeric and monospace roles. Prefer the existing font
-  assets/fallbacks; verify whether another font is necessary before adding a request.
-- **Surfaces:** coordinated gradient cards and group bands, modest rounding, and
-  focused hover shadows; keep gradients quiet behind evidence and dense controls.
+- **Signature:** precise neutral surfaces, restrained accent edges and selective
+  glow/reflection on summary, guide and history cards, not dense evidence rows.
+- **Palette:** Emerald by default, with Ocean and Violet alternatives. Keep
+  decorative workspace accents distinct from labelled semantic outcomes.
+- **Themes:** first-class Light, Dark and System modes with validated browser-local
+  preferences. System follows explicit host appearance before device preference.
+  Preference storage failures remain visible.
+- **Typography:** Manrope base and Space Grotesk headings, with distinct numeric
+  and monospace roles. Reuse the established assets and fallbacks.
+- **Surfaces:** neutral light canvas, white cards, neutral child rows and hover
+  states; dark mode retains restrained depth. Keep selection distinct from hover.
+  Motion respects reduced-motion, forced-colors and pointer capabilities.
 - **Navigation:** retain Migration overview, Discovery, and Migration guide as the
-  three global destinations. Use local chapter navigation for long guidance.
-  Do not add a permanent sidebar solely to resemble the reference.
+  three global destinations. Show one selected workflow step or focused guide
+  panel; offer full-guide reading separately. Resource names open one inspector
+  with related-resource Back navigation, nonmodal desktop and modal mobile
+  presentation. Do not add a permanent sidebar solely to resemble the reference.
+- **Diagnostics:** concise collapsed trace summaries, with complete evidence
+  available. Missing operation IDs, mismatched targets, blockers and uncertain
+  outcomes stay visible; elapsed observation time is not server execution time.
 - **Density:** simplify hierarchy rather than indiscriminately increasing padding.
   Retain space for operational inventory on wide screens.
+- **Discovery evidence:** two-line desktop run headers omit zero comparison
+  categories. Generic explanations live in Discovery help. Collection breakdown
+  and technical details start closed; Run ID and the original outcome message
+  remain in technical details. Activity defaults to Key events; All recorded
+  activity and exports retain routine ticks. API attempts are flat chronological
+  rows with saved method/route visible and actual URLs in expansion. Per-run
+  sub-tabs have no sampled count badges. Exceptions, uncertain outcomes and
+  unavailable history remain explicit.
 - **Tokens:** define visual values in `global.css`, consume semantic utilities in
   components, and avoid another parallel styling system.
 
@@ -177,7 +312,11 @@ the user's browser sign-in.
 8. Never put customer identifiers, credentials, or raw provider responses into
    committed screenshots, design examples, or browser-test artifacts.
 
-## Implementation sequence
+## Original implementation sequence - completed reference
+
+Phases 0-6 describe the original implementation, not a new backlog. Later
+follow-ups supersede presentation details where noted above. Phase 7 release
+closure is tracked by the consolidated remaining-work checklist.
 
 ### Phase 0 - Baseline and screen specification
 
@@ -383,7 +522,7 @@ npm exec --yes --package=node@24 --call "npm run deploy:check"
 
 Keep typecheck separate: the frontend build uses `--noCheck`.
 
-### Recorded implementation validation
+### Historical first-pass implementation validation
 
 Each npm command below was executed from the repository root with Node 24 using
 `npm exec --yes --package=node@24 --call "<command>"`.
@@ -424,7 +563,7 @@ Read-only browser checks used the supported local frontend at
   application page errors were captured during the overview, Discovery, guide,
   and history interaction checks.
 
-### Deployment for user validation
+### Historical first-pass deployment for user validation
 
 Deployed on 2026-12-08 to the existing `fabric-sqlep-mds-upgrade` app in
 `UpdadeSQLEPV2`, using the recorded workspace and installed Rayfin CLI.
@@ -447,15 +586,9 @@ Deployed on 2026-12-08 to the existing `fabric-sqlep-mds-upgrade` app in
   No authentication settings or protections were weakened. The user requested
   deployment for their own validation; signed-in acceptance remains theirs.
 
-Outstanding before publication:
-
-- Verify the actual standalone/embedded signed-in authentication posture,
-  stale-session paths, hosted build identity, and host appearance.
-- Use an approved disposable test scope for create/reload/update/delete and
-  second-user shared-access checks. The available backend contains shared live
-  records, so these writes were deliberately not attempted.
-- Complete deployed screenshot review, browser-chrome 200% zoom, and release
-  acceptance. No SQL endpoint upgrade or discovery scan was run.
+The remaining-work checklist at the top consolidates publication blockers from
+this pass and subsequent follow-ups. No SQL endpoint upgrade or discovery scan
+was run during this validation.
 
 ### Browser and persistence matrix
 
@@ -580,8 +713,12 @@ The combined light-mode and inventory refinement is implemented locally:
 - Light mode uses a neutral `#F8FAFC` canvas without atmospheric color overlays,
   white cards and workspace headers, neutral inset children and hover states,
   and distinct selection. Dark mode retains depth and restrained group washes.
-- Emerald is the default brand accent. Appearance settings offer Emerald, Ocean,
-  and Violet independently of Light, Dark, or System. Validated browser-local
+- Emerald is the default brand accent. Separate Theme and Accent color header
+  menus offer Light, Dark, or System and Emerald, Ocean, or Violet respectively.
+  Only one menu opens at a time. Compact icon/swatch options retain accessible
+  radio behavior, selection checks, and keyboard focus. Menus align to their
+  trigger's right edge with an 8px gap below the header, subject to viewport
+  collision handling. Validated browser-local
   preferences persist across reloads; storage failures are reported. System
   follows explicit host appearance before device preference.
 - Both inventory tabs use balanced teal, blue, and violet strips and folder
@@ -661,3 +798,224 @@ the complete App suite passed on rerun. No runner configuration, application
 timeouts, or operational behavior was changed to hide these failures.
 
 This follow-up is not deployed.
+
+## Focused navigation and resource inspection follow-up
+
+- Workspace, capacity and domain names open one saved-information inspector.
+  Desktop remains nonmodal; mobile uses a native modal full-screen sheet.
+  Related resources share a Back stack, and Close/Escape restores opener focus.
+  Filtering, opening full details/history, source runs, and external Fabric
+  navigation remain explicit separate actions. Inspection itself does not
+  register, scan, assess, upgrade, or write records.
+- Saved metadata, provenance, source observation, unresolved lookups, incomplete
+  inventory and loaded-scope counts stay distinct from live health and tenant
+  totals. Normal capacity state and repetitive provenance leave grouped headers;
+  exceptions remain visible.
+- The guide defaults to four accessible focused panels. The former six-category
+  menu is removed from this mode. Full-guide reading and contents remain
+  secondary; remediation targets and recognized guide hashes reveal their panel
+  without altering migration state or unknown host fragments.
+- Workflow selection and evidence-confirmed checkmarks remain separate. Neutral
+  wrappers replace competing colored rails and the redundant step eyebrow.
+  High-contrast neutral primary operation buttons avoid green/amber clashes.
+  Disabled assessment actions explain why they cannot run.
+- Collapsed API summaries show the route, result state, last HTTP observation,
+  and observed elapsed time. Complete diagnostics remain available, while
+  missing operation references and mismatched targets stay visible when closed.
+  Unknown outcomes, operation correlation, recovery audit, polling/Retry-After,
+  and explicit upgrade confirmation retain their existing safeguards.
+
+This follow-up is local only; it does not authorize or perform deployment.
+
+Validation evidence:
+
+- Commands used the existing Node 24 wrapper
+  (`npm exec --yes --package=node@24 --call "<command>"`).
+  `npm run typecheck`, `npm run build`, `npm run lint`, and
+  `npm run validate:functions` passed. The final frontend build and lint also
+  passed after the navigation busy guard changed.
+- The test campaign verified 611 tests: 75 tooling, 40 functions, and 496
+  frontend tests, including the final inspector regression. The initial
+  `npm test -- -- --pool=threads --maxWorkers=1` campaign encountered a
+  DiscoveryViews worker-start timeout; its unchanged 23-test suite passed on
+  rerun. A later focused MigrationAssessment run also encountered a worker-start
+  timeout; its unchanged 32-test suite passed on rerun. These were runner startup
+  failures, not successful initial runs.
+- Final focused App and ResourceInspector tests passed together (81 tests);
+  MigrationApiTrace passed (3 tests). The inspector preserves readable
+  information while blocking navigation during ongoing work.
+- Local browser checks covered 320, 768, 1280, and 1920 pixel widths in Light
+  and Dark modes: inspector modality and scrolling, desktop background access,
+  mobile focus trapping, Back/Escape focus restoration, explicit filtering,
+  all resource tabs, focused guide/full reading, and workflow diagnostics.
+  Guide browser Back restored the selected panel; reduced-motion navigation
+  had zero-duration transitions and animations.
+- Thirty contrast samples across all three palettes and both modes had no
+  failures; the minimum measured ratio was 4.7159:1. No layout overflow or
+  application window errors remained in the checked paths.
+- A transient saved-discovery read failure surfaced an actionable error and
+  recovered through the read-only reload action. Inspection and validation did
+  not run discovery, version checks, preflight, upgrades, or record writes.
+  CRUD persistence checks were deliberately not performed against shared live
+  records; this change adds no persistence mutation path.
+
+## Discovery evidence simplification - local, not deployed
+
+This pass supersedes the earlier clarity pass's visible explanatory blocks,
+sampled sub-tab badges, fully visible coverage and grouped request cards.
+
+### Delivered
+
+- Two-line desktop headers: UTC date and scope, then non-zero workspace snapshot
+  comparisons. Status, included scope and disclosure align separately; mobile
+  stacks these regions without horizontal overflow. First observed does not mean
+  a newly created Fabric resource. Run ID/copy moved into technical details.
+- Removed per-run evidence/timing documentation, coverage explanations, repeated
+  current-name suffixes and per-request timing disclaimers. Their semantics
+  appear once in Discovery help and [the discovery guide](discovery.md).
+- Overview shows duration, checked coverage, included inventory and real save
+  evidence. Collection breakdown and technical details start closed; the
+  observation timestamp remains on the collection heading.
+- Recognized, consistent app-generated Partial summaries show only specific
+  findings, such as three capacity metadata issues. Unfamiliar/inconsistent
+  messages stay intact. Original messages and lifecycle times remain accessible;
+  scope exclusions are never invented as the cause. The latest run links to its
+  scan findings and transfers keyboard focus to the Issues tab.
+- Activity defaults to server-filtered key events, including workspace results,
+  enrichment/coverage, run/save milestones, warnings and findings. Routine page
+  ticks remain in All recorded activity and complete exports. Stage pills use
+  content width; disclosures appear only when additional evidence is available.
+- API attempts use compact chronological rows. Stored methods and recognizable
+  routes remain visible; only workspace IDs in known routes become `{id}`.
+  Expansion preserves actual URLs, full workspace names/IDs, pages, attempts,
+  request IDs, distinct actors/correlation IDs, retries and diagnostic messages.
+  Workspace labels truncate visually rather than forcing healthy rows taller.
+- Removed per-run sub-tab count badges rather than adding total-count queries.
+  Availability sampling, distinct empty/unavailable/error/no-match states,
+  advancing cursor pagination, all source records and export behavior remain.
+- Refresh stays read-only. Repeating discovery/lookup remains explicit and
+  guarded. Archive/restore/Undo remains under More; missing-registration reasons
+  stay visible beside the disabled repeat action.
+
+### Validation
+
+Commands used `npm exec --yes --package=node@24 --call "<command>"`.
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | Passed, including after the final density refinement |
+| `npm run build` | Passed, including after the final refinement; existing large-chunk warning remains |
+| `npm run lint` | Passed, including after the final refinement |
+| `npm test -- -- --pool=threads --maxWorkers=1` | Passed: 75 tooling + 40 functions + 528 frontend = 643 tests |
+| `npm run validate:functions` | Passed: eight authored/generated functions; no unsafe Functions casts |
+| `npm run -w @rayfin-app/frontend test -- src/components/DiscoveryRunAudit.spec.tsx src/components/DiscoveryViews.spec.tsx src/services/discovery-store.spec.ts --pool=threads --maxWorkers=1` | Passed: 75 tests after the final density refinement |
+
+Read-only browser checks used the supported local preview at
+`http://localhost:5173/`:
+
+- Final matrix: four detail views at 320, 768, 1280 and 1920 CSS pixels in Light
+  and Dark, 32 samples. No document/control overflow, persistent UI alerts or
+  application window errors. At desktop widths the first header line stayed
+  on one line and all 25 displayed API rows stayed 40px high.
+- Ten contrast samples across both themes had a minimum of
+  4.715921509831202:1. Reduced-motion transition and animation durations were 0s.
+- The latest saved run's 28/28 checked workspaces, 17 included workspaces,
+  46 endpoints and three capacity issues matched its real saved record.
+  The shortened explanation preserved its complete original message.
+- Key events showed no routine page-request ticks; All recorded activity
+  exposed seven such ticks on the sampled page. Keyboard expansion exposed
+  the actual saved API URL, Page and Attempt. More closed with Escape and
+  restored focus. Historical unavailable traces, unchanged lookup history and
+  navigation back to latest scan findings were exercised without operational
+  actions.
+- Three transient HTTP 401 console entries after a build-triggered reload
+  recovered through the existing authentication path. Final history/audit
+  reads settled with no persistent error; authentication was not weakened.
+- Preview left at Light/Emerald, 1280px, latest run Overview, with collection
+  and technical details closed.
+
+No deployment, discovery, migration, registration, archive, review or shared
+CRUD writes were performed. Hosted authentication, screen-reader/cross-browser
+acceptance and safe disposable CRUD/second-user checks remain release work in
+the consolidated checklist, not claimed by this local read-only campaign.
+
+## Discovery run history and audit clarity follow-up - local, not deployed
+
+Historical first-pass delivery and validation evidence follows. The evidence
+simplification section above supersedes its presentation/default decisions.
+
+- Run headers lead with UTC date and scope, and show workspace snapshot
+  comparisons separately from saved run scope. Right-side square disclosures,
+  one copyable Run ID and consolidated lookup targets reduce duplication.
+- Non-success outcomes expose their original saved explanation. A Partial run
+  with all workspaces checked can still have enrichment errors; expected scope
+  exclusions are not invented as the cause.
+- Overview emphasizes observed duration, checked coverage and save evidence.
+  Workspace and SQL endpoint coverage use separate compact lists. Exact
+  lifecycle timestamps, initiator identity and API identity remain available
+  in technical details. The shared-editable-audit notice appears once per history.
+- Activity uses compact expandable rows, UTC date headings and time labels.
+  Warning/error explanations remain visible when collapsed. All recorded
+  activity and server-filtered key events preserve chronological ordering and
+  cursor pagination; useful correlation/resource identifiers remain accessible.
+- API calls default to all recorded attempts and display the saved method and
+  route, result, timestamp, page, attempt and observed duration. Needs attention
+  is an explicit filter. Actual attempt records remain visible when lifecycle
+  markers are absent; historical requests are never reconstructed.
+- Unfiltered first-page reads establish recorded-event availability separately
+  from active filters. Tab badges are exact only when the sample has no next
+  page; otherwise a plus sign marks a lower bound. Missing detail does not become
+  a zero badge. Empty pages with continuations keep Next available.
+- API/change-history loading, read errors, missing historical detail, empty
+  recorded history and no filter matches have distinct presentations. Confirmed
+  empty unfiltered history omits unnecessary filters and zero-result pagination;
+  no-match searches keep their controls.
+- Refresh audit remains read-only. Export is secondary; starting another
+  discovery/lookup is visually distinct, retains existing guards, and is never
+  automatic. Archive/restore lives under More, with Escape/focus handling and
+  existing success/error/Undo behavior preserved.
+
+### Static and regression evidence
+
+Commands used `npm exec --yes --package=node@24 --call "<command>"`.
+
+| Command | Result |
+| --- | --- |
+| `npm run typecheck` | Passed on the final implementation |
+| `npm run build` | Passed on the final implementation; existing large-chunk warning remains |
+| `npm run lint` | Passed on the final implementation |
+| `npm test -- -- --pool=threads --maxWorkers=1` | Passed: 75 tooling, 40 functions and 519 frontend tests; 634 total before the final pagination regression |
+| `npm run -w @rayfin-app/frontend test -- src/components/DiscoveryRunAudit.spec.tsx src/components/DiscoveryViews.spec.tsx src/services/discovery-store.spec.ts --pool=threads --maxWorkers=1` | Passed: 67 tests after the final pagination regression and browser refinements |
+| `npm run validate:functions` | Passed: 8 authored/generated functions; zero unsafe function casts |
+
+Across the full campaign and final focused run, 635 distinct tests were verified.
+Regressions cover legacy detail availability, recorded API attempts without
+lifecycle markers, attention filtering, lower-bound counts, no-match searches,
+read failures, key-event filtering, visible Partial reasons, archive behavior,
+and empty pages with continuations. No operational API or schema was changed.
+
+### Read-only browser evidence
+
+- Validated the supported local app at `http://localhost:5173`. Overview,
+  Activity, API calls and Inventory changes passed 32 width/theme samples:
+  320, 768, 1280 and 1920 CSS pixels in Light and Dark, with no page overflow,
+  visible alerts or captured application window errors.
+- Confirmed a saved Partial reason remained visible despite complete checked
+  coverage. Compared a lookup's displayed scope/comparison with its saved run:
+  one workspace, one endpoint, zero first-observed, zero updated, one unchanged.
+  The available change audit correctly reported no detailed differences.
+- A newer saved run displayed recorded methods/routes with All recorded attempts
+  selected. An older untraced run showed one unavailable-state message without
+  misleading filters or a prompt promising successful requests.
+- Key events produced a shorter chronological list; rows opened by keyboard.
+  A no-match API search retained its controls. Target identifiers were shown
+  once, tab Home navigation selected/focused Overview, and More closed with
+  Escape and restored trigger focus without invoking archive.
+- Six rendered text/background contrast samples in both themes measured at least
+  4.7159:1. Reduced motion gave disclosure transitions/animations zero duration.
+  The preview was left on Light with its existing Emerald accent.
+- No discovery, version check, preflight, upgrade, export download, archive,
+  registration or other live record write was performed. Persistence mutations
+  remain subject to the approved disposable-scope acceptance checklist.
+  Hosting authentication and deployed acceptance were not certified by this
+  local pass; no deployment was performed.

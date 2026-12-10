@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createAssessment } from '../dist/assessment.js';
+import { assertAssessmentAttempt } from '@rayfin-app/shared';
 
 const workspaceId = '00000000-0000-0000-0000-000000000001';
 const endpointId = '00000000-0000-0000-0000-000000000002';
@@ -196,6 +197,47 @@ test('running, failed and temporarily unavailable LRO results never become succe
   assert.equal(result.attempt.operationId, operationId);
 });
 
+test('preserves failed operation diagnostics and non-retriable remediation without fetching a result or resubmitting', async () => {
+  const error = { errorCode: 'AdalRefreshTokenException',
+    message: 'Couldn\u2019t\u202frun query.\u202fThe\u202fMicrosoft\u202fEntra\u202fID\u202ftoken\u202fneeds to be refreshed.\u202fHave the warehouse owner\u202flog in again.\u202fIf\u202fthey\u2019re\u202funavailable,\u202fuse the takeover feature.',
+    isRetriable: false };
+  for (const kind of ['preflight', 'upgrade']) {
+    const calls = [];
+    const result = await createAssessment(() => 'test-only', async (url, options) => {
+      calls.push({ url, method: options.method });
+      return json({ status: 'Failed', createdTimeUtc: '2026-12-09T10:26:42.6054206',
+        lastUpdatedTimeUtc: '2026-12-09T10:26:43.353535', percentComplete: null,
+        error, blobInfoId: null, resultContentType: null }, 200, { requestId: 'operation-request' });
+    })(workspaceId, endpointId, kind, operationId);
+    assert.equal(result.attempt.state, 'Failed');
+    assert.equal(result.attempt.httpStatus, 200);
+    assert.equal(result.attempt.requestId, 'operation-request');
+    assert.equal(result.attempt.operationId, operationId);
+    assert(result.attempt.message.includes(`${error.errorCode}: ${error.message}`));
+    assert.match(result.attempt.message, /non-retriable.*Resolve the cause/);
+    assert.equal(result.preflight, undefined);
+    assert.equal(result.upgrade, undefined);
+    assert.deepEqual(calls, [{ url: `https://api.fabric.microsoft.com/v1/operations/${operationId}`, method: 'GET' }]);
+    assertAssessmentAttempt(result.attempt);
+  }
+});
+
+test('failed operation diagnostics tolerate missing or malformed details and respect the persisted message limit', async () => {
+  for (const error of [undefined, null, 'invalid', {}, { errorCode: 123, message: {}, isRetriable: 'false' }]) {
+    const result = await createAssessment(() => 'test-only', async () => json({ status: 'Failed', error }))
+      (workspaceId, endpointId, 'preflight', operationId);
+    assert.equal(result.attempt.state, 'Failed');
+    assert.match(result.attempt.message, /Fabric did not return usable error details/);
+    assert.doesNotMatch(result.attempt.message, /non-retriable|\[object Object\]/);
+    assertAssessmentAttempt(result.attempt);
+  }
+  const result = await createAssessment(() => 'test-only', async () => json({ status: 'Failed',
+    error: { errorCode: 'Error'.repeat(100), message: 'Detail'.repeat(1000), isRetriable: false } }))
+    (workspaceId, endpointId, 'preflight', operationId);
+  assert.match(result.attempt.message, /non-retriable/);
+  assertAssessmentAttempt(result.attempt);
+});
+
 test('resumes a saved preflight when the operation endpoint returns the completed result directly', async () => {
   const body = { evaluatedTableCount: 36, eligibleTableCount: 36, blockers: [] };
   const calls = [];
@@ -246,6 +288,7 @@ test('accepted requests without usable operation references remain uncertain', a
   for (const headers of [{}, { Location: 'https://outside.invalid/private' }]) {
     const result = await createAssessment(() => 'test-only', async () => json(null, 202, headers))(workspaceId, endpointId, 'preflight');
     assert.equal(result.attempt.state, 'Unknown');
+    assert.match(result.attempt.message, /No operation ID was saved. You can run preflight again/);
   }
 });
 

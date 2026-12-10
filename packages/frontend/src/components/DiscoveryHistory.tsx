@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Archive, ArchiveRestore, ChevronDown, Download, Radar, X } from 'lucide-react';
+import { Archive, ArchiveRestore, ChevronDown, Download, Ellipsis, Radar, X } from 'lucide-react';
 import type { DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
 import { archiveDiscoveryRun, discoveryManifest, getDiscoveryRun, initialHistoryFilter, listDiscoveryPage, type DiscoveryHistoryFilter } from '@/services/discovery-store';
-import { Identifier, RelativeTime, StatePill } from './MetadataPresentation';
+import { Identifier, StatePill } from './MetadataPresentation';
 import { CursorPagination } from './InventoryNavigation';
 import type { WorkspaceInventory } from '@/services/fabric-discovery';
-import { discoveryRunTitle } from '@/lib/discovery-issues';
+import { discoveryRunReason, discoveryRunTitle } from '@/lib/discovery-issues';
 import { exportDiscoveryEvents } from '@/services/discovery-audit';
 import { DiscoveryRunAudit } from './DiscoveryRunAudit';
 
@@ -14,9 +14,10 @@ const control = 'min-h-control min-w-0 rounded-lg border border-border bg-card p
 const action = 'inline-flex min-h-control items-center justify-center gap-200 rounded-lg px-200 text-left text-primary hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50';
 const runAction = `${action} border border-border bg-card text-200`;
 
-export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [], totalCount }: {
+export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [], totalCount, findingsRunId, onFindings }: {
   runs: DiscoveryRun[]; records: MigrationRecord[]; onRetry(record?: MigrationRecord, retryOf?: string): void;
   focus?: DiscoveryFocus; workspaces?: WorkspaceInventory[]; totalCount?: number;
+  findingsRunId?: string; onFindings?(): void;
 }) {
   const [filter, setFilter] = useState(initialHistoryFilter);
   const [navigation, setNavigation] = useState<{ cursor?: string; previous: (string | undefined)[] }>({ previous: [] });
@@ -88,7 +89,7 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
       {requestedSource ? <div className="inline-flex max-w-full flex-wrap items-center gap-200 rounded-lg border border-primary/20 bg-accent px-200">
         <span title={requestedSource.id}>Source run: {requestedSource.id.slice(0, 8)}...</span>
         <button className={action} aria-label="Clear source run filter" onClick={() => { setConsumedFocus(focus?.revision ?? 0); setNavigation({ previous: [] }); }}><X aria-hidden="true" className="icon-size-200" /></button>
-      </div> : <span className="text-metadata-foreground">Newest first. Counts below distinguish this page from total saved history.</span>}
+      </div> : <span className="text-metadata-foreground">Newest first</span>}
       {!pending && !response.error && <p role="status" aria-label="History result count" className="text-metadata-foreground">
         {requestedSource ? `${items.length} source run${items.length === 1 ? '' : 's'} shown` : `${items.length} run${items.length === 1 ? '' : 's'} on this page`}
         {totalCount !== undefined && ` · ${totalCount.toLocaleString()} saved runs (including archives)`}
@@ -105,7 +106,7 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
       <div className="min-w-0"><span className="mb-100 block text-200">Date range</span><details ref={dateRange} className="relative" onKeyDown={event => {
         if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); }
       }}>
-        <summary className={`${control} flex cursor-pointer list-none items-center justify-between gap-200 [&::-webkit-details-marker]:hidden`}>Date range{!requestedSource && (filter.from || filter.to) ? ' · Active' : ' · All'}<ChevronDown aria-hidden="true" className="icon-size-200 shrink-0" /></summary>
+        <summary className={`${control} flex cursor-pointer list-none items-center justify-between gap-200 [&::-webkit-details-marker]:hidden`}>{!requestedSource && (filter.from || filter.to) ? 'Custom dates' : 'All time'}<ChevronDown aria-hidden="true" className="icon-size-200 shrink-0" /></summary>
         <div className="discovery-date-range absolute right-0 top-full z-20 mt-100 grid gap-200 rounded-xl border border-border bg-popover p-300 shadow-lg">
           <label className="grid min-w-0 gap-100 text-200">From (UTC)<input type="date" aria-label="Discovery from date" className={control} value={requestedSource ? '' : filter.from} onChange={event => changeFilter({ from: event.target.value })} /></label>
           <label className="grid min-w-0 gap-100 text-200">Through (UTC)<input type="date" aria-label="Discovery through date" className={control} value={requestedSource ? '' : filter.to} onChange={event => changeFilter({ to: event.target.value })} /></label>
@@ -135,36 +136,64 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
             const next = new Set(current); if (open) next.add(run.id); else next.delete(run.id); return next;
           });
         }}>
-          <summary className="flex min-h-control cursor-pointer list-none flex-wrap items-center gap-300 rounded-lg px-200 py-200 hover:bg-muted [&::-webkit-details-marker]:hidden">
-            <ChevronDown aria-hidden="true" className="icon-size-200 shrink-0 transition-transform group-open:rotate-180" />
-            <span className="min-w-0 flex-1 basis-48 break-words font-medium">{discoveryRunTitle(run.scope)}{run.target && <span className="flex flex-wrap items-center gap-100 text-200 font-normal text-metadata-foreground" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>Lookup target: <Identifier label="lookup target" value={run.target} /></span>}</span>
-            <span className="inline-flex flex-wrap items-center gap-100 text-200 text-metadata-foreground" onClick={event => { event.preventDefault(); event.stopPropagation(); }}>Run ID: <Identifier label="discovery run ID" value={run.id} /></span>
+          <summary aria-label={`${expanded.has(run.id) ? 'Collapse' : 'Expand'} ${discoveryRunTitle(run.scope)} ${run.id}`}
+            className="discovery-run-summary min-h-control cursor-pointer list-none gap-x-300 gap-y-100 rounded-lg px-200 py-200 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+            <span className="min-w-0 break-words font-medium">
+              <time dateTime={run.queuedAt}>{runDate(run.queuedAt)}</time>{' · '}<span>{discoveryRunTitle(run.scope)}</span>
+            </span>
             <StatePill tone={run.status === 'Completed' ? 'success' : ['Queued', 'Running'].includes(run.status) ? 'info' : run.status === 'Failed' ? 'danger' : 'warning'}>{run.status}</StatePill>
-            <span className="text-200 text-metadata-foreground">{run.workspaceCount} workspace{run.workspaceCount === 1 ? '' : 's'} · {run.endpointCount} endpoint{run.endpointCount === 1 ? '' : 's'}</span><RelativeTime value={run.queuedAt} />
-            {run.archivedAt && <span className="text-200 text-metadata-foreground">Archived</span>}
+            <span className="discovery-run-inventory text-200 text-metadata-foreground">{run.workspaceCount} workspace{run.workspaceCount === 1 ? '' : 's'} · {run.endpointCount} endpoint{run.endpointCount === 1 ? '' : 's'}{run.archivedAt ? ' · Archived' : ''}</span>
+            <span className="inventory-disclosure discovery-run-toggle"><ChevronDown aria-hidden="true" className="disclosure-chevron icon-size-200" /></span>
+            <span role="group" aria-label="Workspace snapshots" title="Saved workspace snapshot comparison" className="discovery-run-delta flex flex-wrap gap-x-200 text-200 text-metadata-foreground">
+              {run.added > 0 && <span>{run.added} first observed</span>}
+              {run.changed > 0 && <span>{run.changed} updated</span>}
+              {run.unchanged > 0 && <span>{run.unchanged} unchanged</span>}
+              {!run.added && !run.changed && !run.unchanged && <span>No comparison recorded</span>}
+            </span>
           </summary>
           <div className="space-y-200 border-t border-border px-300 py-300 text-200">
-            <dl className="grid min-w-0 gap-300 sm:grid-cols-2">
-              <div><dt className="text-metadata-foreground">Run ID</dt><dd className="break-all font-monospace">{run.id}</dd></div>
-              {run.target && <div><dt className="text-metadata-foreground">Lookup target</dt><dd className="break-all font-monospace">{run.target}</dd></div>}
-              {run.scope !== 'environment' && <div><dt className="text-metadata-foreground">Workspace</dt><dd className="grid min-w-0 gap-100">{workspace?.workspace.displayName || 'Name not returned'}{run.workspaceId && <Identifier label="resolved workspace ID" value={run.workspaceId} full />}</dd></div>}
-              {run.scope === 'endpoint' && <div><dt className="text-metadata-foreground">SQL endpoint</dt><dd className="grid min-w-0 gap-100">{endpoint?.displayName || 'Name not returned'}{run.resolvedEndpointId && <Identifier label="resolved SQL endpoint ID" value={run.resolvedEndpointId} full />}</dd></div>}
-            </dl>
-            <dl aria-label="Workspace changes" className="flex flex-wrap items-center gap-300">
-              {([['New', run.added], ['Updated', run.changed], ['Unchanged', run.unchanged]] as const).map(([label, count]) =>
-                <div key={label} className={`inline-flex items-center gap-100 ${count && label !== 'Unchanged' ? 'font-medium text-primary' : 'text-metadata-foreground'}`}><dd className="font-numeric">{count}</dd><dt>{label.toLowerCase()}</dt></div>)}
-            </dl>
+            {!['Completed', 'Queued', 'Running'].includes(run.status) && <section aria-label="Run outcome" className="rounded-lg border border-warning/30 bg-warning-background p-300">
+              <p className="break-words font-medium text-warning">{discoveryRunReason(run)}</p>
+              {run.workspaceFailures > 0 && !run.message.includes(`${run.workspaceFailures} workspace`)
+                && <p className="text-warning">{run.workspaceFailures} workspace scans failed.</p>}
+              {findingsRunId === run.id && onFindings && <button className={action} onClick={onFindings}>View scan findings</button>}
+            </section>}
+            {run.workspaceFailures > 0 && ['Completed', 'Queued', 'Running'].includes(run.status)
+              && <p className="text-warning">{run.workspaceFailures} workspace scans failed. Review saved activity before retrying.</p>}
+            {run.scope !== 'environment' && <dl className="grid min-w-0 gap-300 sm:grid-cols-2">
+              <div><dt className="text-metadata-foreground">{run.scope === 'endpoint' ? 'Target SQL endpoint' : 'Target workspace'}</dt>
+                <dd className="grid min-w-0 gap-100">
+                  {(run.scope === 'endpoint' ? endpoint?.displayName : workspace?.workspace.displayName) || 'Name not returned'}
+                  <Identifier label="lookup target" value={(run.scope === 'endpoint' ? run.resolvedEndpointId : run.workspaceId) || run.target} full />
+                  {run.target && run.target !== ((run.scope === 'endpoint' ? run.resolvedEndpointId : run.workspaceId) || run.target)
+                    && <span className="break-words text-metadata-foreground">Requested lookup: {run.target}</span>}
+                </dd>
+              </div>
+              {run.scope === 'endpoint' && <div><dt className="text-metadata-foreground">Parent workspace</dt><dd className="grid min-w-0 gap-100">{workspace?.workspace.displayName || 'Name not returned'}{run.workspaceId && <Identifier label="resolved workspace ID" value={run.workspaceId} full />}</dd></div>}
+            </dl>}
             {expanded.has(run.id) && <DiscoveryRunAudit run={run} workspaces={workspaces} />}
-            {run.workspaceFailures > 0 && <p className="text-warning">{run.workspaceFailures} workspace scans failed. Export the source run for request references.</p>}
-            {run.message && <details className="rounded-lg border border-border px-200 py-100"><summary className="min-h-control cursor-pointer text-metadata-foreground">Technical message</summary><p className="break-words py-200 text-metadata-foreground">{run.message}</p></details>}
-            <div className="flex flex-wrap items-center gap-200">
+            <div role="group" aria-label="Run actions" className="flex flex-wrap items-center gap-200">
               <button className={runAction} onClick={() => void download(run)}><Download aria-hidden="true" className="icon-size-200" />Export run</button>
               {!['Queued', 'Running'].includes(run.status) && <>
-                <button className={runAction} disabled={repeatBlocked} title={repeatBlocked ? 'The saved registration is unavailable. Register this item before repeating its lookup.' : undefined}
+                <button className="inline-flex min-h-control items-center justify-center gap-200 rounded-lg bg-foreground px-300 py-200 text-200 font-semibold text-background enabled:hover:opacity-90 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50" disabled={repeatBlocked} title={repeatBlocked ? 'The saved registration is unavailable. Register this item before repeating its lookup.' : 'Starts a new discovery operation using the app owner permissions.'}
                   onClick={() => onRetry(record, run.id)}><Radar aria-hidden="true" className="icon-size-200" />{run.scope === 'environment' ? 'Discover again' : 'Repeat lookup'}</button>
-                <button className={`${runAction} sm:ml-auto`} disabled={Boolean(saving)} onClick={() => void archive(run)}>{run.archivedAt ? <ArchiveRestore aria-hidden="true" className="icon-size-200" /> : <Archive aria-hidden="true" className="icon-size-200" />}{saving === run.id ? 'Saving...' : run.archivedAt ? 'Restore run' : 'Archive run'}</button>
+                <details className="relative ml-auto" onBlur={event => {
+                  if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+                }} onKeyDown={event => {
+                  if (event.key === 'Escape') { event.preventDefault(); event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); }
+                }}>
+                  <summary aria-label={`More actions for run ${run.id}`} className={`${runAction} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}><Ellipsis aria-hidden="true" className="icon-size-200" />More</summary>
+                  <div className="absolute bottom-full right-0 z-20 mb-100 rounded-lg border border-border bg-popover p-200 shadow-lg">
+                    <button className={`${action} whitespace-nowrap`} disabled={Boolean(saving)} onClick={event => {
+                      const disclosure = event.currentTarget.closest('details');
+                      if (disclosure) { disclosure.open = false; disclosure.querySelector('summary')?.focus(); }
+                      void archive(run);
+                    }}>{run.archivedAt ? <ArchiveRestore aria-hidden="true" className="icon-size-200" /> : <Archive aria-hidden="true" className="icon-size-200" />}{saving === run.id ? 'Saving...' : run.archivedAt ? 'Restore run' : 'Archive run'}</button>
+                  </div>
+                </details>
               </>}
             </div>
+            {repeatBlocked && !['Queued', 'Running'].includes(run.status) && <p className="text-metadata-foreground">Repeat lookup unavailable: the saved registration is missing.</p>}
           </div>
         </details>
       </li>; })}
@@ -174,4 +203,10 @@ export function DiscoveryHistory({ runs, records, onRetry, focus, workspaces = [
       onPrevious={() => setNavigation(current => ({ cursor: current.previous.at(-1), previous: current.previous.slice(0, -1) }))}
       onNext={() => { if (response.next) setNavigation(current => ({ cursor: response.next, previous: [...current.previous, current.cursor] })); }} />}
   </section>;
+}
+
+function runDate(value: string) {
+  return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString(undefined, {
+    timeZone: 'UTC', year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+  }) + ' UTC' : 'Run date unavailable';
 }

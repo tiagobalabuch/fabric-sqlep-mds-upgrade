@@ -9,6 +9,45 @@
   overflow-wrap: anywhere;
 }
 
+.resource-inspector {
+  position: fixed;
+  inset: 0 0 auto auto;
+  z-index: 60;
+  width: min(440px, 100vw);
+  max-width: none;
+  height: 100dvh;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  border: 0;
+  border-left: 1px solid var(--color-border);
+}
+.resource-inspector::backdrop {
+  background: color-mix(in srgb, var(--color-foreground) 15%, transparent);
+}
+.resource-inspector > header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--color-card);
+}
+body:has(.resource-inspector:modal) { overflow: hidden; }
+.workspace-title .resource-link + span { display: block; }
+.workspace-row .resource-link[data-resource-kind='workspace'] { display: flex; }
+.workspace-header:has(.workspace-title .resource-link[aria-expanded='true']),
+.workspace-row:has(.resource-link[data-resource-kind='workspace'][aria-expanded='true']) {
+  outline: 1px solid var(--color-primary);
+  outline-offset: -1px;
+}
+@media (max-width: 767px) {
+  .resource-inspector { width: 100vw; border-left: 0; }
+}
+@media (min-width: 1280px) {
+  .app-inspection-frame:has(+ .resource-inspector[open]) { padding-right: 440px; }
+}
+
 /* Bridged tokens — kept in `@theme static` so the CSS vars are always
    emitted, not tree-shaken when no Tailwind utility consumes them.
    Required because <VegaVisual> and <DataGrid> read these at runtime via
@@ -952,12 +991,94 @@ main [role="tab"][aria-selected="true"] {
   width: 280px;
   max-width: calc(100vw - 48px);
 }
+.audit-event-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.audit-event-summary > .rounded-full {
+  justify-self: start;
+}
+.discovery-run-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.discovery-run-summary > .rounded-full {
+  justify-self: start;
+}
+.discovery-run-inventory,
+.discovery-run-delta {
+  grid-column: 1;
+}
+.discovery-run-toggle {
+  grid-column: 2;
+  grid-row: 1 / span 4;
+}
+.audit-api-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+}
+.audit-api-summary > :not(.disclosure-chevron) {
+  grid-column: 1;
+}
+.audit-api-summary > .disclosure-chevron {
+  grid-column: 2;
+  grid-row: 1 / span 5;
+}
+.audit-api-heading {
+  display: none;
+}
+.audit-event-summary > time,
+.audit-event-summary > .rounded-full {
+  grid-column: 1;
+}
+.audit-event-summary > .disclosure-chevron {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
 @media (min-width: 640px) {
+  .audit-event-summary {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 3fr) auto;
+  }
+  .audit-event-summary > time,
+  .audit-event-summary > .rounded-full,
+  .audit-event-summary > .disclosure-chevron {
+    grid-column: auto;
+    grid-row: auto;
+  }
   .discovery-history-filters {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 @media (min-width: 1024px) {
+  .discovery-run-summary {
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+  }
+  .discovery-run-summary > .rounded-full {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .discovery-run-inventory {
+    grid-column: 3;
+    grid-row: 1 / span 2;
+  }
+  .discovery-run-toggle {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+  }
+  .audit-api-summary,
+  .audit-api-heading {
+    display: grid;
+    grid-template-columns: minmax(0, .9fr) minmax(0, 3.8fr) minmax(0, 1.3fr) minmax(0, 1.2fr) minmax(0, .8fr) auto;
+    align-items: center;
+  }
+  .audit-api-summary > :not(.disclosure-chevron),
+  .audit-api-summary > .disclosure-chevron {
+    grid-column: auto;
+    grid-row: auto;
+  }
   .discovery-history-filters {
     grid-template-columns: minmax(0, 2fr) repeat(5, minmax(0, 1fr));
   }

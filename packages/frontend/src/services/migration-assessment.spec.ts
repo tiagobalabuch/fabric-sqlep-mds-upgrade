@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { applyAssessment, runMigrationAssessment } from './migration-assessment';
+import { applyAssessment, AssessmentServiceError, runMigrationAssessment } from './migration-assessment';
 import { canUpgrade, initialPlan, migrationGates, newTable, parsePlan, updateTableInventory, upgradeBlockers } from '@/lib/migration';
 import { metadataSyncBlockerFinding, type AssessmentResult } from '@rayfin-app/shared';
 
@@ -17,6 +17,34 @@ function result(kind: 'version' | 'preflight' | 'upgrade'): AssessmentResult {
 }
 
 describe('migration assessment boundary', () => {
+  it.each([404, 502, 401, 403])('preserves Functions HTTP %s separately from Fabric and excludes raw provider content', async status => {
+    api.preflight.mockRejectedValueOnce(Object.assign(new Error('Bearer private-token; raw provider body'), { name: 'NetworkError', status }));
+    let failure: unknown;
+    try { await runMigrationAssessment(plan, 'preflight'); } catch (cause) { failure = cause; }
+    expect(failure).toBeInstanceOf(AssessmentServiceError);
+    expect((failure as Error).message).toContain(`Functions invocation failed (HTTP ${status})`);
+    expect((failure as Error).message).toContain('not a Fabric operation-state response');
+    expect((failure as Error).message).not.toMatch(/private-token|provider body/);
+  });
+
+  it('retains a safe function execution code and timeout diagnosis without copying arbitrary exception text', () => {
+    expect(new AssessmentServiceError({ code: 'FUNCTION_EXECUTION_ERROR', message: 'private' }).message)
+      .toContain('[FUNCTION_EXECUTION_ERROR]');
+    expect(new AssessmentServiceError(new DOMException('private', 'TimeoutError')).message).toContain('timed out');
+    expect(new AssessmentServiceError(new Error('Request timed out after 100000ms')).message).toContain('timed out');
+    expect(new AssessmentServiceError(new Error('private')).message).not.toContain('private');
+  });
+
+  it('retains a usable invocation ID for telemetry without exposing workload bodies or treating a zero ID as evidence', () => {
+    const invocationId = '00000000-0000-0000-0000-000000000003';
+    const cause = { status: 500, workload: { invocationId, message: 'private raw error' } };
+    const failure = new AssessmentServiceError(cause);
+    expect(failure.message).toContain(`Invocation ID: ${invocationId}`);
+    expect(failure.message).not.toContain('private raw error');
+    expect(new AssessmentServiceError({ workload: { invocationId: '00000000-0000-0000-0000-000000000000' } }).message)
+      .not.toContain('Invocation ID:');
+  });
+
   it('uses the generated functions and rejects results for another endpoint', async () => {
     api.version.mockResolvedValueOnce(result('version'));
     expect((await runMigrationAssessment(plan, 'version')).version).toBe('V2');
@@ -25,6 +53,19 @@ describe('migration assessment boundary', () => {
     wrong.attempt.endpointId = '00000000-0000-0000-0000-000000000003';
     api.preflight.mockResolvedValueOnce(wrong);
     await expect(runMigrationAssessment(plan, 'preflight')).rejects.toThrow(/does not match/);
+  });
+
+  it('retains the automatically returned operation ID through client validation, application and reload', async () => {
+    const operationId = '00000000-0000-0000-0000-000000000003';
+    const accepted: AssessmentResult = { ...result('preflight'), attempt: { ...result('preflight').attempt,
+      state: 'Pending', httpStatus: 202, operationId, retryAfterSeconds: 10 }, tables: null };
+    api.preflight.mockResolvedValueOnce(accepted);
+    const saved = parsePlan(JSON.stringify(applyAssessment(plan, await runMigrationAssessment(plan, 'preflight'))));
+    expect(saved.preflightAttempt).toMatchObject({ state: 'Pending', operationId, httpStatus: 202, retryAfterSeconds: 10 });
+    expect(api.preflight).toHaveBeenLastCalledWith({ workspaceId: plan.workspaceId, endpointId: plan.endpointId, operationId: '' }, { timeoutMs: 100000 });
+    api.preflight.mockResolvedValueOnce(accepted);
+    await runMigrationAssessment(saved, 'preflight', saved.preflightAttempt!.operationId!);
+    expect(api.preflight).toHaveBeenLastCalledWith({ workspaceId: plan.workspaceId, endpointId: plan.endpointId, operationId }, { timeoutMs: 100000 });
   });
 
   it('keeps missing expected tables unresolved and does not automatically approve an unknown inventory', () => {

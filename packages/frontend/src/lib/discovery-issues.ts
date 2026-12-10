@@ -7,6 +7,21 @@ export function discoveryRunTitle(scope: string) {
     : scope === 'endpoint' ? 'SQL endpoint lookup' : `Discovery (${scope})`;
 }
 
+export function discoveryRunReason(run: DiscoveryRun): string {
+  // Only shorten the app's complete saved format; keep unfamiliar messages intact.
+  const summary = run.status === 'Partial' && /^(\d+) workspace failures; (\d+) capacity issues; (domain metadata unavailable|no domain lookup errors)\. Some observations are incomplete\. Previous inventory was retained\.$/.exec(run.message);
+  if (summary && Number(summary[1]) === run.workspaceFailures) {
+    const reasons: string[] = [];
+    if (run.workspaceFailures) reasons.push(`${run.workspaceFailures} workspace scan${run.workspaceFailures === 1 ? '' : 's'} failed`);
+    const capacities = Number(summary[2]);
+    if (capacities) reasons.push(`${capacities} capacity metadata issue${capacities === 1 ? '' : 's'}`);
+    if (summary[3] === 'domain metadata unavailable') reasons.push('Domain metadata unavailable');
+    if (run.scannedWorkspaces < run.totalWorkspaces) reasons.push(`${run.scannedWorkspaces} of ${run.totalWorkspaces} workspaces checked`);
+    return reasons.join(' · ') || 'Collection incomplete';
+  }
+  return run.message || (run.workspaceFailures ? `${run.workspaceFailures} workspace scan${run.workspaceFailures === 1 ? '' : 's'} failed` : 'Detailed reason unavailable');
+}
+
 export interface DiscoveryFinding {
   key: string; kind: string; resourceId: string; area: string; code: string; message: string;
   affected: { id: string; name: string }[]; observedAt: string; runId: string | null;

@@ -12,6 +12,7 @@ import { MigrationSummary, type MigrationCounts } from './MigrationSummary';
 import { AssessmentAction } from './MigrationAssessment';
 import { Identifier, MetadataProperty, RelativeTime, StatePill, StatusPill, type StatusTone } from './MetadataPresentation';
 import type { InventoryRemovalTarget } from '@/services/discovery-store';
+import { ResourceLink, type ResourceReference } from './ResourceInspector';
 
 interface Props {
   records: MigrationRecord[];
@@ -338,6 +339,12 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
     setBatchTargets(undefined);
   }
   const resetFilters = () => { setQuery(''); setScope('all'); setStatusFilter('all'); setAssessmentFilter('all'); setCapacityFilter('all'); setTagFilter('all'); setDomainFilter('all'); setOpenFilter(null); setPage(0); };
+  const inspectFilter = workspaceView ? undefined : (resource: ResourceReference) => {
+    resetFilters();
+    if (resource.kind === 'workspace') { setScope(resource.id); setTab('endpoints'); }
+    else if (resource.kind === 'capacity') { setCapacityFilter(resource.id); setTab('workspaces'); }
+    else { setDomainFilter(resource.id); setTab('workspaces'); }
+  };
   function filterProps(label: string) {
     return { open: openFilter === label, onOpenChange: (open: boolean) => setOpenFilter(current => open ? label : current === label ? null : current) };
   }
@@ -384,7 +391,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
           onChange={checked => selectEndpoints([row], checked)} />}
         <Database aria-hidden="true" className="icon-size-200 shrink-0 text-primary/80" /><div className="min-w-0"><div className="flex flex-wrap items-center gap-200"><button aria-label={`Review ${row.name}`} className="break-words text-300 font-medium text-left hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-ring" disabled={busy} onClick={() => openEndpoint(row)}>{row.name}</button>{(!grouped || mixedOrigin) && <ModeBadge record={row.record} />}
       </div></div></div></td>
-      {!grouped && !workspaceView && <td className={`${cell} endpoint-workspace`}><span className="endpoint-field-label">Workspace</span><button className="text-left hover:text-primary" disabled={busy || !row.item} onClick={() => { if (row.item) openWorkspace(row.item, index.workspaceRecords.get(row.workspaceId)); }}>{row.workspaceName}</button></td>}
+      {!grouped && !workspaceView && <td className={`${cell} endpoint-workspace`}><span className="endpoint-field-label">Workspace</span><ResourceLink resource={{ kind: 'workspace', id: row.workspaceId, label: row.workspaceName }} onFilter={inspectFilter}>{row.workspaceName}</ResourceLink></td>}
       <td className={`${cell} endpoint-status`}><span className="endpoint-field-label">Sync status</span><StatusPill status={{ ...(info?.status ?? { version: null, verified: false, attention: false }), label }} failed={reasons.some(reason => /failed/i.test(reason))} />
         {secondaryReasons.length > 0 && <ul aria-label={`Attention reasons for ${row.name}`} className="mt-100 space-y-100 text-muted-foreground">{secondaryReasons.map(reason => <li key={reason}>{reason}</li>)}</ul>}
         {info?.error && <div role="alert" className="mt-100 max-w-copy text-warning">{info.error}<button className={link} onClick={() => { if (row.record) { evidenceCache.current.delete(row.record.id); setEvidence(new Map(evidenceCache.current)); setRetry(value => value + 1); } }}>Retry evidence</button></div>}
@@ -556,7 +563,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
               const count = groupCounts.get(workspaceId)!;
               const incomplete = Boolean(row.item && row.item.endpointState !== 'complete');
               const hasCapacity = Boolean(row.item?.capacity || row.item?.workspace.capacityId);
-              const hasDomain = Boolean(row.item?.domain && !row.item.domainError);
+              const hasDomain = Boolean(row.item?.workspace.domainId);
               const detailsId = `${layoutId}-workspace-${workspaceId}`;
               return <article key={workspaceId} aria-label={`Workspace group ${row.workspaceName}`} className={`${groupTones[groupIndex % groupTones.length]} min-w-0 border-b border-border/70 bg-card last:border-b-0`}>
                 <header className="workspace-header group-band border-b border-border/60 px-400 py-200">
@@ -571,7 +578,7 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                     onChange={checked => selectEndpoints(selectableEndpoints.filter(endpoint => endpoint.workspaceId === workspaceId), checked)} />}
                   <span className="workspace-icon inline-flex h-800 w-800 shrink-0 items-center justify-center rounded-lg"><FolderClosed aria-hidden="true" className="icon-size-200" /></span>
                   <div className="min-w-0 text-300">
-                    <span title={row.workspaceName} className="block truncate font-semibold">{row.workspaceName}</span>
+                    <ResourceLink resource={{ kind: 'workspace', id: isGuid(workspaceId) ? workspaceId : '', label: row.workspaceName }} compact className="font-semibold" onFilter={inspectFilter}><span title={row.workspaceName} className="min-w-0 truncate">{row.workspaceName}</span></ResourceLink>
                     <span title={`Matching endpoints across all pages${incomplete ? '; + means inventory is incomplete' : ''}`} className="shrink-0 text-200 font-normal text-muted-foreground">
                       {count.toLocaleString()}{incomplete ? '+' : ''} {filtersActive ? 'matching ' : ''}{count === 1 && !incomplete ? 'endpoint' : 'endpoints'}
                     </span>
@@ -579,14 +586,12 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
                   </div>
                   </div>
                   <div className="workspace-metadata text-200 text-muted-foreground">
-                    {row.item && <CapacityDetails item={row.item} compact />}
-                    <span className="inline-flex shrink-0 items-center gap-200-nudge">
-                      {hasCapacity && <span aria-hidden="true">·</span>}
-                      {mixedOrigin ? <span>Mixed origins</span> : <ModeBadge plain record={row.record} />}
-                    </span>
+                    {row.item && <CapacityDetails item={row.item} compact onFilter={inspectFilter} />}
+                    {mixedOrigin && <span>Mixed origins</span>}
+                    {!row.item && !mixedOrigin && <ModeBadge plain record={row.record} />}
                     {hasDomain && <span className="workspace-domain inline-flex items-center gap-200-nudge">
-                      <span aria-hidden="true">·</span>
-                      <DomainBadge compact item={row.item} onSelect={() => { if (row.item?.workspace.domainId) { setDomainFilter(row.item.workspace.domainId); setPage(0); } }} />
+                      {hasCapacity && <span aria-hidden="true">·</span>}
+                      <DomainBadge compact item={row.item} onFilter={inspectFilter} />
                     </span>}
                   </div>
                   <div className="workspace-summary text-200 text-muted-foreground" aria-label={`Migration summary for ${row.workspaceName}`}
@@ -640,17 +645,17 @@ export function EndpointInventory({ records, busy, checking, onSelect, onOpen, o
             })}</div> : <Table endpoint label="SQL endpoints" headers={['SQL endpoint', ...(!workspaceView ? ['Workspace'] : []), 'Sync status', 'Last checked', 'Actions']}>{slice(visibleEndpoints).map(endpointRow)}</Table>)}
             {tab === 'workspaces' && <Table label="Workspaces" headers={['Workspace', 'Domain', 'SQL endpoints', 'Capacity', 'Region', 'State', 'Actions']}>
               {slice(visibleWorkspaces).map((row, rowIndex) => <tr key={row.key} aria-label={`Workspace ${row.name}`} className={`${groupTones[rowIndex % groupTones.length]} workspace-row border-t border-border`}>
-                <td className={cell}><div className="flex items-center gap-300"><span className="workspace-icon inline-flex h-800 w-800 shrink-0 items-center justify-center rounded-lg"><FolderClosed aria-hidden="true" className="icon-size-200" /></span><div className="min-w-0"><p className="font-semibold">{row.name}</p><ModeBadge record={row.record} /></div></div></td><td className={cell}><DomainBadge item={row.item} /></td><td className={cell}>{row.count}{row.item && row.item.endpointState !== 'complete' ? '+' : ''}</td>
-                <td className={cell}>{row.item?.capacity?.displayName || 'Not returned'}</td><td className={cell}>{row.item?.capacity?.region || row.item?.workspace.capacityRegion || 'Not returned'}</td><td className={cell}>{row.item ? <CapacityState item={row.item} /> : row.record ? index.latestRuns.get(row.record.id)?.status || 'Not collected' : 'Not collected'}</td>
+                <td className={cell}><div className="flex items-center gap-300"><span className="workspace-icon inline-flex h-800 w-800 shrink-0 items-center justify-center rounded-lg"><FolderClosed aria-hidden="true" className="icon-size-200" /></span><div className="min-w-0"><ResourceLink resource={{ kind: 'workspace', id: row.id || row.key, label: row.name }} className="font-semibold" onFilter={inspectFilter}>{row.name}</ResourceLink><ModeBadge record={row.record} /></div></div></td><td className={cell}><DomainBadge item={row.item} onFilter={inspectFilter} /></td><td className={cell}>{row.count}{row.item && row.item.endpointState !== 'complete' ? '+' : ''}</td>
+                <td className={cell}>{row.item?.workspace.capacityId ? <ResourceLink resource={{ kind: 'capacity', id: row.item.workspace.capacityId, label: row.item.capacity?.displayName || 'Assigned capacity' }} onFilter={inspectFilter}>{row.item.capacity?.displayName || 'Assigned capacity'}</ResourceLink> : 'Not returned'}</td><td className={cell}>{row.item?.capacity?.region || row.item?.workspace.capacityRegion || 'Not returned'}</td><td className={cell}>{row.item ? <CapacityState item={row.item} /> : row.record ? index.latestRuns.get(row.record.id)?.status || 'Not collected' : 'Not collected'}</td>
                 <td className={cell}><button className={link} aria-label={`Review ${row.name}`} disabled={busy} onClick={() => row.record ? onOpen(row.record) : row.item && onWorkspace?.(row.item)}>Open<ArrowUpRight className="icon-size-100" /></button>{row.record && <button className={link} disabled={busy || running} onClick={() => void discover(row.record)}>Collect info</button>}
                   {removeButton({ kind: 'workspace', name: row.name, workspaceId: row.id, recordId: row.record?.id })}</td>
               </tr>)}
             </Table>}
             {tab === 'capacities' && <Table label="Capacities" headers={['Capacity', 'SKU', 'Region', 'State', 'Workspaces']}>
-              {slice(visibleCapacities).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><p className="font-semibold">{row.name}</p></td><td className={cell}>{row.item.capacity?.sku || 'Not returned'}</td><td className={cell}>{row.item.capacity?.region || row.item.workspace.capacityRegion || 'Not returned'}</td><td className={cell}><CapacityState item={row.item} /></td><td className={cell}><button className={link} onClick={() => { setCapacityFilter(row.id); setTab('workspaces'); setPage(0); }}>{row.count} workspaces</button></td></tr>)}
+              {slice(visibleCapacities).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><ResourceLink resource={{ kind: 'capacity', id: row.id, label: row.name }} className="font-semibold" onFilter={inspectFilter}>{row.name}</ResourceLink></td><td className={cell}>{row.item.capacity?.sku || 'Not returned'}</td><td className={cell}>{row.item.capacity?.region || row.item.workspace.capacityRegion || 'Not returned'}</td><td className={cell}><CapacityState item={row.item} /></td><td className={cell}><button className={link} onClick={() => { setCapacityFilter(row.id); setTab('workspaces'); setPage(0); }}>{row.count} workspaces</button></td></tr>)}
             </Table>}
             {tab === 'domains' && <Table label="Assigned domains" headers={['Domain', 'Workspaces (incl. subdomains)', 'SQL endpoints (incl. subdomains)', 'Actions']}>
-              {slice(visibleDomains).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><p className="font-semibold">{row.name}</p>{row.item.domainError && <p className="text-warning">Lookup unavailable</p>}</td><td className={cell}>{row.workspaces}</td><td className={cell}>{row.endpoints}</td><td className={cell}><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('workspaces'); setPage(0); }}>View workspaces</button><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('endpoints'); setPage(0); }}>View endpoints</button></td></tr>)}
+              {slice(visibleDomains).map(row => <tr key={row.id} className="border-t border-border"><td className={cell}><ResourceLink resource={{ kind: 'domain', id: row.id, label: row.name }} className="font-semibold" onFilter={inspectFilter}>{row.name}</ResourceLink>{row.item.domainError && <p className="text-warning">Lookup unavailable</p>}</td><td className={cell}>{row.workspaces}</td><td className={cell}>{row.endpoints}</td><td className={cell}><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('workspaces'); setPage(0); }}>View workspaces</button><button className={link} onClick={() => { setQuery(''); setDomainFilter(row.id); setTab('endpoints'); setPage(0); }}>View endpoints</button></td></tr>)}
             </Table>}
           </div>
           {total > 25 && <InventoryPagination label={workspaceView ? 'Workspace endpoints' : tabs.find(item => item.id === tab)?.label || 'Items'} total={total} page={currentPage} pageSize={pageSize} onChange={setPage}
@@ -718,7 +723,7 @@ export function CapacityState({ item, compact = false }: { item: WorkspaceInvent
   const state = capacityState(item);
   return <StatePill compact={compact} title={capacityStateDescription(item)} tone={state === 'Active' ? 'success' : ['Capacity details unavailable', 'Unavailable', 'Paused', 'Inactive'].includes(state) ? 'warning' : 'neutral'}>{state}</StatePill>;
 }
-export function CapacityDetails({ item, compact = false }: { item: WorkspaceInventory; compact?: boolean }) {
+export function CapacityDetails({ item, compact = false, onFilter }: { item: WorkspaceInventory; compact?: boolean; onFilter?(resource: ResourceReference): void }) {
   const capacity = item.capacity;
   const name = capacity?.displayName ?? (item.workspace.capacityId ? 'Assigned capacity' : 'Not reported');
   const region = capacity?.region || item.workspace.capacityRegion;
@@ -726,15 +731,13 @@ export function CapacityDetails({ item, compact = false }: { item: WorkspaceInve
   const parts = [name, capacity?.sku, region].filter((part): part is string => Boolean(part));
   const description = parts.join(' · ');
   if (compact) return capacity || item.workspace.capacityId ? <span className="workspace-capacity inline-flex min-w-0 items-center gap-200-nudge text-200 text-muted-foreground">
-    <span tabIndex={0} title={description} className="inline-flex min-w-0 items-center gap-200-nudge rounded focus-visible:outline-2 focus-visible:outline-ring">
-      {parts.map((part, index) => <Fragment key={index}>{index > 0 && <span aria-hidden="true" className="shrink-0">·</span>}<span className="min-w-0 truncate">{part}</span></Fragment>)}
-    </span>
-    <span aria-hidden="true">·</span>
-    <span tabIndex={0} title={capacityStateDescription(item)}
+    <ResourceLink resource={{ kind: 'capacity', id: item.workspace.capacityId || capacity?.id || '', label: name }} compact onFilter={onFilter}><span title={description} className="min-w-0 truncate">{name}{capacity?.sku ? ` · ${capacity.sku}` : ''}</span></ResourceLink>
+    {state !== 'Active' && <><span aria-hidden="true">·</span><span tabIndex={0} title={capacityStateDescription(item)}
       className={`min-w-0 truncate rounded focus-visible:outline-2 focus-visible:outline-ring ${state === 'Active' ? 'font-medium text-success' : ['Capacity details unavailable', 'Unavailable', 'Paused', 'Inactive'].includes(state) ? 'font-medium text-warning' : ''}`}>{state}</span>
+    </>}
   </span> : null;
   return <div><dl className="metadata-properties">
-    <MetadataProperty label="Capacity"><span className="inline-flex min-h-control max-w-full flex-wrap items-center gap-200"><Cpu aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" /><span className={`min-w-0 break-words ${!capacity ? 'text-muted-foreground' : ''}`}>{name}</span>{capacity && <StatePill compact tone="info">{capacity.sku}</StatePill>}{(capacity || item.workspace.capacityId) && <CapacityState compact item={item} />}</span>
+    <MetadataProperty label="Capacity"><span className="inline-flex min-h-control max-w-full flex-wrap items-center gap-200"><Cpu aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" /><ResourceLink resource={{ kind: 'capacity', id: item.workspace.capacityId || capacity?.id || '', label: name }} onFilter={onFilter}>{name}</ResourceLink>{capacity && <StatePill compact tone="info">{capacity.sku}</StatePill>}{(capacity || item.workspace.capacityId) && <CapacityState compact item={item} />}</span>
     </MetadataProperty>
     {item.workspace.capacityId && <MetadataProperty label="Capacity ID"><Identifier full label="capacity ID" value={item.workspace.capacityId} /></MetadataProperty>}
     {region && <MetadataProperty label="Region"><span className="inline-flex min-h-control items-center gap-200"><Globe2 aria-hidden="true" className="icon-size-200 shrink-0 text-muted-foreground" />{region}</span></MetadataProperty>}
@@ -746,11 +749,12 @@ export function ModeBadge({ record, plain = false }: { record?: Pick<MigrationRe
   return <span tabIndex={0} title={manual ? 'Added manually to this app. Metadata can still come from discovery. Migration readiness is assessed separately.' : 'Added through discovery. Migration readiness is assessed separately.'}
     className={`inline-flex text-200 font-normal text-muted-foreground focus-visible:outline-2 focus-visible:outline-ring ${plain ? 'rounded' : 'rounded-full bg-muted px-200 py-100'}`}>{manual ? 'Added manually' : 'Discovered'}</span>;
 }
-export function DomainBadge({ item, compact = false, onSelect }: { item?: WorkspaceInventory; compact?: boolean; onSelect?(): void }) {
-  if (!item?.domain || item.domainError) return null;
-  const label = inventoryDomainLabel(item);
-  if (compact) return <button title={`Domain: ${label} (${item.workspace.domainId})`} className="inline-flex min-h-600 min-w-0 max-w-full items-center gap-100 rounded text-200 text-metadata-foreground hover:bg-accent hover:text-primary focus-visible:outline-2 focus-visible:outline-ring" onClick={onSelect}>Domain: <span className="truncate">{label}</span></button>;
-  return <span title={`Domain: ${label} (${item.workspace.domainId})`} tabIndex={0} className="inline-flex max-w-[260px] items-center gap-100 rounded-md bg-info-background px-200 py-100 text-200 text-info">
+export function DomainBadge({ item, compact = false, onFilter }: { item?: WorkspaceInventory; compact?: boolean; onFilter?(resource: ResourceReference): void }) {
+  if (!item?.workspace.domainId) return null;
+  const label = item.domainError ? 'Domain lookup unavailable' : item.domain ? inventoryDomainLabel(item) : 'Domain name not resolved';
+  return <ResourceLink resource={{ kind: 'domain', id: item.workspace.domainId, label }} compact={compact} onFilter={onFilter} className="gap-100 text-200">
+    {compact ? <>Domain: <span className="min-w-0 truncate">{label}</span></> : <>
     <Network aria-hidden="true" className="icon-size-100 shrink-0" /><span className="truncate">{label}</span>
-  </span>;
+    </>}
+  </ResourceLink>;
 }

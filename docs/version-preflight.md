@@ -137,7 +137,7 @@ Static explanations live in the collapsed **About this trace** disclosure.
 | Response not yet supported | The response does not match the supported contract. Investigate; it is not passing evidence. |
 | Failed or access denied | Review the trace and ask your administrator to check access or the reported error. |
 | Pending | Keep the endpoint open. The app checks the saved preflight or upgrade operation automatically after Fabric's retry interval, saves each observation, and displays the result when complete. No additional submission is made. |
-| Uncertain or automatic checks paused | Review the error or trace, then use **Check assessment progress** or **Check upgrade progress** for the saved operation. Do not submit again while its outcome is unresolved. |
+| Uncertain or automatic checks paused | Use **Check assessment progress** or **Check upgrade progress** when an operation ID was saved. For preflight without an ID, **Run preflight** starts a new assessment. Uncertain upgrades remain blocked from resubmission. |
 
 Automatic preflight and upgrade tracking run while that endpoint is open, including its
 other tabs and workflow steps. It pauses during edits, saves, or other operations
@@ -148,7 +148,17 @@ checks remain available. Tracking never submits a new preflight or upgrade.
 The countdown honors the last returned **Retry-After** value; when absent, the
 app uses a 10-second fallback, with a minimum one-second scheduling delay.
 Only saved pending operations with valid operation IDs are automatically polled.
-Uncertain outcomes require investigation or a manual GET progress check.
+Uncertain outcomes with saved operation IDs use a manual GET progress check.
+Preflight without an operation ID can be retried explicitly as described below.
+When an operation reports `Failed`, the app retains Fabric's error code and
+message in the saved attempt and API trace. The preflight error card also shows
+those details without requiring the trace to be expanded. An HTTP 200 operation
+status response is not a successful assessment when its body reports failure.
+If Fabric marks the error non-retriable, resolve its cause before submitting a
+new request; automatic polling stops at the failed outcome. For example,
+`AdalRefreshTokenException` can require the warehouse owner to sign in again
+or an authorized administrator to use takeover, as directed by Fabric. Signing
+back into MD SyncLens alone does not establish that the owner's token is refreshed.
 Readiness started through **Check readiness** advances to upgrade only after a
 successful ready preflight; blockers remain visible in preflight. A terminal
 upgrade result opens **Migration results** and automatically requests one
@@ -165,6 +175,34 @@ No automatic action submits an upgrade, records human review, or accepts
 external validation.
 
 ## Recover results saved by earlier releases
+
+### Retry an untrackable preflight
+
+When preflight has no saved operation ID and its outcome is unresolved, choose
+**Run preflight** in **Next action** to start a new assessment directly. No
+recovery dialog, investigation note, or acknowledgement is required. The app
+automatically saves the previous attempt, operator identity, retry time, and new
+request in **Item history** before submitting. Reloading does not retry it.
+The original outcome is retained, not relabeled as failed or cancelled. A new
+assessment may duplicate an earlier assessment; technical details stay in the
+collapsed API trace.
+
+Fabric normally supplies the operation ID in `x-ms-operation-id` or `Location`,
+even when the HTTP 202 response body is empty or `null`. The app captures and
+saves it automatically, then tracks pending operations using GET. A saved ID
+offers **Check assessment progress**, not another POST. Missing historical
+headers cannot be reconstructed from an empty response body.
+
+Active or uncertain upgrades still block preflight; this retry path never
+unlocks an uncertain upgrade. Duplicate clicks are blocked while a request or
+save is active. If saving the retry history fails, no new assessment is
+submitted and actions remain paused until the saved state is reviewed.
+The retry explicitly reads the saved snapshot ID before writing and again
+before publishing. Each save publishes a new snapshot ID; a changed or missing
+revision requires a reload. Timestamp representations are not used as revision
+identifiers. These checks are not a distributed lock; coordinate
+work across browser sessions. Recovery evidence saved by earlier releases
+remains readable in history and exports.
 
 If an earlier app release recorded **unexpected result location**, update the app
 and select **Check assessment progress** for the existing operation. You do not
