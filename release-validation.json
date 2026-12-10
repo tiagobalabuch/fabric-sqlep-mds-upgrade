@@ -1,7 +1,7 @@
 {
   "format": 1,
-  "version": "2026.12.07",
-  "sourceHash": "2d213159f1a809c1f75fa995c101b97bf3001442b74dfe379948684a033b44e5",
+  "version": "2026.12.07-r1",
+  "sourceHash": "b36e0292c41913e78e1541d9508828d801cf930956e583592a755cab3423598c",
   "nodeMajor": 24,
   "gates": [
     "typecheck",
@@ -10,5 +10,5 @@
     "test",
     "validate:functions"
   ],
-  "validatedAt": "2026-12-07T15:24:56.743Z"
+  "validatedAt": "2026-12-10T10:21:22.219Z"
 }

@@ -16,6 +16,7 @@ The date identifies Monday in UTC. Additional releases that week use `-r1`, `-r2
 - Enhance migration history functionality and UI modernization.
 - Enhance theme management with appearance settings and accent palettes.
 - Enhance migration store with preflight recovery handling and snapshot validation.
+- Update changelog and app release notes for version 2026.12.07-r1.
 <!-- generated-commits:end -->
 
 ### Highlights
