@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { AssessmentAttempt } from '@rayfin-app/shared';
-import { historyActivities, historyEvidence, historyEvidenceText, matchesHistoryFilter, parseAssessmentEvidence } from './migration-history';
-import type { MigrationEvent } from './migration';
+import { defaultHistoryCriteria, groupHistoryActivities, historyActivities, historyEvidence, historyEvidenceText, matchesHistoryFilter, parseAssessmentEvidence, selectHistoryActivities } from './migration-history';
+import { initialPlan, recordPreflightRecovery, type MigrationEvent } from './migration';
 
 const workspaceId = '00000000-0000-0000-0000-000000000001';
 const endpointId = '00000000-0000-0000-0000-000000000002';
@@ -19,6 +19,29 @@ function pair(): MigrationEvent[] {
 }
 
 describe('recorded migration history', () => {
+  it('keeps operator recovery separate from API outcomes and retains its exact original attempt in exports', () => {
+    const original = { ...attempt, kind: 'preflight' as const };
+    const { recovery } = recordPreflightRecovery({ ...initialPlan, workspaceId, endpointId, preflightAttempt: original }, original,
+      { action: 'close', operationId: '', note: 'Investigated original request; no cancellation or success was verified.', confirmed: true },
+      'recovery-operator', '2026-11-16T19:00:00Z');
+    const events: MigrationEvent[] = [
+      { at, action: 'Preflight assessment: Unknown', detail: 'Original unknown response.',
+        assessment: { correlationId, phase: 'result', attempt: original } },
+      { at: recovery.recordedAt, action: 'Unresolved preflight closed by operator', detail: recovery.note, preflightRecovery: recovery },
+    ];
+    const items = historyActivities(events);
+    expect(items).toHaveLength(2);
+    expect(items[0]).toMatchObject({ category: 'preflight', needsAttention: true });
+    expect(items[0].state).toBeUndefined();
+    expect(items[0].summary).toContain('original Fabric outcome remains unknown');
+    expect(items[1].state).toBe('Unknown');
+    const exported = historyEvidence({ name: 'Recovery endpoint', kind: 'endpoint', workspaceId, endpointId }, items, 'all', 'all');
+    expect(exported.activities[0].savedEntries[0].preflightRecovery).toEqual(recovery);
+    expect(historyEvidenceText(exported)).toContain('recovery-operator');
+    expect(historyEvidenceText(exported)).toContain(original.message);
+    expect(selectHistoryActivities(items, { ...defaultHistoryCriteria, search: 'recovery-operator' })).toHaveLength(1);
+  });
+
   it('pairs only explicit correlation while preserving both original entries and their full target', () => {
     const events = pair();
     const [item] = historyActivities(events);
@@ -109,5 +132,65 @@ describe('recorded migration history', () => {
     expect(text).toContain(at);
     expect(text).toContain('not an immutable platform audit log');
     expect(text).not.toContain('Migration registered');
+  });
+
+  it('uses UTC calendar boundaries rather than the saved offset or the host timezone', () => {
+    const items = historyActivities([
+      { at: '2026-11-17T00:30:00+02:00', action: 'Before midnight UTC', detail: '' },
+      { at: '2026-11-16T23:30:00-02:00', action: 'After midnight UTC', detail: '' },
+      { at: '2026-11-17T00:00:00Z', action: 'Midnight UTC', detail: '' },
+    ]);
+    expect(groupHistoryActivities(items).map(group => [group.day, group.items.map(item => item.title)])).toEqual([
+      ['2026-11-17', ['After midnight UTC', 'Midnight UTC']],
+      ['2026-11-16', ['Before midnight UTC']],
+    ]);
+  });
+
+  it('orders ties deterministically by original entry position without changing identity, pairing or inputs', () => {
+    const events = [...pair(), { at, action: 'Migration registered', detail: 'Planning' }];
+    const items = historyActivities(events);
+    const newest = selectHistoryActivities(items, defaultHistoryCriteria);
+    const oldest = selectHistoryActivities(items, { ...defaultHistoryCriteria, order: 'oldest' });
+    expect(newest.map(item => item.id)).toEqual(['entry-2', 'entry-0']);
+    expect(oldest.map(item => item.id)).toEqual(['entry-0', 'entry-2']);
+    expect(oldest[0]).toBe(newest[1]);
+    expect(oldest[0].entries.map(entry => entry.index)).toEqual([0, 1]);
+    expect(items.map(item => item.id)).toEqual(['entry-2', 'entry-0']);
+    expect(events).toHaveLength(3);
+  });
+
+  it('combines category, recorded outcome and case-insensitive search over saved evidence only', () => {
+    const events = pair();
+    events[1].assessment!.attempt.operationId = 'recorded-operation-id';
+    const items = historyActivities([...events, { at, action: 'Migration registered', detail: 'Planning' }]);
+    for (const search of ['  ORIGINAL-REQUEST-ID ', workspaceId, endpointId, correlationId, 'recorded-operation-id', 'API unavailable.', 'Fabric returned HTTP 404.', 'Version check: Unavailable', 'did not establish a verified result']) {
+      expect(selectHistoryActivities(items, { category: 'version', outcome: 'Unavailable', search, order: 'newest' }).map(item => item.id)).toEqual(['entry-0']);
+    }
+    expect(selectHistoryActivities(items, { ...defaultHistoryCriteria, search: 'AdventureWorks' })).toEqual([]);
+    expect(selectHistoryActivities(items, { ...defaultHistoryCriteria, outcome: 'Succeeded' })).toEqual([]);
+    expect(selectHistoryActivities(items, { ...defaultHistoryCriteria, category: 'preflight', outcome: 'Unavailable' })).toEqual([]);
+    expect(selectHistoryActivities(items, { ...defaultHistoryCriteria, outcome: 'unrecorded' }).map(item => item.title)).toEqual(['Migration registered']);
+    const request = historyActivities(events.slice(0, 1));
+    expect(selectHistoryActivities(request, { ...defaultHistoryCriteria, outcome: 'request-only' })).toEqual(request);
+    expect(selectHistoryActivities(request, { ...defaultHistoryCriteria, outcome: 'Unknown' })).toEqual([]);
+  });
+
+  it('retains unresolved correlation warnings under combined filters and adds explicit export criteria without changing scope', () => {
+    const events = pair();
+    events.push({ ...events[1] });
+    const items = historyActivities(events);
+    const criteria = { ...defaultHistoryCriteria, category: 'attention' as const, outcome: 'Unavailable' as const, search: 'original-request-id', order: 'oldest' as const };
+    const selected = selectHistoryActivities(items, criteria);
+    expect(selected).toHaveLength(2);
+    expect(selected.every(item => item.correlationIssue && item.entries.length === 1)).toBe(true);
+    const context = { name: 'AdventureWorks', kind: 'endpoint' as const, workspaceId, endpointId };
+    const exported = historyEvidence(context, selected, 'filtered', 'attention', criteria);
+    expect(exported.scope).toEqual({ selection: 'filtered', filter: 'attention' });
+    expect(exported.criteria).toEqual({ ...criteria, timeZone: 'UTC', includesCollapsedGroups: true });
+    expect(exported.activities.flatMap(item => item.savedEntries.map(entry => entry.sourceIndex))).toEqual([1, 2]);
+    expect(exported.activities.every(item => item.correlationIssue)).toBe(true);
+    const all = historyEvidence(context, items, 'all', 'attention', criteria);
+    expect(all.criteria).toEqual({ ...defaultHistoryCriteria, timeZone: 'UTC', includesCollapsedGroups: true });
+    expect(all.savedEntryCount).toBe(3);
   });
 });

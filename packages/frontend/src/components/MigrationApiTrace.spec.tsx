@@ -31,9 +31,13 @@ describe('compact API diagnostics', () => {
   it('keeps missing operation references and mismatched request targets actionable rather than hiding them', () => {
     render(<MigrationApiTrace plan={plan} kind="upgrade" attempt={{ ...attempt, state: 'Pending', operationId: null,
       workspaceId: '00000000-0000-0000-0000-000000000004' }} contextVisible />);
-    fireEvent.click(screen.getByText('API trace details', { selector: 'summary' }));
     expect(screen.getByRole('alert')).toHaveTextContent('request target differs');
     expect(screen.getByText(/No operation ID returned. Automatic tracking is unavailable/)).toBeVisible();
+    const summary = screen.getByText('API trace details', { selector: 'summary' });
+    expect(summary.parentElement).not.toHaveAttribute('open');
+    expect(summary).toHaveTextContent('upgradeMetadataSync');
+    expect(summary).toHaveTextContent('Pending · Last HTTP: 200');
+    fireEvent.click(summary);
     expect(screen.getByText('Workspace ID').nextElementSibling).toHaveTextContent('00000000-0000-0000-0000-000000000004');
     expect(screen.queryByText('Endpoint ID')).not.toBeInTheDocument();
   });

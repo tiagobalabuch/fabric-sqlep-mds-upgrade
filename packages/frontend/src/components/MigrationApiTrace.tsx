@@ -16,6 +16,11 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, context
   const elapsed = attempt ? elapsedTime(attempt.requestedAt, attempt.observedAt) : undefined;
   const targetMismatch = Boolean(attempt && (workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()
     || endpointId.toLowerCase() !== plan.endpointId.toLowerCase()));
+  const trackingWarning = attempt && !attempt.operationId && kind !== 'version' && ['Pending', 'Unknown', 'Unmapped'].includes(attempt.state)
+    ? kind === 'preflight'
+      ? 'No operation ID was saved. A new preflight may repeat an earlier assessment; it does not cancel the original operation.'
+      : 'No operation ID returned. Automatic tracking is unavailable; investigate before another submission.'
+    : undefined;
   const fields: [string, ReactNode][] = attempt ? [
     ['Requested', <time dateTime={attempt.requestedAt}>{formatUtc(attempt.requestedAt)}</time>],
     ['Last observed', <><time dateTime={attempt.observedAt}>{formatUtc(attempt.observedAt)}</time>
@@ -27,9 +32,6 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, context
     ['Response details', 'No HTTP status, request ID, operation ID, or timestamps recorded.']];
   if (attempt?.requestId) fields.push(['Request ID (last observation)', <Identifier label="Request ID" value={attempt.requestId} full />]);
   if (attempt?.operationId) fields.push(['Operation ID', <Identifier label="Operation ID" value={attempt.operationId} full />]);
-  else if (attempt && kind !== 'version' && ['Pending', 'Unknown', 'Unmapped'].includes(attempt.state)) {
-    fields.push(['Operation tracking', 'No operation ID returned. Automatic tracking is unavailable; investigate before another submission.']);
-  }
   if (attempt?.retryAfterSeconds != null) fields.push(['Retry-After (seconds)', attempt.retryAfterSeconds]);
   const lastMigration = kind === 'version' && attempt?.state === 'Succeeded' ? plan.migrationStatusResult?.lastMigrationAttempt : undefined;
   if (lastMigration) fields.push(['Last completed migration', <>{lastMigration.itemMigrationStatus} · <time dateTime={lastMigration.completedDateTime}>{formatUtc(lastMigration.completedDateTime)}</time></>]);
@@ -37,9 +39,14 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, context
     {plan.versionCheckedAt && <> · <time dateTime={plan.versionCheckedAt}>{formatUtc(plan.versionCheckedAt)}</time></>}</>]);
   if (!contextVisible || workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()) fields.push(['Workspace ID', workspaceId]);
   if (!contextVisible || endpointId.toLowerCase() !== plan.endpointId.toLowerCase()) fields.push(['Endpoint ID', endpointId]);
-  return <details id={id} ref={detailsRef} className="rounded-xl border border-border p-400 text-200">
-    <summary className="min-h-control cursor-pointer font-medium">{label}</summary>
-    {targetMismatch && <p role="alert" className="mt-300 text-warning">The recorded request target differs from the current item. Review its identifiers before using this evidence.</p>}
+  return <div className="space-y-200">
+    {targetMismatch && <p role="alert" className="text-200 text-warning">The recorded request target differs from the current item. Review its identifiers before using this evidence.</p>}
+    {trackingWarning && kind === 'upgrade' && <p role="status" aria-label="Operation tracking" className="text-200 text-warning">{trackingWarning}</p>}
+    <details id={id} ref={detailsRef} className="rounded-xl border border-border p-400 text-200">
+    <summary className="min-h-control cursor-pointer font-medium">{label}{' '}<span className="ml-200 text-200 font-normal text-muted-foreground">
+      {route} · {attempt ? `${attempt.state} · Last HTTP: ${attempt.httpStatus ?? 'no response'}` : 'No attempt recorded'}{elapsed && ` · Observed: ${elapsed}`}
+    </span></summary>
+    {trackingWarning && kind === 'preflight' && <p className="mt-300 text-warning">{trackingWarning}</p>}
     <dl className="mt-400 grid gap-300 md:grid-cols-2">
       <ApiRoute label={attempt ? 'Endpoint API' : 'Planned endpoint API'} method={method} url={url} />
       {(attempt?.operationId || kind === 'upgrade') && <ApiRoute label={attempt?.operationId ? 'Operation status API' : 'Operation status API (when returned)'}
@@ -55,7 +62,7 @@ export function MigrationApiTrace({ plan, kind, attempt, id, detailsRef, context
     {kind === 'upgrade' && <p className="mt-200 text-muted-foreground">For a tracked operation, results are read with GET /operations/{'{operationId}'}/result after it succeeds. An accepted request is not upgrade completion.</p>}
     <p className="mt-200">Elapsed time measures submission to the last observation, including polling and response delays; it is not server execution duration.</p>
     </details>
-  </details>;
+  </details></div>;
 }
 
 function ApiRoute({ label, method, url }: { label: string; method: 'GET' | 'POST'; url: string }) {

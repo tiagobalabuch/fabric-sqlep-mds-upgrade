@@ -60,6 +60,7 @@ export interface DiscoveryEventFilter {
   runId: string;
   view: 'activity' | 'api' | 'changes' | 'overview' | 'all';
   attention?: boolean;
+  keyEvents?: boolean;
   stage?: string;
   query?: string;
 }
@@ -75,6 +76,12 @@ export async function listDiscoveryEventPage(filter: DiscoveryEventFilter, curso
   if (filter.view === 'api') conditions.push({ kind: { eq: 'api' } });
   if (filter.view === 'changes') conditions.push({ kind: { eq: 'change' } });
   if (filter.view === 'activity') conditions.push({ kind: { in: ['lifecycle', 'coverage', 'finding'] } });
+  if (filter.view === 'activity' && filter.keyEvents) conditions.push({ or: [
+    { severity: { in: ['warning', 'error'] } }, { kind: { eq: 'finding' } },
+    { kind: { eq: 'lifecycle' }, stage: { in: ['run', 'inventory'] } },
+    { kind: { eq: 'lifecycle' }, action: { in: ['workspace-completed', 'enrichment-completed', 'skipped'] } },
+    { kind: { eq: 'coverage' } },
+  ] });
   if (filter.view === 'overview') conditions.push({ or: [
     { kind: { eq: 'coverage' } }, { kind: { eq: 'lifecycle' }, stage: { in: ['run', 'inventory'] } },
   ] });

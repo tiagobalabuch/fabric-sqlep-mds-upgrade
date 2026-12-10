@@ -46,104 +46,42 @@ The app uses Microsoft's published **Preview** APIs. See the
 
 ## Install the app
 
-Choose your deployment sign-in method:
-
-- **[User account (UPN)](docs/deployment.md#user-account-upn-deployment):**
-  use the guided installer below or the documented direct CLI commands.
-- **[Service principal (SPN)](docs/deployment.md#service-principal-spn-deployment):**
-  use the direct CLI instructions with client credentials, not the guided
-  installer. **Discovery cannot list SQL endpoints under an SPN owner** because
-  the Fabric listing API does not support SPNs; use a user-account owner when
-  discovery is required.
-
 ### What you need
 
-- **Node.js with npm.** All installation/update commands below select
-  **Node.js 24** for that command, even if your default is Node 25, 26, or newer.
-  They download/cache Node 24 without uninstalling or changing your default
-  runtime. Verify with `npm exec --yes --package=node@24 -- node --version`
-  (expect `v24.x.x`). If npm is missing, install Node.js 24 LTS with npm.
+- **Node.js with npm.** The commands below use Node 24 without replacing a newer
+  installed version. If npm is missing, install Node.js 24 LTS with npm.
 - A Fabric workspace with assigned capacity, Contributor/Admin access, and
   **Fabric Apps** enabled.
 - Your Fabric **tenant ID** and **hosting workspace ID** for the installer.
 
-### Simplest: release archive + user account (UPN)
+### Install with your work account (UPN)
 
 1. Open the [latest published release](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/releases/latest)
-   and read its release notes.
-2. Under **Assets**, download `MD-SyncLens-<version>.tar.gz`.
-3. Extract it into a new folder, then open a terminal inside the extracted
-   `MD-SyncLens-<version>` app folder, where `package.json` is located.
+   and download `MD-SyncLens-<version>.tar.gz` and its `.sha256` file.
+2. [Verify the checksum and extract the archive](docs/deployment.md#install-from-a-release-archive).
+3. Open a terminal in the extracted app folder containing `package.json`.
 4. Run:
 
 ```powershell
 npm exec --yes --package=node@24 --call "npm run deploy"
 ```
 
-**No Git or separate `npm install` is needed for this installation.** The release
-archive is a versioned app snapshot; the installer deploys it to your Fabric
-workspace. For archive extraction and checksum verification, see the
-[release archive instructions](docs/deployment.md#install-from-a-release-archive).
-This is the shortest supported route: download, verify/extract, then one
-deployment command. It is not a prebuilt one-click Fabric import; the CLI still
-installs dependencies, builds for your target, and provisions the app.
-For SPN deployment, extract the same archive and use the
-[SPN commands](docs/deployment.md#service-principal-spn-deployment) instead.
+Follow the prompts to sign in, confirm the destination, and deploy. Open the URL
+printed at the end and complete the [verification checklist](docs/deployment.md#verify-before-sharing).
+No Git or separate `npm install` is needed. Keep the installation folder for updates.
 
-The installer prints its release, checks or installs locked dependencies, runs
-local checks, asks for your destination and Microsoft sign-in, and previews the
-deployment. Confirm the hosting workspace ID to deploy, then open the app URL it
-prints. Confirm **Help > App release** matches the installer version.
+### Install with a service principal (SPN)
 
-Published releases with a matching CI validation receipt use focused local
-function-contract checks instead of repeating the exhaustive CI suite. Changed
-sources and older releases without a receipt use the source-validation path.
-The final target-specific production build always runs during deployment.
-Stage timings and periodic progress messages distinguish preparation from the
-Rayfin/Fabric phase; first-time provisioning can still take several minutes.
-See [deployment performance](docs/deployment.md#deployment-preparation-and-timings).
+Extract the same archive, then follow the
+[SPN deployment steps](docs/deployment.md#service-principal-spn-deployment)
+instead of the user-account installer. **SQL endpoint discovery is not supported
+under an SPN owner** by the Fabric listing API.
 
-**Important:** Fabric API calls, including upgrades, use the app owner's identity.
-Share the app only with users authorized to use that access. Saved records are
-shared by all signed-in app users, including inventory, discovery history,
-findings, and migration evidence. All have edit/delete access; this is not an
-atomic cross-user operation lock.
+**Access:** Fabric API calls use the app owner's permissions. All signed-in app
+users share saved data and edit/delete access. Share only with authorized users.
+See the [deployment guide](docs/deployment.md) for identity, permissions and troubleshooting.
 
-Per-viewer Fabric API identity is not supported by the current Functions runtime.
-For runtime identity details and API limitations, see
-[API identity](docs/deployment.md#fabric-api-identity) and
-[service principal deployment](docs/deployment.md#service-principal-spn-deployment).
-
-Keep the installation folder and its deployment settings for future updates.
-For permissions, post-deployment checks, and troubleshooting, see the
-[deployment guide](docs/deployment.md).
-
-### Alternative: clone or fork
-
-Want to customize the app or contribute? Use **Git** to clone the repository,
-or [fork it](https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade/fork) and
-clone your own fork:
-
-```shell
-git clone --branch main https://github.com/tiagobalabuch/fabric-sqlep-mds-upgrade.git md-synclens
-cd md-synclens
-npm exec --yes --package=node@24 --call "npm run deploy"
-```
-
-This uses **main**, which may include changes not yet published in a release.
-For a versioned clone, replace `main` in the command with an exact release tag.
-Use the release archive above if you just want to install the app.
-
-An exact tag such as `v2026.11.30-r2` stays on that source: it does not include
-later commits. The current r2 tag already contains the discovery audit, but a
-release label alone cannot distinguish older deployments carrying the same
-label. Releases from **2026.12.07** print the
-expected build ID to compare with **Help > Technical build details**.
-Open the hosting URL printed by the latest deployment, reload old browser tabs,
-and verify both release and build ID. Run discovery again and expand
-**Discovery > Run history** for Overview, Activity, API calls, and Inventory
-changes. Historical attempts are not backfilled, and the inventory overview
-itself is not a new audit screen.
+Want to customize or contribute? See [Contributing](.github/CONTRIBUTING.md).
 
 ## Start using it
 

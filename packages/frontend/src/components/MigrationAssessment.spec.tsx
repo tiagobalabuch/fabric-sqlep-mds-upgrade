@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import type { AssessmentAttempt } from '@rayfin-app/shared';
-import { MigrationAssessment } from './MigrationAssessment';
+import { AssessmentAction, MigrationAssessment } from './MigrationAssessment';
 import { initialPlan } from '@/lib/migration';
 
 const workspaceId = '00000000-0000-0000-0000-000000000001';
@@ -11,6 +11,44 @@ const attempt: AssessmentAttempt = { kind: 'version', workspaceId, endpointId, r
   operationId: null, retryAfterSeconds: null, message: 'Full technical response retained in the trace.' };
 
 describe('assessment status hierarchy', () => {
+  it('allows a direct preflight retry without an operation ID but still requires valid target IDs', () => {
+    const run = vi.fn();
+    const view = render(<AssessmentAction kind="preflight" busy={false} onRun={run}
+      plan={{ ...initialPlan, workspaceId, endpointId, preflightAttempt: { ...attempt, kind: 'preflight', state: 'Unknown' } }} />);
+    const button = screen.getByRole('button', { name: 'Run preflight' });
+    expect(button).toBeEnabled();
+    fireEvent.click(button);
+    expect(run).toHaveBeenCalledExactlyOnceWith('preflight', undefined);
+    view.rerender(<AssessmentAction kind="preflight" busy={false} onRun={run} plan={initialPlan} />);
+    expect(button).toBeDisabled();
+    expect(button).toHaveAccessibleDescription('Collect workspace and endpoint IDs in inventory first.');
+    expect(screen.getByText('Collect workspace and endpoint IDs in inventory first.')).toBeVisible();
+  });
+
+  it.each(['Pending', 'Unknown', 'Unmapped'] as const)('shows one concise %s preflight message and one retry in Next action', state => {
+    const onRun = vi.fn();
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={onRun}
+      plan={{ ...initialPlan, workspaceId, endpointId, preflightAttempt: { ...attempt, kind: 'preflight', state } }} />);
+    expect(screen.getByRole('alert')).toHaveTextContent("Preflight couldn't be trackedYou can run it again.");
+    const next = screen.getByRole('region', { name: 'Next migration action' });
+    const retry = within(next).getByRole('button', { name: 'Run preflight' });
+    expect(retry).toBeEnabled();
+    expect(within(next).getAllByRole('button')).toHaveLength(1);
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByText(/No operation ID was saved/)).not.toBeVisible();
+    fireEvent.click(retry);
+    expect(onRun).toHaveBeenCalledExactlyOnceWith('preflight', undefined);
+  });
+
+  it('keeps unknown upgrades without an operation ID blocked rather than offering another submission', () => {
+    const onRun = vi.fn();
+    render(<AssessmentAction kind="upgrade" busy={false} onRun={onRun}
+      plan={{ ...initialPlan, workspaceId, endpointId, upgradeAttempt: { ...attempt, kind: 'upgrade', state: 'Unknown' } }} />);
+    expect(screen.getByRole('button', { name: 'Upgrade endpoint' })).toBeDisabled();
+    expect(screen.getByText(/No operation ID is available/)).toBeVisible();
+    expect(onRun).not.toHaveBeenCalled();
+  });
+
   it('distinguishes a failed attempt from never checked and exposes one complete trace disclosure without another request', () => {
     const run = vi.fn();
     render(<MigrationAssessment kind="version" busy={false} onRun={run}
@@ -49,6 +87,39 @@ describe('assessment status hierarchy', () => {
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('Version not confirmed');
   });
 
+  it('shows the failed Fabric operation error and owner remediation without opening the API trace', () => {
+    const run = vi.fn();
+    const failure = { ...attempt, kind: 'preflight' as const, state: 'Failed' as const, httpStatus: 200,
+      operationId: '00000000-0000-0000-0000-000000000003',
+      message: 'The assessment operation failed. AdalRefreshTokenException: The Microsoft Entra ID token needs to be refreshed. Have the warehouse owner log in again. If unavailable, use the takeover feature. Fabric marked this error as non-retriable. Resolve the cause before submitting another request.' };
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={run}
+      plan={{ ...initialPlan, workspaceId, endpointId, preflightAttempt: failure }} />);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Assessment operation failed');
+    expect(alert).toHaveTextContent('AdalRefreshTokenException');
+    expect(alert).toHaveTextContent('Have the warehouse owner log in again.');
+    expect(alert).toHaveTextContent('takeover feature');
+    expect(alert).toHaveTextContent('non-retriable');
+    const trace = screen.getByText('API trace details', { selector: 'summary' });
+    expect(trace.parentElement).not.toHaveAttribute('open');
+    fireEvent.click(trace);
+    expect(screen.getByText('Result details').nextElementSibling).toHaveTextContent(failure.message);
+    expect(screen.getByText('HTTP status (last observation)').nextElementSibling).toHaveTextContent('200');
+    expect(screen.getByText('Result state').nextElementSibling).toHaveTextContent('Failed');
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it('shows a service error without claiming Fabric returned the Functions HTTP status', () => {
+    render(<MigrationAssessment kind="preflight" busy={false} onRun={vi.fn()}
+      plan={{ ...initialPlan, workspaceId, endpointId, preflightAttempt: { ...attempt, kind: 'preflight',
+        state: 'Unknown', httpStatus: null, message: 'Functions invocation failed (HTTP 502). The Functions host is unavailable. This is not a Fabric operation-state response.' } }} />);
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Assessment service error');
+    expect(alert).toHaveTextContent('Functions invocation failed (HTTP 502)');
+    expect(alert).not.toHaveTextContent('You can run it again');
+    expect(screen.getByText('HTTP status (last observation)').nextElementSibling).toHaveTextContent('No response');
+  });
+
   it('names the running version check, suppresses stale HTTP feedback, and prevents duplicate submission', () => {
     const run = vi.fn();
     render(<MigrationAssessment kind="version" busy onRun={run}
@@ -75,7 +146,7 @@ describe('assessment status hierarchy', () => {
     const continuation = within(panel).getByRole('button', { name: version === 'V1' ? 'Continue to preflight' : 'Review results' });
     expect(continuation).toHaveClass('bg-primary');
     expect(within(panel).getByRole('button', { name: 'Recheck version' })).toBeVisible();
-    expect(panel).toHaveClass(version === 'V1' ? 'bg-background' : 'bg-success-background/40');
+    expect(panel).toHaveClass(version === 'V1' ? 'bg-card' : 'bg-success-background/40');
     expect(within(screen.getByRole('region', { name: 'Endpoint version result' })).getByText(`Version: ${version}`)).toHaveClass(version === 'V1' ? 'text-warning' : 'text-success');
     expect(screen.queryByText(/No migration needed|Ready for Step 2/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Recheck version' })).not.toHaveClass('bg-primary');

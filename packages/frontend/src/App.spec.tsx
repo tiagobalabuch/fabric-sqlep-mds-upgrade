@@ -7,7 +7,8 @@ import { removeInventoryItem, resolvedRegistration } from '@/services/discovery-
 import type { DiscoveryIssue, DiscoveryRun, MigrationRecord } from '@rayfin-app/shared';
 import type { DiscoverySnapshot, WorkspaceInventory } from '@/services/fabric-discovery';
 import { ItemOverview } from '@/components/ItemOverview';
-import { runMigrationAssessment } from '@/services/migration-assessment';
+import { ResourceInspectorProvider } from '@/components/ResourceInspector';
+import { AssessmentServiceError, runMigrationAssessment } from '@/services/migration-assessment';
 import { acknowledgeIssue, listIssuePage, loadIssueSummary } from '@/services/discovery-issues';
 import type { AssessmentResult } from '@rayfin-app/shared';
 import { appRelease, supportDetails } from '@/lib/app-release';
@@ -84,6 +85,56 @@ describe('migration cockpit', () => {
     }));
   });
 
+  it('separates persisted theme and accent choices into exclusive menus with Escape focus restoration', async () => {
+    try {
+      const first = render(<App />);
+      await screen.findByRole('heading', { name: 'Migration overview' });
+      expect(screen.queryByRole('button', { name: 'Toggle color theme' })).not.toBeInTheDocument();
+      const trigger = screen.getByRole('button', { name: 'Theme settings' });
+      fireEvent.click(trigger);
+      const settings = screen.getByRole('dialog', { name: 'Theme settings' });
+      expect(within(settings).getByRole('group', { name: 'Theme' })).toBeVisible();
+      expect(within(settings).getByRole('radio', { name: 'System' })).toHaveAccessibleDescription('Follow your host appearance, otherwise your device theme.');
+      expect(within(settings).queryByRole('radio', { name: 'Ocean' })).not.toBeInTheDocument();
+      fireEvent.click(within(settings).getByRole('radio', { name: 'Dark' }));
+      expect(document.documentElement).toHaveClass('dark');
+      expect(trigger).toHaveAttribute('title', 'Theme: Dark');
+      fireEvent.keyDown(settings, { key: 'Escape' });
+      await waitFor(() => expect(trigger).toHaveFocus());
+      const accentTrigger = screen.getByRole('button', { name: 'Accent color settings' });
+      fireEvent.click(accentTrigger);
+      const accents = screen.getByRole('dialog', { name: 'Accent color settings' });
+      expect(within(accents).queryByRole('radio', { name: 'Dark' })).not.toBeInTheDocument();
+      fireEvent.click(within(accents).getByRole('radio', { name: 'Ocean' }));
+      expect(document.documentElement).toHaveAttribute('data-palette', 'ocean');
+      expect(accentTrigger).toHaveAttribute('title', 'Accent color: Ocean');
+      fireEvent.keyDown(accents, { key: 'Escape' });
+      await waitFor(() => expect(accentTrigger).toHaveFocus());
+      first.unmount();
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.removeAttribute('data-palette');
+      document.documentElement.classList.remove('dark');
+      render(<App />);
+      await screen.findByRole('heading', { name: 'Migration overview' });
+      expect(document.documentElement).toHaveAttribute('data-palette', 'ocean');
+      expect(document.documentElement).toHaveClass('dark');
+      fireEvent.click(screen.getByRole('button', { name: 'Accent color settings' }));
+      expect(screen.getByRole('radio', { name: 'Ocean' })).toBeChecked();
+      fireEvent.click(screen.getByRole('button', { name: 'Theme settings' }));
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Accent color settings' })).not.toBeInTheDocument());
+      expect(screen.getAllByRole('dialog')).toHaveLength(1);
+      expect(screen.getByRole('radio', { name: 'Dark' })).toBeChecked();
+      expect(saveMigration).not.toHaveBeenCalled();
+      expect(discovery.enqueue).not.toHaveBeenCalled();
+    } finally {
+      cleanup();
+      localStorage.clear();
+      document.documentElement.removeAttribute('data-theme');
+      document.documentElement.removeAttribute('data-palette');
+      document.documentElement.classList.remove('dark');
+    }
+  });
+
   it('keeps the API identity and shared-access warning visible across navigation', async () => {
     render(<App />);
     await screen.findByRole('heading', { name: 'Migration overview' });
@@ -95,6 +146,24 @@ describe('migration cockpit', () => {
       fireEvent.click(screen.getByRole('button', { name }));
       expect(banner).toBeVisible();
     }
+    expect(discovery.enqueue).not.toHaveBeenCalled();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it('dismisses the API identity notice until the app is opened again', async () => {
+    const first = render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss API identity notice' }));
+    expect(screen.queryByRole('region', { name: 'API identity and shared data' })).not.toBeInTheDocument();
+    for (const name of ['Discovery', 'Migration guide', 'Migration overview']) {
+      fireEvent.click(screen.getByRole('button', { name }));
+      expect(screen.queryByRole('region', { name: 'API identity and shared data' })).not.toBeInTheDocument();
+    }
+    first.unmount();
+    render(<App />);
+    await screen.findByRole('heading', { name: 'Migration overview' });
+    expect(screen.getByRole('region', { name: 'API identity and shared data' })).toBeVisible();
+    expect(saveMigration).not.toHaveBeenCalled();
     expect(discovery.enqueue).not.toHaveBeenCalled();
     expect(runMigrationAssessment).not.toHaveBeenCalled();
   });
@@ -457,14 +526,22 @@ describe('migration cockpit', () => {
       domain: state === 'resolved' ? domain : null, domainPath: state === 'resolved' ? [parent, domain] : [],
       domainError: state === 'lookup failed' ? { code: 'HTTP403', message: 'Domain.Read.All is required', requestId: 'domain-trace', retryAfterSeconds: null } : null,
     };
-    render(<ItemOverview plan={{ ...initialPlan, workspaceId }} records={[]} item={item}
-      onRecord={vi.fn()} onEndpoint={vi.fn()} onWorkspace={vi.fn()} />);
+    render(<ResourceInspectorProvider workspaces={[item]} records={[]} domains={[parent, domain]}>
+      <ItemOverview plan={{ ...initialPlan, workspaceId }} records={[]} item={item}
+        onRecord={vi.fn()} onEndpoint={vi.fn()} onWorkspace={vi.fn()} />
+    </ResourceInspectorProvider>);
     const identity = screen.getByRole('region', { name: 'Workspace and item identifiers' });
     expect(within(identity).getByText('Domain')).toBeVisible();
     expect(within(identity).getByText(expected)).toBeVisible();
     if (state !== 'unassigned') expect(within(identity).queryByText('No domain assigned')).not.toBeInTheDocument();
     if (state === 'lookup failed') expect(within(identity).getByRole('alert')).toHaveTextContent('Domain.Read.All is required [HTTP403] Request ID: domain-trace');
-    if (state === 'resolved') expect(within(identity).getByText('Reporting domain')).toBeVisible();
+    if (state === 'resolved') {
+      Object.defineProperty(HTMLDialogElement.prototype, 'show', { configurable: true, value: function(this: HTMLDialogElement) { this.open = true; } });
+      expect(within(identity).queryByText('Reporting domain')).not.toBeInTheDocument();
+      fireEvent.click(within(identity).getByRole('button', { name: 'Inspect domain Finance / Reporting' }));
+      expect(screen.getByRole('dialog', { name: 'Reporting' })).toHaveTextContent('Reporting domain');
+      fireEvent.click(screen.getByRole('button', { name: 'Close resource information' }));
+    }
     const capacity = screen.getByRole('region', { name: 'Capacity information' });
     expect(within(capacity).getByText('Capacity ID')).toBeVisible();
     expect(within(capacity).getByTitle(capacityId)).toHaveTextContent(capacityId);
@@ -732,7 +809,7 @@ describe('migration cockpit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue to version check' }));
     await screen.findByRole('navigation', { name: 'Migration steps' });
     expect(screen.getByRole('tab', { name: 'Migration workflow' })).toHaveAttribute('aria-selected', 'true');
-    expect(screen.getByText('STEP 1 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Check version', level: 3 })).toBeVisible();
     expect(saveMigration).toHaveBeenCalledTimes(1);
     expect(runMigrationAssessment).not.toHaveBeenCalled();
   });
@@ -887,7 +964,7 @@ describe('migration cockpit', () => {
     expect(within(workflow).getAllByRole('button').map(button => button.textContent)).toEqual([
       '1Check version', '2Run preflight', '3Run upgrade', '4Migration results',
     ]);
-    expect(screen.getByText('STEP 1 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Check version', level: 3 })).toBeVisible();
     expect(screen.queryByText(/API evidence:/)).not.toBeInTheDocument();
     expect(screen.queryByRole('checkbox', { name: /maintenance window, required tables/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check readiness' })).toBeVisible();
@@ -909,7 +986,7 @@ describe('migration cockpit', () => {
     expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveTextContent('No upgrade results yet');
     fireEvent.click(screen.getByText('How to interpret results', { selector: 'summary' }));
     expect(screen.getByRole('region', { name: 'How to interpret upgrade results' })).toHaveTextContent("Failed tables remain on V1 and don't sync automatically.");
-    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Migration results', level: 3 })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Operational follow-up' })).not.toBeInTheDocument();
     expect(screen.queryByLabelText('dbo.Customers version')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'End of workflow' })).not.toBeInTheDocument();
@@ -921,11 +998,13 @@ describe('migration cockpit', () => {
     expect(screen.getByText('Endpoint evidence saved')).toBeVisible();
     expect(screen.queryByRole('navigation', { name: 'Migration steps' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Migration guide' }));
-    expect(screen.getByRole('heading', { name: 'Prepare outside the app' })).toBeVisible();
-    expect(screen.getByRole('heading', { name: 'Review pipelines after validation' })).toBeVisible();
-    fireEvent.click(screen.getByLabelText('06 Review pipelines after validation'));
-    expect(screen.getByText(/observation period, and recovery approach/)).toBeVisible();
-    expect(screen.getByText(/Rerun each affected pipeline end to end/)).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Read full guide' }));
+    expect(screen.getByLabelText('Full migration guide contents')).toBeVisible();
+    expect(screen.getByText(/Prepare outside the app through your change process/)).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Validate results' })).toBeVisible();
+    const followUp = screen.getByText('External freshness, consumers, and pipeline follow-up', { selector: 'summary' });
+    expect(followUp).toBeVisible();
+    expect(followUp.parentElement).toHaveAttribute('open');
   });
 
   it('opens finding-specific guide remediation and returns to the same endpoint preflight without submitting an API check', async () => {
@@ -947,7 +1026,9 @@ describe('migration cockpit', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Review remediation guidance for dbo.Events' }));
     await screen.findByRole('heading', { name: 'Common preflight blockers' });
     await waitFor(() => expect(document.querySelector('#multipart-checkpoints')).toHaveFocus());
-    expect(screen.getByRole('tabpanel', { name: 'Multipart checkpoints' })).toBeVisible();
+    const guidance = within(screen.getByRole('tabpanel', { name: 'Preflight' })).getByText('Multipart checkpoints', { selector: 'summary' });
+    expect(guidance).toBeVisible();
+    expect(guidance.parentElement).toHaveAttribute('open');
     expect(screen.getByText(/Selected endpoint: Selected endpoint/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: 'Open endpoint assessment' }));
     await screen.findByRole('heading', { name: 'Run preflight' });
@@ -1019,7 +1100,7 @@ describe('migration cockpit', () => {
         ...(kind === 'preflight' ? { preflight: { evaluatedTableCount: plan.tables.length, eligibleTableCount: plan.tables.length, blockers: [] } } : {}) };
     });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check readiness' })));
-    await screen.findByText('STEP 3 OF 4');
+    await screen.findByRole('heading', { name: 'Run upgrade', level: 3 });
     expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => [call[1], call[2]])).toEqual([['version', ''], ['preflight', '']]);
     expect(saveMigration).toHaveBeenCalledTimes(4);
     expect(screen.getByRole('button', { name: 'Review and confirm upgrade' })).toBeEnabled();
@@ -1032,7 +1113,7 @@ describe('migration cockpit', () => {
     render(<App />);
     fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
     fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
-    expect(screen.getByText('STEP 3 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Run upgrade', level: 3 })).toBeVisible();
     expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
   });
 
@@ -1042,7 +1123,7 @@ describe('migration cockpit', () => {
       attempt: { ...fixture.attempt, state: 'Failed', httpStatus: 403 } });
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check readiness' })));
     expect(screen.getByText('Access denied')).toBeVisible();
-    expect(screen.getByText('STEP 1 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Check version', level: 3 })).toBeVisible();
     expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => call[1])).toEqual(['version']);
     expect(vi.mocked(saveMigration).mock.lastCall![0].plan.readinessRequestedAt).toBeTruthy();
   });
@@ -1168,7 +1249,7 @@ describe('migration cockpit', () => {
     vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Recheck endpoint' })));
     expect(runMigrationAssessment).toHaveBeenCalledWith(expect.anything(), 'version', '');
-    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Migration results', level: 3 })).toBeVisible();
     expect(screen.getByRole('region', { name: 'Endpoint version result' })).toHaveTextContent('V2');
     expect(screen.queryByRole('heading', { name: 'Migration complete' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Recheck endpoint' })).not.toHaveClass('bg-primary');
@@ -1311,15 +1392,126 @@ describe('migration cockpit', () => {
     expect(saveMigration).not.toHaveBeenCalled();
   });
 
-  it('retains an ambiguous preflight attempt across saves and does not offer another POST', async () => {
+  it('retains an ambiguous preflight attempt and offers an explicit retry without a recovery form', async () => {
     await openApiStep('preflight');
-    vi.mocked(runMigrationAssessment).mockRejectedValueOnce(new Error('Invocation timed out'));
+    vi.mocked(runMigrationAssessment).mockRejectedValueOnce(new AssessmentServiceError(new DOMException('Invocation timed out', 'TimeoutError')));
     await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
-    expect(screen.getByRole('alert')).toHaveTextContent('Assessment outcome unknown');
-    expect(screen.getByRole('button', { name: 'Run preflight' })).toBeDisabled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Assessment service error');
+    expect(screen.getByRole('alert')).toHaveTextContent('Functions request timed out');
+    expect(screen.getByRole('button', { name: 'Run preflight' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Recover preflight' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Preflight table results' })).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Preflight empty state' })).not.toBeInTheDocument();
     expect(vi.mocked(saveMigration).mock.calls[1][0].plan.preflightAttempt?.state).toBe('Unknown');
+  });
+
+  it('displays and saves a Functions routing 404 without relabeling it as a Fabric HTTP response', async () => {
+    await openApiStep('preflight');
+    vi.mocked(runMigrationAssessment).mockRejectedValueOnce(new AssessmentServiceError({ status: 404 }));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.getByRole('alert')).toHaveTextContent('Functions invocation failed (HTTP 404)');
+    expect(screen.getByRole('alert')).toHaveTextContent('Start the Functions host');
+    const saved = vi.mocked(saveMigration).mock.lastCall![0];
+    expect(saved.plan.preflightAttempt).toMatchObject({ state: 'Unknown', httpStatus: null, operationId: null,
+      message: expect.stringContaining('not a Fabric operation-state response') });
+    expect(saved.events.at(-1)?.assessment?.attempt.message).toContain('Functions invocation failed (HTTP 404)');
+    const record = await vi.mocked(saveMigration).mock.results.at(-1)!.value;
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue(saved);
+    vi.mocked(runMigrationAssessment).mockClear();
+    cleanup();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run preflight/ }));
+    expect(screen.getByRole('alert')).toHaveTextContent('Functions invocation failed (HTTP 404)');
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  async function openUntrackablePreflight() {
+    const fixture: AssessmentResult = await openApiStep('preflight');
+    fixture.attempt = { ...fixture.attempt, state: 'Unknown', httpStatus: null, requestId: null,
+      message: 'The original request outcome could not be verified.' };
+    fixture.tables = null;
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce(fixture);
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    vi.mocked(runMigrationAssessment).mockClear();
+    vi.mocked(saveMigration).mockClear();
+    return fixture;
+  }
+
+  it('saves the original attempt and retry before one new POST, prevents duplicate clicks, and retains history after reopening', async () => {
+    const fixture = await openUntrackablePreflight();
+    let finish!: (record: MigrationRecord) => void;
+    vi.mocked(saveMigration).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...fixture,
+      attempt: { ...fixture.attempt, state: 'Failed', httpStatus: 403, message: 'Fabric denied access.' } });
+    const retry = screen.getByRole('button', { name: 'Run preflight' });
+    await act(async () => { fireEvent.click(retry); fireEvent.click(retry); });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    expect(saveMigration).toHaveBeenCalledTimes(1);
+    const [prepared, existing, guarded] = vi.mocked(saveMigration).mock.calls[0];
+    expect(guarded).toBe(true);
+    expect(prepared.events.find(event => event.action === 'Preflight retry requested')).toMatchObject({
+      detail: expect.stringContaining('current-operator'), assessment: { phase: 'result', attempt: fixture.attempt },
+    });
+    expect(prepared.plan.readinessRequestedAt).toBeUndefined();
+    await act(async () => finish({ ...existing!, snapshotId: 'retry-snapshot' }));
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runMigrationAssessment).mock.calls[0].slice(1)).toEqual(['preflight', '']);
+    expect(saveMigration).toHaveBeenCalledTimes(2);
+    const saved = vi.mocked(saveMigration).mock.lastCall![0];
+    const record = await vi.mocked(saveMigration).mock.results.at(-1)!.value;
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue(saved);
+    vi.mocked(runMigrationAssessment).mockClear();
+    cleanup();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Item history' }));
+    expect(screen.getByText('Preflight retry requested')).toBeVisible();
+    expect(saved.events.find(event => event.action === 'Preflight retry requested')?.assessment?.attempt).toEqual(fixture.attempt);
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+  });
+
+  it('automatically saves the returned operation reference and checks it with GET after reopening', async () => {
+    const fixture = await openUntrackablePreflight();
+    const operationId = '00000000-0000-0000-0000-000000000003';
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...fixture, attempt: { ...fixture.attempt,
+      state: 'Unknown', httpStatus: 202, operationId, message: 'Operation reference received; progress could not be verified.' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    const saved = vi.mocked(saveMigration).mock.lastCall![0];
+    expect(saved.plan.preflightAttempt?.operationId).toBe(operationId);
+    const record = await vi.mocked(saveMigration).mock.results.at(-1)!.value;
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue(saved);
+    vi.mocked(runMigrationAssessment).mockClear();
+    cleanup();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run preflight/ }));
+    expect(screen.getByRole('button', { name: 'Check assessment progress' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Run preflight' })).not.toBeInTheDocument();
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    vi.mocked(runMigrationAssessment).mockResolvedValueOnce({ ...fixture, attempt: { ...fixture.attempt, state: 'Failed', operationId,
+      httpStatus: 200, message: 'AdalRefreshTokenException: Have the warehouse owner log in again or use the takeover feature.' } });
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Check assessment progress' })));
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runMigrationAssessment).mock.calls[0].slice(1)).toEqual(['preflight', operationId]);
+    expect(screen.getByRole('alert')).toHaveTextContent('AdalRefreshTokenException');
+  });
+
+  it('does not submit a retry and keeps actions locked when the guarded history save fails', async () => {
+    await openUntrackablePreflight();
+    vi.mocked(saveMigration).mockRejectedValueOnce(new Error('The saved item changed during retry.'));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+    expect(screen.getByText(/The API check was not submitted/)).toHaveTextContent('The saved item changed during retry.');
+    expect(vi.mocked(saveMigration).mock.calls[0][2]).toBe(true);
+    expect(runMigrationAssessment).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Run preflight' })).toBeDisabled();
   });
 
   it.each(['Pending', 'Unmapped'] as const)('resumes a saved %s preflight through its operation instead of submitting another assessment', async state => {
@@ -1368,6 +1560,42 @@ describe('migration cockpit', () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it('saves and shows a terminal preflight error after automatic polling, stops polling, and restores the error on reopening', async () => {
+    const fixture = await openApiStep('preflight');
+    const operationId = '00000000-0000-0000-0000-000000000003';
+    const failureMessage = 'The assessment operation failed. AdalRefreshTokenException: The Microsoft Entra ID token needs to be refreshed. Have the warehouse owner log in again. If unavailable, use the takeover feature. Fabric marked this error as non-retriable. Resolve the cause before submitting another request.';
+    let saved: MigrationDocument;
+    vi.useFakeTimers();
+    vi.setSystemTime(fixture.attempt.observedAt);
+    try {
+      vi.mocked(runMigrationAssessment).mockResolvedValueOnce({
+        ...fixture, attempt: { ...fixture.attempt, state: 'Pending', httpStatus: 202, operationId, retryAfterSeconds: 5 }, tables: null,
+      }).mockImplementationOnce(async () => ({
+        ...fixture, attempt: { ...fixture.attempt, state: 'Failed', operationId, observedAt: new Date().toISOString(), message: failureMessage }, tables: null,
+      }));
+      await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Run preflight' })));
+      await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+      expect(screen.getByRole('alert')).toHaveTextContent(failureMessage);
+      expect(screen.queryByText(/Progress is checked automatically/)).not.toBeInTheDocument();
+      expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => call[2])).toEqual(['', operationId]);
+      saved = vi.mocked(saveMigration).mock.lastCall![0];
+      expect(saved.plan.preflightAttempt).toMatchObject({ state: 'Failed', operationId, httpStatus: 200, message: failureMessage });
+      expect(saved.events.at(-1)?.assessment).toMatchObject({ phase: 'result', attempt: { state: 'Failed', message: failureMessage } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(60000); });
+      expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
+    } finally { vi.useRealTimers(); }
+    const record = await vi.mocked(saveMigration).mock.results.at(-1)!.value;
+    vi.mocked(listMigrations).mockResolvedValue([record]);
+    vi.mocked(loadMigration).mockResolvedValue(saved);
+    cleanup();
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Review Endpoint' }));
+    fireEvent.click(await screen.findByRole('tab', { name: 'Migration workflow' }));
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Migration steps' })).getByRole('button', { name: /Run preflight/ }));
+    expect(screen.getByRole('alert')).toHaveTextContent(failureMessage);
+    expect(runMigrationAssessment).toHaveBeenCalledTimes(2);
+  });
+
   it.each(['preflight', 'upgrade'] as const)('resumes saved pending %s automatically and stops when its progress cannot be saved', async kind => {
     const fixture = await openApiStep('preflight');
     const operationId = '00000000-0000-0000-0000-000000000003';
@@ -1413,7 +1641,7 @@ describe('migration cockpit', () => {
     expect(vi.mocked(saveMigration).mock.calls[1][0].plan.inventoryReconciled).toBe(false);
     expect(within(navigation).getByRole('button', { name: /Run upgrade/ })).toBeEnabled();
     fireEvent.click(within(navigation).getByRole('button', { name: /Run upgrade/ }));
-    expect(screen.getByText('STEP 3 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Run upgrade', level: 3 })).toBeVisible();
     const upgrade = screen.getByRole('button', { name: 'Review and confirm upgrade' });
     expect(upgrade).toBeDisabled();
     fireEvent.click(upgrade);
@@ -1423,7 +1651,7 @@ describe('migration cockpit', () => {
     expect(screen.getByLabelText(`POST https://api.fabric.microsoft.com/v1/workspaces/${fixture.attempt.workspaceId}/sqlEndpoints/${fixture.attempt.endpointId}/upgradeMetadataSync`)).toBeVisible();
     expect(screen.getByText('No API attempt recorded.')).toBeVisible();
     fireEvent.click(within(navigation).getByRole('button', { name: /Migration results/ }));
-    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Migration results', level: 3 })).toBeVisible();
     expect(screen.queryByRole('region', { name: 'Operational follow-up' })).not.toBeInTheDocument();
     expect(runMigrationAssessment).toHaveBeenCalledTimes(1);
   });
@@ -1505,7 +1733,7 @@ describe('migration cockpit', () => {
     expect(screen.queryByRole('region', { name: 'Operational follow-up' })).not.toBeInTheDocument();
     expect(vi.mocked(saveMigration).mock.lastCall?.[0].plan.tables[0]).toMatchObject({ synchronization: 'unknown', freshness: 'unknown', consumers: 'unknown' });
     expect(screen.queryByRole('button', { name: 'Review and confirm upgrade' })).not.toBeInTheDocument();
-    expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
+    expect(screen.getByRole('heading', { name: 'Migration results', level: 3 })).toBeVisible();
     expect(screen.getByRole('table')).toHaveTextContent('dbo.Orders');
     expect(screen.getByRole('heading', { name: 'Migration complete' })).toBeVisible();
     expect(screen.queryByText('Results incomplete')).not.toBeInTheDocument();
@@ -1599,7 +1827,7 @@ describe('migration cockpit', () => {
       await act(async () => { await vi.advanceTimersByTimeAsync(1); });
       expect(vi.mocked(runMigrationAssessment).mock.calls.map(call => [call[1], call[2]])).toEqual([['upgrade', ''], ['upgrade', operationId]]);
       expect(screen.getByRole('region', { name: 'Upgrade results' })).toHaveClass('bg-warning-background/40');
-      expect(screen.getByText('STEP 4 OF 4')).toBeVisible();
+      expect(screen.getByRole('heading', { name: 'Migration results', level: 3 })).toBeVisible();
       const navigation = screen.getByRole('navigation', { name: 'Migration steps' });
       expect(within(navigation).getByRole('button', { name: /Check version/ })).toHaveTextContent('V1 at last check');
       expect(within(navigation).getByRole('button', { name: /Run preflight/ })).toHaveTextContent('1/1 eligible · Before upgrade');

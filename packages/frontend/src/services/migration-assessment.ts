@@ -3,16 +3,47 @@ import { assertAssessmentAttempt, mapPreflight, mapUpgrade, mapVersion, metadata
 import { getRayfinClient } from '@/lib/rayfin-client';
 import { isGuid, newTable, type MigrationPlan } from '@/lib/migration';
 
+export class AssessmentServiceError extends Error {
+  constructor(cause: unknown) {
+    const status = cause && typeof cause === 'object' && 'status' in cause && typeof cause.status === 'number'
+      && Number.isInteger(cause.status) && cause.status >= 400 && cause.status <= 599 ? cause.status : undefined;
+    const name = cause && typeof cause === 'object' && 'name' in cause && typeof cause.name === 'string' ? cause.name : '';
+    const code = cause && typeof cause === 'object' && 'code' in cause
+      && ['FUNCTION_EXECUTION_ERROR', 'UNKNOWN_FUNCTION_ERROR', 'NETWORK_ERROR', 'TIMEOUT_ERROR'].includes(String(cause.code))
+      ? String(cause.code) : undefined;
+    const workload = cause && typeof cause === 'object' && 'workload' in cause
+      && cause.workload && typeof cause.workload === 'object' ? cause.workload : undefined;
+    const invocationId = workload && 'invocationId' in workload && typeof workload.invocationId === 'string'
+      && isGuid(workload.invocationId) && workload.invocationId !== '00000000-0000-0000-0000-000000000000' ? workload.invocationId : undefined;
+    const timedOut = name === 'AbortError' || name === 'TimeoutError' || code === 'TIMEOUT_ERROR'
+      || cause instanceof Error && /^Request timed out after \d+ms$/.test(cause.message);
+    const guidance = status === 404 ? 'The Functions endpoint was not found. Start the Functions host and check its route.'
+      : status === 502 || status === 503 ? 'The Functions host is unavailable. Check that the host is running and the proxy points to it.'
+      : status === 401 || status === 403 ? 'The Functions service rejected authentication or permission. Check sign-in and service access.'
+      : timedOut ? 'The Functions request timed out.'
+      : name === 'MissingRayfinConfigError' ? 'The app is missing its backend configuration.'
+      : code === 'FUNCTION_EXECUTION_ERROR' ? 'The function reported an execution failure. Check Functions telemetry.'
+      : 'The Functions request failed or its response could not be read. Check the connection and Functions telemetry.';
+    super(`Functions invocation failed${status ? ` (HTTP ${status})` : ''}${code ? ` [${code}]` : ''}. ${guidance}${invocationId ? ` Invocation ID: ${invocationId}.` : ''} This is not a Fabric operation-state response; the Fabric outcome is unconfirmed.`);
+    this.name = 'AssessmentServiceError';
+  }
+}
+
 export async function runMigrationAssessment(plan: MigrationPlan, kind: AssessmentKind, operationId = ''): Promise<AssessmentResult> {
   if (!isGuid(plan.workspaceId) || !isGuid(plan.endpointId) || (operationId && !isGuid(operationId))) {
     throw new Error('Verified workspace, endpoint and operation IDs are required.');
   }
-  const client = await getRayfinClient();
   const input = { workspaceId: plan.workspaceId, endpointId: plan.endpointId, operationId };
-  const result = kind === 'version'
-    ? await client.functions.checkMetadataSyncVersion.invoke(input, { timeoutMs: 100000 })
-    : kind === 'preflight' ? await client.functions.runMetadataSyncPreflight.invoke(input, { timeoutMs: 100000 })
-      : await client.functions.upgradeMetadataSync.invoke(input, { timeoutMs: 100000 });
+  let result: AssessmentResult;
+  try {
+    const client = await getRayfinClient();
+    result = kind === 'version'
+      ? await client.functions.checkMetadataSyncVersion.invoke(input, { timeoutMs: 100000 })
+      : kind === 'preflight' ? await client.functions.runMetadataSyncPreflight.invoke(input, { timeoutMs: 100000 })
+        : await client.functions.upgradeMetadataSync.invoke(input, { timeoutMs: 100000 });
+  } catch (cause) {
+    throw new AssessmentServiceError(cause);
+  }
   assertAssessmentAttempt(result.attempt);
   if (result.attempt.kind !== kind || result.attempt.workspaceId !== plan.workspaceId.toLowerCase()
     || result.attempt.endpointId !== plan.endpointId.toLowerCase()

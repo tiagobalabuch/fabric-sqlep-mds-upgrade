@@ -3,7 +3,7 @@ import { createFabricRequest, FabricFailure, fabricBaseUrl, fabricFailure, fabri
 
 function operationReference(response: FabricResponse): string {
   if (response.operationId) return fabricId(response.operationId);
-  if (!response.location) throw fabricFailure('MissingOperation', 'Fabric accepted the assessment without an operation reference. Investigate before submitting another request.');
+  if (!response.location) throw fabricFailure('MissingOperation', 'Fabric accepted the assessment without an operation reference.');
   const url = new URL(response.location, `${fabricBaseUrl}/`);
   const match = /^\/(?:v1\/)?operations\/([^/]+)\/?$/.exec(url.pathname);
   if (url.origin !== 'https://api.fabric.microsoft.com' || url.search || url.hash || !match) {
@@ -67,7 +67,19 @@ export function createAssessment(
           return result;
         }
         if (state === 'Failed') {
-          result.attempt.message = `The ${action} operation failed. Review the operation in Fabric before retrying.`;
+          const error = 'error' in response.body ? response.body.error : undefined;
+          const details = error && typeof error === 'object' ? error : undefined;
+          const code = details && 'errorCode' in details && typeof details.errorCode === 'string'
+            ? details.errorCode.trim().slice(0, 100) : '';
+          const message = details && 'message' in details && typeof details.message === 'string'
+            ? details.message.trim().slice(0, 1600) : '';
+          result.attempt.message = [
+            `The ${action} operation failed.`,
+            code && message ? `${code}: ${message}` : code || message
+              || 'Fabric did not return usable error details. Review the operation in Fabric before retrying.',
+            details && 'isRetriable' in details && details.isRetriable === false
+              ? 'Fabric marked this error as non-retriable. Resolve the cause before submitting another request.' : '',
+          ].filter(Boolean).join(' ');
           return result;
         }
         if (state !== 'Succeeded') throw fabricFailure('InvalidOperation', 'The assessment operation state is unknown. Investigate before resubmitting.');
@@ -116,7 +128,9 @@ export function createAssessment(
       result.attempt.state = status === 404 && !operationId ? 'Unavailable'
         : accepted || status === 202 || Boolean(operationId) || (sent && kind !== 'version' && (status === null || status >= 500 || (status >= 200 && status < 300))) ? 'Unknown' : 'Failed';
       if (result.attempt.state === 'Unavailable') result.attempt.message = 'Fabric returned HTTP 404. Verify the workspace and endpoint IDs, app owner access, and API availability for this target. No assessment result was recorded.';
-      if (result.attempt.state === 'Unknown') result.attempt.message += ' The operation outcome is uncertain; do not submit another request until it is resolved.';
+      if (result.attempt.state === 'Unknown') result.attempt.message += kind === 'preflight' && !result.attempt.operationId
+        ? ' No operation ID was saved. You can run preflight again; the earlier assessment may still be running.'
+        : ' The operation outcome is uncertain; do not submit another request until it is resolved.';
       return result;
     } finally {
       result.attempt.observedAt = new Date().toISOString();

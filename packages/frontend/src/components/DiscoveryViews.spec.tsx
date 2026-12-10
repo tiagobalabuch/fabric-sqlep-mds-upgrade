@@ -89,9 +89,11 @@ describe('paged discovery destinations', () => {
     expect(await screen.findByRole('listitem', { name: `Discovery run ${second.id}` })).toBeVisible();
     expect(listDiscoveryPage).toHaveBeenLastCalledWith(expect.objectContaining({ archive: 'current' }), 'next-page');
     fireEvent.click(screen.getByText('Environment discovery'));
+    fireEvent.click(screen.getByLabelText(`More actions for run ${second.id}`));
     fireEvent.click(screen.getByRole('button', { name: 'Archive run' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Write denied');
     expect(screen.getByRole('listitem', { name: `Discovery run ${second.id}` })).toBeVisible();
+    fireEvent.click(screen.getByLabelText(`More actions for run ${second.id}`));
     fireEvent.click(screen.getByRole('button', { name: 'Archive run' }));
     await waitFor(() => expect(screen.queryByRole('listitem')).not.toBeInTheDocument());
     expect(archiveDiscoveryRun).toHaveBeenLastCalledWith(second.id, true);
@@ -107,7 +109,7 @@ describe('paged discovery destinations', () => {
     const view = render(<DiscoveryHistory {...props} runs={[]} />);
     const row = await screen.findByRole('listitem', { name: `Discovery run ${run.id}` });
     await waitFor(() => expect(row).toHaveFocus());
-    expect(screen.getByText('Archived', { selector: 'span' })).toBeVisible();
+    expect(screen.getByText(/· Archived$/, { selector: 'span' })).toBeVisible();
     expect(listDiscoveryPage).not.toHaveBeenCalled();
     const all = screen.getByRole('button', { name: 'Clear source run filter' });
     expect(screen.getByRole('combobox', { name: 'Discovery archive filter' })).toBeDisabled();
@@ -144,9 +146,11 @@ describe('paged discovery destinations', () => {
     expect(screen.getByRole('combobox', { name: 'Discovery status' })).toHaveValue('all');
     expect(screen.getByRole('combobox', { name: 'Discovery status' })).toBeDisabled();
     expect(screen.getByRole('status', { name: 'History result count' })).toHaveTextContent('1 source run shown · 12 saved runs');
-    expect(within(row).getByRole('button', { name: `Copy discovery run ID ${run.id}` })).toBeVisible();
-    expect(within(row).getByRole('button', { name: `Copy lookup target ${endpointId}` })).toBeVisible();
+    expect(within(row).queryByRole('button', { name: `Copy discovery run ID ${run.id}` })).not.toBeInTheDocument();
     fireEvent.click(within(row).getByText('SQL endpoint lookup'));
+    await within(row).findByText('Technical run details');
+    expect(within(row).getByRole('button', { name: `Copy discovery run ID ${run.id}`, hidden: true })).not.toBeVisible();
+    expect(within(row).getByRole('button', { name: `Copy lookup target ${endpointId}` })).toBeVisible();
     expect(within(row).getByText('Verified workspace')).toBeVisible();
     expect(within(row).getByText('Verified endpoint')).toBeVisible();
     expect(within(row).getByText(source.message)).not.toBeVisible();
@@ -167,6 +171,7 @@ describe('paged discovery destinations', () => {
     render(<DiscoveryHistory runs={[]} records={[]} onRetry={vi.fn()} />);
     await screen.findByRole('listitem');
     fireEvent.click(screen.getByText('Environment discovery'));
+    fireEvent.click(screen.getByLabelText(`More actions for run ${run.id}`));
     fireEvent.click(screen.getByRole('button', { name: 'Archive run' }));
     await waitFor(() => expect(screen.queryByRole('listitem')).not.toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
@@ -179,7 +184,7 @@ describe('paged discovery destinations', () => {
     render(<DiscoveryHistory runs={[]} records={[]} onRetry={vi.fn()} />);
     await screen.findByText('No discovery runs match these filters.');
     fireEvent.change(screen.getByRole('combobox', { name: 'Discovery status' }), { target: { value: 'Failed' } });
-    const summary = screen.getByText('Date range · All', { selector: 'summary' });
+    const summary = screen.getByText('All time', { selector: 'summary' });
     fireEvent.click(summary);
     const from = screen.getByLabelText('Discovery from date');
     fireEvent.change(from, { target: { value: '2026-11-15' } });
@@ -191,6 +196,24 @@ describe('paged discovery destinations', () => {
     fireEvent.click(summary);
     fireEvent.click(screen.getByRole('button', { name: 'Clear dates' }));
     await waitFor(() => expect(listDiscoveryPage).toHaveBeenLastCalledWith(expect.objectContaining({ status: 'Failed', from: '', to: '' }), undefined));
+  });
+
+  it('keeps the saved Partial reason visible and labels unchanged workspace inventory independently from observed scope', async () => {
+    const partial = { ...run, status: 'Partial', added: 0, unchanged: 1, workspaceFailures: 0,
+      message: 'Domain metadata unavailable. Previous inventory was retained.' };
+    vi.mocked(listDiscoveryPage).mockResolvedValue({ items: [partial], hasNextPage: false });
+    render(<DiscoveryHistory runs={[]} records={[]} onRetry={vi.fn()} />);
+    const row = await screen.findByRole('listitem', { name: `Discovery run ${run.id}` });
+    expect(within(row).getByRole('group', { name: 'Workspace snapshots' })).toHaveTextContent('1 unchanged');
+    expect(within(row).getByText('1 unchanged')).toBeVisible();
+    expect(within(row).getByText('1 workspace · 2 endpoints')).toBeVisible();
+    expect(within(row).queryByText('0 first observed')).not.toBeInTheDocument();
+    fireEvent.click(within(row).getByText('Environment discovery'));
+    expect(within(row).getByRole('region', { name: 'Run outcome' })).toHaveTextContent(partial.message);
+    expect(within(row).getByRole('region', { name: 'Run outcome' })).toBeVisible();
+    fireEvent.click(await within(row).findByText('Technical run details'));
+    expect(within(row).getAllByRole('button', { name: `Copy discovery run ID ${run.id}` })).toHaveLength(1);
+    expect(within(row).queryByText('Lookup target')).not.toBeInTheDocument();
   });
 
   it('surfaces failed review writes and preserves acknowledged issues under All unresolved', async () => {
@@ -348,6 +371,20 @@ describe('persistent discovery outcome', () => {
     runs, loading: false, running: false, error: '', enqueue: vi.fn(), stop: vi.fn(), reload: vi.fn(),
   });
 
+  it('opens the latest run findings without losing keyboard focus or changing saved records', async () => {
+    const partial = { ...run, status: 'Partial', message: 'Capacity metadata unavailable' };
+    vi.mocked(listDiscoveryPage).mockResolvedValue({ items: [partial], hasNextPage: false });
+    render(<DiscoveryPage discovery={controller([partial])} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
+    fireEvent.click(screen.getByRole('tab', { name: 'Run history' }));
+    fireEvent.click(await screen.findByText('Environment discovery', { selector: 'span' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'View scan findings' }));
+    expect(screen.getByRole('tab', { name: 'Issues' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tab', { name: 'Issues' })).toHaveFocus();
+    await waitFor(() => expect(listIssuePage).toHaveBeenCalledWith(expect.objectContaining({ runId: run.id }), undefined));
+    expect(archiveDiscoveryRun).not.toHaveBeenCalled();
+    expect(acknowledgeIssue).not.toHaveBeenCalled();
+  });
+
   it('shows only exact returned workspace identities, copyable IDs and consistent singular summary metrics', async () => {
     const workspaceId = '00000000-0000-0000-0000-000000000010';
     const scoped = { ...run, scope: 'workspace', workspaceId, target: workspaceId, endpointCount: 1 };
@@ -372,19 +409,34 @@ describe('persistent discovery outcome', () => {
     await screen.findByText('No findings recorded for this scan.');
   });
   it.each([
-    { status: 'Completed', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Discovery succeeded', text: 'require separate checks' },
-    { status: 'Partial', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Finished with metadata findings', text: 'capacity or domain details were unavailable' },
-    { status: 'Partial', scannedWorkspaces: 1, workspaceFailures: 1, label: 'Endpoint inventory incomplete', text: 'inventories could not be confirmed' },
-    { status: 'Partial', scannedWorkspaces: 0, workspaceFailures: 0, label: 'Endpoint inventory incomplete', text: 'inventories could not be confirmed' },
-    { status: 'Failed', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Scan failed', text: 'Previously saved inventory remains available' },
+    { status: 'Completed', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Discovery succeeded', text: 'Last finished scan' },
+    { status: 'Partial', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Partial', text: 'Detailed reason unavailable' },
+    { status: 'Partial', scannedWorkspaces: 1, workspaceFailures: 1, label: 'Partial', text: '1 workspace scan failed' },
+    { status: 'Partial', scannedWorkspaces: 0, workspaceFailures: 0, label: 'Partial', text: 'Detailed reason unavailable' },
+    { status: 'Failed', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Scan failed', text: 'Detailed reason unavailable' },
     { status: 'Cancelled', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Scan stopped', text: 'observations may be incomplete' },
-    { status: 'Needs selection', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Needs selection', text: 'did not establish a confirmed identity' },
+    { status: 'Needs selection', scannedWorkspaces: 1, workspaceFailures: 0, label: 'Needs selection', text: 'Detailed reason unavailable' },
   ])('distinguishes $status without implying migration success', async ({ label, text, ...patch }) => {
     render(<DiscoveryPage discovery={controller([{ ...run, ...patch }])} records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
     const summary = screen.getByRole('region', { name: 'Last finished scan' });
     expect(within(summary).getByText(label)).toBeVisible();
     expect(summary).toHaveTextContent(text);
     expect(summary).toHaveTextContent('2 Endpoints found');
+    await screen.findByText('No findings recorded for this scan.');
+  });
+
+  it.each([
+    { workspaceFailures: 0, message: '0 workspace failures; 3 capacity issues; no domain lookup errors. Some observations are incomplete. Previous inventory was retained.', expected: '3 capacity metadata issues' },
+    { workspaceFailures: 2, message: '2 workspace failures; 1 capacity issues; domain metadata unavailable. Some observations are incomplete. Previous inventory was retained.', expected: '2 workspace scans failed · 1 capacity metadata issue · Domain metadata unavailable' },
+    { workspaceFailures: 0, message: '0 workspace failures; 0 capacity issues; no domain lookup errors. Some observations are incomplete. Previous inventory was retained.', expected: 'Collection incomplete' },
+    { workspaceFailures: 0, message: 'Collection ended unexpectedly: provider response could not be decoded.', expected: 'Collection ended unexpectedly: provider response could not be decoded.' },
+    { workspaceFailures: 1, message: '0 workspace failures; 3 capacity issues; no domain lookup errors. Some observations are incomplete. Previous inventory was retained.', expected: '0 workspace failures; 3 capacity issues; no domain lookup errors. Some observations are incomplete. Previous inventory was retained.' },
+  ])('shortens only recognized, consistent saved outcome evidence: $expected', async ({ expected, ...patch }) => {
+    render(<DiscoveryPage discovery={controller([{ ...run, ...patch, status: 'Partial' }])}
+      records={[]} onWorkspace={vi.fn()} onRecord={vi.fn()} onRun={vi.fn()} />);
+    const summary = screen.getByRole('region', { name: 'Last finished scan' });
+    expect(within(summary).getByText(expected)).toBeVisible();
+    expect(within(summary).queryByText(/Endpoint discovery finished for this scope/)).not.toBeInTheDocument();
     await screen.findByText('No findings recorded for this scan.');
   });
 

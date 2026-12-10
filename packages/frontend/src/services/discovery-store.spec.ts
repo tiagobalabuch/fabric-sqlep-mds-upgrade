@@ -169,6 +169,23 @@ describe('persisted discovery and registration lookup', () => {
     await expect(recordDiscoveryEvent(run.id, { ...draft, data: { message: 'Different evidence' } })).rejects.toThrow(/different evidence/);
   });
 
+  it('filters key activity on the server without losing warnings, findings, save events or chronological order', async () => {
+    const run = await queueDiscovery();
+    for (const [action, stage, severity, kind] of [
+      ['scan-started', 'endpoints', 'info', 'lifecycle'],
+      ['scan-failed', 'endpoints', 'warning', 'lifecycle'],
+      ['finding', 'domains', 'info', 'finding'],
+      ['inventory-saved', 'inventory', 'success', 'lifecycle'],
+      ['workspace-completed', 'endpoints', 'info', 'lifecycle'],
+      ['enrichment-completed', 'domains', 'info', 'lifecycle'],
+      ['collection-completed', 'run', 'info', 'coverage'],
+    ] as const) await recordDiscoveryEvent(run.id, { kind, stage, severity, action, title: action, data: { message: action } });
+    state.events.forEach((event, index) => { event.at = new Date(Date.UTC(2026, 10, 15, 10, 0, index)).toISOString(); });
+    const filtered = await listDiscoveryEventPage({ runId: run.id, view: 'activity', keyEvents: true });
+    expect(filtered.items.map(event => event.action)).toEqual(['queued', 'scan-failed', 'finding', 'inventory-saved', 'workspace-completed', 'enrichment-completed', 'collection-completed']);
+    expect((await listDiscoveryEventPage({ runId: run.id, view: 'activity' })).items).toHaveLength(8);
+  });
+
   it('audits missing endpoints in excluded empty or failed workspaces without deleting saved inventory', async () => {
     await persistDiscovery(await queueDiscovery(), snapshot);
     const empty = { ...snapshot.workspaces[0], endpoints: [] };

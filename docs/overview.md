@@ -15,7 +15,16 @@ pages. V1 indicates legacy sync; V2 identifies new metadata sync. Version alone
 does not establish table-level migration completion.
 Workspace rollups remain visible whether a group is expanded or collapsed.
 
+Summary values sit above their supporting breakdowns. Search and scope filters
+are separate from list layout controls and selection actions. With no selected
+rows, **Check unchecked versions** remains in the list toolbar. After selection,
+**Check selected versions** appears in the highlighted selection bar; it still
+requires the same preview and explicit start action.
+
 ![Migration overview showing Legacy V1, New V2, and unconfirmed-version cards above a grouped endpoint inventory](images/migration-overview.png)
+
+*This earlier-release screenshot illustrates the data and controls; the current
+navy/teal styling and selection-action placement differ.*
 
 *Use a summary card or the filters to narrow the list. The **New V2** card
 counts confirmed endpoint versions; the **Migration complete** badge on an
@@ -47,12 +56,31 @@ confirmation still applies, and no Fabric item is deleted.
 In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
 **Domains**, and **Capacities**. Search and filter to find your targets.
 
+- Only one filter popup opens at a time. Search its options, select a value,
+  click outside, or press Escape to close it. Escape returns focus to its trigger.
+  Active-filter chips let you clear one scope without resetting the others.
 - The **Workspace** filter lists each workspace ID once, even when multiple
   saved registrations target it. Filtering does not merge or delete those records.
-- Select an endpoint to open its migration workflow. For workspace details,
-  open the workspace's **...** menu and select **View workspace details**.
-  The workspace heading expands or collapses its endpoint list. Use
+- Select an endpoint to open its migration workflow. Workspace, capacity and
+  domain names open a contextual information panel instead of navigating or
+  silently filtering. Desktop inspection keeps the list usable; mobile uses a
+  full-screen sheet. Related resources share one panel with **Back**, **Close**
+  and Escape support.
+- Inspector fields and related counts describe saved, loaded inventory, not live
+  health or tenant-wide totals. Unresolved metadata, incomplete inventory and
+  last-known observations remain explicit. Use **Filter inventory** to apply a
+  resource scope deliberately, **Open full details** for the workspace page, or
+  the separate **Open in Fabric** link for the external service. Saved workspace
+  history and source-run links appear where available. Opening information does
+  not register, check or collect anything.
+- For the existing workspace navigation action, open its **...** menu and select
+  **View workspace details**.
+  The rounded-square control at the far right expands or collapses its endpoint list. Use
   **By workspace | Flat list** to change the layout without clearing filters.
+- Each endpoint's far-right rounded-square chevron independently reveals saved identifiers and version
+  evidence inline. Other expanded endpoints stay open. Expanding does not select,
+  register, check, or upgrade an endpoint; **Open full endpoint details** opens
+  its workflow. Rounded checkboxes retain page, workspace, and partial-selection states.
 - The same menu offers **Open in Fabric** and **Remove workspace from app**.
   Removal requires confirmation and only affects MD SyncLens inventory and
   saved evidence; it does not delete or change Fabric resources.
@@ -67,9 +95,21 @@ In **Migration overview**, switch between **SQL endpoints**, **Workspaces**,
   **Migration overview** heading.
 - **Added manually** / **Discovered** describes how an item entered the app.
   It does not establish freshness or readiness.
+- Teal, blue, and violet workspace strips and folder badges rotate evenly through
+  visible groups in both inventory tabs. Light-mode headers stay white and
+  nested endpoints use a neutral inset surface; dark mode retains subtle group tints.
+  Their colors can change after filtering or paging; they are not permanent
+  identities, readiness, or success indicators. Outcome labels and semantic
+  status pills remain the source of that information.
 - Collapsed workspace headers align endpoint-check summaries with **Sync status**.
   Their counts cover matching endpoints across pages; **+** indicates incomplete
-  inventory. Capacity, provenance, and optional domain appear as secondary context.
+  inventory. Capacity and optional domain names are secondary inspection links;
+  provenance and normal capacity state are available in the inspector rather
+  than repeated across every grouped header. Unavailable or abnormal capacity
+  states remain visible.
+  Counted status pills keep failures, unavailable checks, follow-up, running work,
+  required upgrades, validation pending, unchecked endpoints, and verified completion
+  distinct. A saved V2 version alone is not migration completion.
 - **Capacity details unavailable** means discovery could not retrieve capacity
   metadata, not that the capacity is down. Focus or hover over it for the explanation.
 - **Last attempt** includes failed or unavailable version requests.

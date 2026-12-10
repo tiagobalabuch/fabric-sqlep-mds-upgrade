@@ -8,6 +8,11 @@ technical outcome, and use optional operational follow-up when needed.
 Use the in-app **Migration guide** for preparation and supported remediation.
 Start with [Version and preflight](version-preflight.md) if readiness is not established.
 
+The refreshed stepper and action panels emphasize the current stage and next
+action without changing upgrade safeguards. Screenshots below show an earlier
+visual theme; confirmation, operation tracking, and technical-completion rules
+are unchanged.
+
 ## Step 3: Run upgrade
 
 1. Confirm workspace **New metadata sync** is enabled. Creation defaults do not

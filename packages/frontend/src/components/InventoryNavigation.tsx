@@ -1,6 +1,6 @@
-import { useDeferredValue, useRef, useState } from 'react';
+import { useDeferredValue, useState } from 'react';
+import * as Popover from '@radix-ui/react-popover';
 import { Check, ChevronDown } from 'lucide-react';
-import { clampedPopupLeft } from '@/lib/popup';
 
 const button = 'min-h-control rounded-lg px-300 py-200 text-200 font-medium hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-40';
 
@@ -38,44 +38,36 @@ export function InventoryPagination({ label, total, page, pageSize, onChange, on
   </nav>;
 }
 
-export function InventoryFilter({ label, allLabel, options, value, onChange, compact = false, showIdentifiers = true }: {
+export function InventoryFilter({ label, allLabel, options, value, onChange, open, onOpenChange, showIdentifiers = true }: {
   label: string;
   allLabel: string;
   options: { id: string; name: string }[];
   value: string;
   onChange(value: string): void;
-  compact?: boolean;
+  open: boolean;
+  onOpenChange(open: boolean): void;
   showIdentifiers?: boolean;
 }) {
-  const disclosure = useRef<HTMLDetailsElement>(null);
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(0);
-  const [popupLeft, setPopupLeft] = useState(0);
   const needle = useDeferredValue(query.trim().toLowerCase());
   const matches = options.filter(option => `${option.name} ${option.id}`.toLowerCase().includes(needle));
   const currentPage = Math.min(page, Math.max(0, Math.ceil(matches.length / 10) - 1));
   function choose(id: string) {
     onChange(id);
     setQuery(''); setPage(0);
-    if (disclosure.current) {
-      disclosure.current.open = false;
-      disclosure.current.querySelector('summary')?.focus();
-    }
+    onOpenChange(false);
   }
-  return <details ref={disclosure} onToggle={event => {
-    if (!compact || !event.currentTarget.open) return;
-    setPopupLeft(clampedPopupLeft(event.currentTarget));
-  }} onKeyDown={event => {
-    if (event.key === 'Escape' && disclosure.current?.open) {
-      event.preventDefault();
-      disclosure.current.open = false;
-      disclosure.current.querySelector('summary')?.focus();
-    }
-  }} className={compact ? 'relative min-w-0 max-w-full flex-none' : 'min-w-0 flex-1 basis-full self-start rounded-xl border border-border bg-card sm:basis-0'}>
-    <summary className={`flex min-h-control cursor-pointer list-none items-center justify-between gap-200 px-300 py-200 focus-visible:outline-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden ${compact ? 'max-w-[220px] rounded-lg border border-border bg-card text-200' : 'text-300'}`}>
-      <span className="min-w-0 truncate">{label}: {value === 'all' ? allLabel : options.find(option => option.id === value)?.name ?? value}</span><ChevronDown aria-hidden="true" className="icon-size-200 shrink-0" />
-    </summary>
-    <div style={compact ? { left: popupLeft } : undefined} className={`space-y-200 p-300 ${compact ? 'absolute top-full z-30 mt-100 w-80 max-w-[calc(100vw-2rem)] rounded-lg border border-border bg-card shadow-lg' : 'border-t border-border'}`}>
+  return <Popover.Root open={open} onOpenChange={next => {
+    if (!next) { setQuery(''); setPage(0); }
+    onOpenChange(next);
+  }}>
+    <Popover.Trigger className={`filter-trigger inline-flex min-h-control min-w-0 max-w-field items-center justify-between gap-200 rounded-lg border px-300 py-200 text-300 font-medium ${value !== 'all' ? 'border-primary/40 text-primary' : 'border-input text-foreground'}`}>
+      <span className="min-w-0 truncate">{label}: {value === 'all' ? allLabel : options.find(option => option.id === value)?.name ?? value}</span><ChevronDown aria-hidden="true" className={`icon-size-200 shrink-0 transition-transform motion-reduce:transition-none ${open ? 'rotate-180' : ''}`} />
+    </Popover.Trigger>
+    <Popover.Portal>
+    <Popover.Content aria-label={`${label} filter options`} align="start" collisionPadding={16} sideOffset={4}
+      className="filter-popover space-y-200 overflow-y-auto overscroll-contain rounded-xl border border-input bg-popover bg-popover-sheen p-300 text-popover-foreground shadow-elevated">
       <input aria-label={`Search ${label.toLowerCase()} options`} placeholder={showIdentifiers ? 'Type a name or ID' : 'Type a status'} value={query} onChange={event => { setQuery(event.target.value); setPage(0); }} className="min-h-control w-full min-w-0 rounded-lg border border-border bg-background px-300 py-200 text-300" />
       <button className={`${button} flex w-full items-center justify-between text-left`} aria-pressed={value === 'all'} onClick={() => choose('all')}>{allLabel}{value === 'all' && <Check aria-hidden="true" className="icon-size-200" />}</button>
       <ul aria-label={`${label} options`} className="space-y-100">
@@ -86,6 +78,7 @@ export function InventoryFilter({ label, allLabel, options, value, onChange, com
       </ul>
       {!matches.length && <p className="text-200 text-muted-foreground">No matching options.</p>}
       <InventoryPagination label={`${label} options`} total={matches.length} page={currentPage} pageSize={10} onChange={setPage} />
-    </div>
-  </details>;
+    </Popover.Content>
+    </Popover.Portal>
+  </Popover.Root>;
 }

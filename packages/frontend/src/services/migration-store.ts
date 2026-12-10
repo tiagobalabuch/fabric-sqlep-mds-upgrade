@@ -1,6 +1,6 @@
 import type { MigrationRecord } from '@rayfin-app/shared';
 import { getRayfinClient } from '@/lib/rayfin-client';
-import { canRegister, parsePlan, type MigrationEvent, type MigrationPlan } from '@/lib/migration';
+import { canRegister, parsePlan, parsePreflightRecovery, type MigrationEvent, type MigrationPlan } from '@/lib/migration';
 import { readSnapshot, stableId } from './evidence-blobs';
 import { parseAssessmentEvidence } from '@/lib/migration-history';
 
@@ -20,8 +20,12 @@ export function parseDocument(text: string): MigrationDocument {
     if (!event || typeof event !== 'object' || !('at' in event) || typeof event.at !== 'string'
       || !Number.isFinite(Date.parse(event.at)) || !('action' in event) || typeof event.action !== 'string'
       || !('detail' in event) || typeof event.detail !== 'string') throw new Error('Invalid activity entry.');
+    const recovery = 'preflightRecovery' in event ? parsePreflightRecovery(event.preflightRecovery) : undefined;
+    if (recovery && (recovery.recordedAt !== event.at || recovery.attempt.workspaceId.toLowerCase() !== plan.workspaceId.toLowerCase()
+      || recovery.attempt.endpointId.toLowerCase() !== plan.endpointId.toLowerCase())) throw new Error('Recovery history does not belong to this item.');
     return { at: event.at, action: event.action, detail: event.detail,
-      ...('assessment' in event ? { assessment: parseAssessmentEvidence(event.assessment) } : {}) };
+      ...('assessment' in event ? { assessment: parseAssessmentEvidence(event.assessment) } : {}),
+      ...(recovery ? { preflightRecovery: recovery } : {}) };
   });
   return { plan, events };
 }
@@ -50,7 +54,7 @@ export async function loadMigration(record: MigrationRecord): Promise<MigrationD
   return parseDocument(await readSnapshot(record.id, record.snapshotId, record.chunkCount));
 }
 
-export async function saveMigration(document: MigrationDocument, existing?: MigrationRecord): Promise<MigrationRecord> {
+export async function saveMigration(document: MigrationDocument, existing?: MigrationRecord, requireUnchanged = false): Promise<MigrationRecord> {
   const { plan } = document;
   if (!canRegister(plan)) {
     throw new Error('Enter a name or ID for the selected item. Names can contain up to 200 characters; any supplied ID must be a valid GUID.');
@@ -65,6 +69,17 @@ export async function saveMigration(document: MigrationDocument, existing?: Migr
   const client = await getRayfinClient();
   const session = client.auth.getSession();
   if (!session.isAuthenticated || !session.user) throw new Error('Sign in before saving migration evidence.');
+  async function checkSnapshot() {
+    if (!requireUnchanged) return;
+    if (!existing) throw new Error('Reload the saved item before retrying an assessment.');
+    const page = await client.data.MigrationRecord.select(['id', 'snapshotId'])
+      .where({ id: { eq: existing.id } }).first(1).executePaginated();
+    const current = page.items[0];
+    if (!current || current.id !== existing.id || current.snapshotId !== existing.snapshotId) {
+      throw new Error('The saved item changed before the retry could be saved. Reload inventory and review its current attempt before continuing.');
+    }
+  }
+  await checkSnapshot();
   const kind = plan.kind ?? 'endpoint';
   const targetId = kind === 'workspace' ? plan.workspaceId : plan.endpointId;
   const previousTargetId = existing && (kind === 'workspace' ? existing.workspaceId : existing.endpointId);
@@ -89,6 +104,7 @@ export async function saveMigration(document: MigrationDocument, existing?: Migr
     mode: existing?.mode || plan.mode || 'manual',
     snapshotId, chunkCount: chunks.length, updatedAt: new Date().toISOString(), owner_id,
   };
+  await checkSnapshot();
   return existing
     ? client.data.MigrationRecord.update({ id }, input)
     : client.data.MigrationRecord.create({ id, ...input });

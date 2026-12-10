@@ -61,17 +61,114 @@ function setup(options: { snapshot?: DiscoverySnapshot | null; records?: Migrati
 }
 const endpointRows = () => screen.getAllByRole('row', { name: /^SQL endpoint / });
 const chooseTab = (name: string) => fireEvent.click(screen.getByRole('tab', { name: new RegExp(`^${name} \\(`) }));
+const workspaceDisclosure = (name: string) => screen.getByRole('button', { name: label => label === `Expand workspace ${name}` || label === `Collapse workspace ${name}` });
+const workspaceCount = (name: string) => within(screen.getByRole('article', { name: `Workspace group ${name}` })).getByTitle(/^Matching endpoints across all pages(?:; \+ means inventory is incomplete)?$/);
+function openInventoryFilter(label: string) {
+  fireEvent.click(within(screen.getByRole('group', { name: 'Inventory filters' })).getByRole('button', { name: new RegExp(`^${label}:`) }));
+  return screen.getByRole('dialog', { name: `${label} filter options` });
+}
 function chooseStatus(name: string) {
-  const search = screen.getByRole('textbox', { name: 'Search status options', hidden: true });
-  const disclosure = search.closest('details')!;
-  fireEvent.click(disclosure.querySelector('summary')!);
-  fireEvent.click(within(disclosure).getByRole('button', { name }));
+  fireEvent.click(within(openInventoryFilter('Status')).getByRole('button', { name }));
 }
 
 describe('compact endpoint-first inventory', () => {
   beforeEach(() => {
     vi.mocked(loadMigration).mockReset();
     vi.mocked(loadMigration).mockImplementation(async row => ({ plan: plan(row), events: [] }));
+  });
+
+  it('keeps only one filter open and restores focus after Escape', async () => {
+    setup();
+    openInventoryFilter('Workspace');
+    expect(screen.getByRole('textbox', { name: 'Search workspace options' })).toHaveFocus();
+    const status = screen.getByRole('button', { name: 'Status: All' });
+    openInventoryFilter('Status');
+    expect(screen.getAllByRole('dialog')).toHaveLength(1);
+    expect(screen.queryByRole('textbox', { name: 'Search workspace options' })).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(status).toHaveFocus());
+  });
+
+  it('balances workspace colors even for clustered IDs and after filtering or paging', () => {
+    const data = { ...snapshot, workspaces: Array.from({ length: 31 }, (_, i) => ({
+      ...snapshot.workspaces[0],
+      workspace: { ...snapshot.workspaces[0].workspace, id: id(3 * i + 1), displayName: `${i < 5 ? 'Match' : 'Other'} workspace ${i}` },
+      endpoints: [{ ...snapshot.workspaces[0].endpoints[0], workspaceId: id(3 * i + 1), id: id(1000 + i) }],
+    })) };
+    setup({ snapshot: data });
+    const balanced = (expected: number) => {
+      const groups = screen.getAllByRole('article', { name: /^Workspace group / });
+      expect(groups).toHaveLength(expected);
+      const counts = new Map<string, number>();
+      for (const group of groups) {
+        const tone = [...group.classList].find(name => name.startsWith('category-'));
+        if (!tone) throw new Error('Missing workspace color');
+        counts.set(tone, (counts.get(tone) ?? 0) + 1);
+      }
+      expect(Math.max(...counts.values())).toBeLessThanOrEqual(Math.ceil(groups.length / 3));
+      expect(Math.max(...counts.values()) - Math.min(...counts.values())).toBeLessThanOrEqual(1);
+    };
+    balanced(25);
+    fireEvent.click(screen.getByRole('button', { name: 'Next sql endpoints page' }));
+    balanced(6);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Match' } });
+    balanced(5);
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: '' } });
+    balanced(25);
+    chooseTab('Workspaces');
+    const rows = within(screen.getByRole('table', { name: 'Workspaces' })).getAllByRole('row', { name: /^Workspace / });
+    const counts = new Map<string, number>();
+    for (const row of rows) {
+      const tone = [...row.classList].find(name => name.startsWith('category-'));
+      if (!tone) throw new Error('Missing workspace color in Workspaces tab');
+      counts.set(tone, (counts.get(tone) ?? 0) + 1);
+      expect(within(row).queryByRole('button', { name: /^(Expand|Collapse) workspace / })).not.toBeInTheDocument();
+    }
+    expect(Math.max(...counts.values())).toBeLessThanOrEqual(Math.ceil(rows.length / 3));
+    expect(Math.max(...counts.values()) - Math.min(...counts.values())).toBeLessThanOrEqual(1);
+  });
+
+  it('removes individual scope chips without clearing the other filters', () => {
+    setup();
+    fireEvent.click(within(openInventoryFilter('Workspace')).getByRole('button', { name: `Advisor ${id(1)}` }));
+    fireEvent.click(within(openInventoryFilter('Tag')).getByRole('button', { name: 'Production tag' }));
+    fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'TPCH' } });
+    expect(endpointRows()).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear search filter' }));
+    expect(endpointRows()).toHaveLength(2);
+    expect(screen.getByRole('button', { name: 'Clear workspace filter' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Clear tag filter' })).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Clear workspace filter' }));
+    expect(endpointRows()).toHaveLength(4);
+    expect(screen.getByRole('button', { name: 'Clear tag filter' })).toBeVisible();
+  });
+
+  it('expands endpoint details independently without changing selection or starting operations', () => {
+    const view = setup({ bulk: true });
+    const first = screen.getByRole('button', { name: 'Expand endpoint AdventureWorks' });
+    const second = screen.getByRole('button', { name: 'Expand endpoint TPCH' });
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select endpoint AdventureWorks for version check' }));
+    fireEvent.click(first); fireEvent.click(second);
+    expect(screen.getByRole('region', { name: 'Endpoint details for AdventureWorks' })).toBeVisible();
+    expect(screen.getByRole('region', { name: 'Endpoint details for TPCH' })).toBeVisible();
+    fireEvent.click(first);
+    expect(first).toHaveAttribute('aria-expanded', 'false');
+    expect(second).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('region', { name: 'Endpoint details for AdventureWorks' })).not.toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: 'Select endpoint AdventureWorks for version check' })).toBeChecked();
+    expect(endpointRows()[0]).toHaveAttribute('aria-selected', 'true');
+    fireEvent.click(workspaceDisclosure('Advisor'));
+    expect(screen.getByRole('button', { name: 'Expand workspace Advisor' })).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.getByRole('checkbox', { name: 'Select matching endpoints in workspace Advisor for version checks' })).toBePartiallyChecked();
+    fireEvent.click(workspaceDisclosure('Advisor'));
+    expect(screen.getByRole('region', { name: 'Endpoint details for TPCH' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Endpoint details for AdventureWorks' })).not.toBeInTheDocument();
+    expect(view.onSelect).not.toHaveBeenCalled();
+    expect(view.onOpen).not.toHaveBeenCalled();
+    expect(view.onCheckVersion).not.toHaveBeenCalled();
+    expect(view.onCheckVersions).not.toHaveBeenCalled();
+    expect(view.enqueue).not.toHaveBeenCalled();
   });
 
   it('deduplicates workspace filter targets before discovery loads without removing registrations', () => {
@@ -81,8 +178,7 @@ describe('compact endpoint-first inventory', () => {
     const errors = vi.spyOn(console, 'error');
     try {
       const view = setup({ snapshot: null, records: [first, duplicate, distinct] });
-      const disclosure = screen.getByRole('textbox', { name: 'Search workspace options', hidden: true }).closest('details')!;
-      fireEvent.click(disclosure.querySelector('summary')!);
+      const disclosure = openInventoryFilter('Workspace');
       const options = within(disclosure).getByRole('list', { name: 'Workspace options' });
       expect(within(options).getAllByRole('button')).toHaveLength(2);
       expect(within(options).queryByRole('button', { name: `Advisor alias ${id(1)}` })).not.toBeInTheDocument();
@@ -183,7 +279,7 @@ describe('compact endpoint-first inventory', () => {
     setup();
     fireEvent.click(screen.getByRole('button', { name: 'Collapse all' }));
     expect(screen.queryAllByRole('row', { name: /^SQL endpoint / })).toHaveLength(0);
-    expect(screen.getAllByRole('button', { name: /^Toggle workspace / })).toHaveLength(3);
+    expect(screen.getAllByRole('button', { name: /^Expand workspace / })).toHaveLength(3);
     fireEvent.click(screen.getByRole('button', { name: 'Expand all' }));
     expect(endpointRows()).toHaveLength(4);
     expect(screen.queryByRole('button', { name: 'Reset filters' })).not.toBeInTheDocument();
@@ -222,6 +318,8 @@ describe('compact endpoint-first inventory', () => {
     const workspaceSelect = screen.getByRole('checkbox', { name: 'Select matching endpoints in workspace Advisor for version checks' });
     fireEvent.click(pageSelect);
     expect(screen.getByText('25 selected across this filter scope')).toBeVisible();
+    expect(within(screen.getByRole('group', { name: 'Endpoint selection' })).getByRole('button', { name: 'Check selected versions (25)' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: /Check unchecked versions/ })).not.toBeInTheDocument();
     expect(workspaceSelect).toBePartiallyChecked();
     expect(workspaceSelect).toHaveAttribute('aria-checked', 'mixed');
     fireEvent.click(screen.getByRole('button', { name: 'Next sql endpoints page' }));
@@ -383,7 +481,9 @@ describe('compact endpoint-first inventory', () => {
     expect(screen.getByRole('button', { name: 'SQL endpoints' })).toHaveTextContent('1');
     fireEvent.click(screen.getByRole('button', { name: 'Clear endpoint status filter' }));
     expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('Endpoint 026');
-    expect(screen.queryByRole('group', { name: 'Active endpoint filters' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear search filter' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Clear endpoint status filter' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Clear V1 preflight filter' })).not.toBeInTheDocument();
     expect(endpointRows()).toHaveLength(1);
     fireEvent.click(screen.getByRole('button', { name: 'Blocked' }));
     fireEvent.click(screen.getByRole('button', { name: 'SQL endpoints' }));
@@ -463,7 +563,7 @@ describe('compact endpoint-first inventory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'New · V2' }));
     expect(endpointRows()).toHaveLength(1);
     const selected = screen.getByRole('group', { name: 'New · V2 summary' });
-    expect(selected).toHaveClass('ring-primary', 'border-t-success', 'bg-card');
+    expect(selected).toHaveClass('ring-primary', 'border-t-success');
     expect(within(selected).getByText('Filtered')).toBeVisible();
     expect(screen.getByText('1 of 4 confirmed V2 · 25%')).toBeVisible();
     expect(screen.getByRole('button', { name: 'New · V2' })).not.toHaveClass('bg-accent');
@@ -481,7 +581,8 @@ describe('compact endpoint-first inventory', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show all endpoints' }));
     expect(screen.getByRole('textbox', { name: 'Search discovered inventory' })).toHaveValue('Advisor');
     expect(endpointRows()).toHaveLength(3);
-    expect(screen.queryByRole('group', { name: 'Active endpoint filters' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Clear search filter' })).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Clear endpoint status filter' })).not.toBeInTheDocument();
     expect(view.onCheckVersion).not.toHaveBeenCalled();
     expect(view.enqueue).not.toHaveBeenCalled();
   });
@@ -587,7 +688,7 @@ describe('compact endpoint-first inventory', () => {
     expect(within(row).getByRole('button', { name: 'Review AdventureWorks' })).toHaveTextContent('AdventureWorks');
     expect(within(row).getByRole('button', { name: 'Remove AdventureWorks from MD SyncLens' })).not.toHaveAttribute('title');
     expect(within(row).getByRole('button', { name: 'Remove AdventureWorks from MD SyncLens' })).not.toBeVisible();
-    expect(row.querySelectorAll('.endpoint-actions button')).toHaveLength(3);
+    expect(row.querySelector('.endpoint-actions .inventory-disclosure')).toBe(within(row).getByRole('button', { name: 'Expand endpoint AdventureWorks' }));
     expect(screen.queryByText(/Migration evidence is private/)).not.toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText('Search endpoints or IDs...'), { target: { value: 'absent' } });
     expect(screen.getByRole('status', { name: 'Workspace endpoint count' })).toHaveTextContent(/^0 of 1$/);
@@ -782,9 +883,9 @@ describe('compact endpoint-first inventory', () => {
     expect(view.onSelect).toHaveBeenLastCalledWith(large.workspaces[3000].endpoints[1000], large.workspaces[3000].workspace, stamp);
     fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'SQL endpoint 1000' } });
     expect(endpointRows()).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Toggle workspace Workspace 3000' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Collapse workspace Workspace 3000' })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('radio', { name: 'By workspace' }));
-    expect(screen.getByRole('button', { name: 'Toggle workspace Workspace 3000' })).toBeVisible();
+    expect(workspaceDisclosure('Workspace 3000')).toBeVisible();
   });
 
   it('exposes every filter directly with consistent inline labels', () => {
@@ -792,7 +893,7 @@ describe('compact endpoint-first inventory', () => {
     const toolbar = screen.getByRole('group', { name: 'Inventory filters' });
     expect(within(toolbar).getByRole('textbox', { name: 'Search discovered inventory' })).toBeVisible();
     for (const label of ['Workspace', 'Status', 'Capacity', 'Tag']) {
-      expect(within(toolbar).getByText(`${label}: All`, { selector: 'summary span' })).toBeVisible();
+      expect(within(toolbar).getByRole('button', { name: `${label}: All` })).toBeVisible();
     }
     expect(screen.queryByText('More filters')).not.toBeInTheDocument();
   });
@@ -805,13 +906,14 @@ describe('compact endpoint-first inventory', () => {
     expect(within(table).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['SQL endpoint', 'Sync status', 'Last checked', 'Actions']);
     expect(screen.getByText('Sync status', { selector: 'div' })).toBeVisible();
     expect(within(screen.getByRole('row', { name: 'SQL endpoint TPCH' })).getAllByRole('cell')).toHaveLength(4);
-    const toggle = screen.getByRole('button', { name: 'Toggle workspace Advisor' });
+    const toggle = workspaceDisclosure('Advisor');
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveTextContent('2 endpoints');
+    expect(workspaceCount('Advisor')).toHaveTextContent('2 endpoints');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBe(within(group).getByRole('region', { name: 'Advisor endpoints' }));
     expect(group).toHaveTextContent('Analytics capacity');
     expect(group).toHaveTextContent('F64');
-    expect(group).toHaveTextContent('West US 3');
-    expect(within(group).getByTitle('Capacity state: Active')).toHaveTextContent('Active');
+    expect(within(group).getByTitle('Analytics capacity · F64 · West US 3')).toBeVisible();
+    expect(within(group).queryByTitle('Capacity state: Active')).not.toBeInTheDocument();
     expect(within(group).getByLabelText('Migration summary for Advisor')).toHaveTextContent('2 not checked');
     expect(within(group).queryByText(/0 verified/)).not.toBeInTheDocument();
     expect(within(table).queryByText('Discovered')).not.toBeInTheDocument();
@@ -859,7 +961,7 @@ describe('compact endpoint-first inventory', () => {
     expect(search).toHaveValue('Endpoint');
     expect(screen.getByRole('button', { name: 'Clear endpoint status filter' })).toHaveTextContent('Not checked');
     fireEvent.click(layout.getByRole('radio', { name: 'By workspace' }));
-    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('31 matching endpoints');
+    expect(workspaceCount('Advisor')).toHaveTextContent('31 matching endpoints');
     expect(endpointRows()).toHaveLength(25);
     expect(view.onCheckVersions).not.toHaveBeenCalled();
   });
@@ -868,13 +970,13 @@ describe('compact endpoint-first inventory', () => {
     const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
       endpoints: Array.from({ length: 31 }, (_, i) => ({ ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${i}` })) }] };
     setup({ snapshot: data });
-    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('31 endpoints');
+    expect(workspaceCount('Advisor')).toHaveTextContent('31 endpoints');
     expect(endpointRows()).toHaveLength(25);
     fireEvent.click(screen.getByRole('button', { name: 'Next sql endpoints page' }));
     expect(endpointRows()).toHaveLength(6);
-    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('31 endpoints');
+    expect(workspaceCount('Advisor')).toHaveTextContent('31 endpoints');
     fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Endpoint 30' } });
-    expect(screen.getByRole('button', { name: 'Toggle workspace Advisor' })).toHaveTextContent('1 matching endpoint');
+    expect(workspaceCount('Advisor')).toHaveTextContent('1 matching endpoint');
   });
 
   it('distinguishes unavailable capacity metadata from reported capacity health in group headers', () => {
@@ -892,7 +994,7 @@ describe('compact endpoint-first inventory', () => {
     expect(capacity).toHaveFocus();
     expect(within(group).queryByTitle('Capacity state: Paused')).not.toBeInTheDocument();
     expect(within(screen.getByRole('article', { name: 'Workspace group advisor-app' })).getByTitle('Capacity state: Paused')).toBeVisible();
-    fireEvent.click(within(group).getByRole('button', { name: 'Toggle workspace Advisor' }));
+    fireEvent.click(workspaceDisclosure('Advisor'));
     expect(within(group).getByLabelText('Migration summary for Advisor')).toHaveTextContent('2 not checked');
     expect(within(group).getByLabelText('Migration summary for Advisor')).not.toHaveTextContent('check unavailable');
   });
@@ -904,7 +1006,7 @@ describe('compact endpoint-first inventory', () => {
     } }, events: [] });
     setup({ records: [row] });
     await screen.findByText('Version API unavailable');
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace Advisor' }));
+    fireEvent.click(workspaceDisclosure('Advisor'));
     const summary = screen.getByLabelText('Migration summary for Advisor');
     const unavailable = within(summary).getByText('1 check unavailable');
     const unchecked = within(summary).getByText('1 not checked');
@@ -912,7 +1014,27 @@ describe('compact endpoint-first inventory', () => {
     expect(summary).not.toHaveTextContent('verified');
   });
 
-  it('retains the domain filter action and qualifies filtered incomplete counts in compact headers', () => {
+  it('keeps verified completion, V2 validation pending, V1 and unchecked counts distinct in semantic summaries', async () => {
+    const records = [record(0), record(1), record(2)];
+    const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0], endpoints: Array.from({ length: 4 }, (_, i) => ({
+      ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${i}`,
+    })) }] };
+    vi.mocked(loadMigration).mockImplementation(async row => ({
+      plan: row.id === records[0].id ? validated(row) : checked(row, row.id === records[1].id ? 'V2' : 'V1'), events: [],
+    }));
+    setup({ snapshot: data, records });
+    const summary = screen.getByLabelText('Migration summary for Advisor');
+    await waitFor(() => expect(summary).toHaveTextContent('1 migration complete'));
+    expect(within(summary).getByText('1 migration complete')).toHaveClass('text-success');
+    expect(within(summary).getByText('1 validation pending')).toHaveClass('text-info');
+    expect(within(summary).getByText('1 upgrade required')).toHaveClass('text-warning');
+    expect(within(summary).getByText('1 not checked')).toHaveClass('text-muted-foreground');
+    fireEvent.click(workspaceDisclosure('Advisor'));
+    expect(summary).toHaveTextContent('1 validation pending');
+    expect(summary).not.toHaveTextContent('2 migration complete');
+  });
+
+  it('retains explicit domain filtering and qualifies filtered incomplete counts in compact headers', () => {
     const domain = { id: id(800), displayName: 'Finance', description: '', parentDomainId: null };
     const data: DiscoverySnapshot = { ...snapshot, domains: [domain], workspaces: [
       { ...snapshot.workspaces[0], workspace: { ...snapshot.workspaces[0].workspace, domainId: domain.id },
@@ -920,14 +1042,14 @@ describe('compact endpoint-first inventory', () => {
       snapshot.workspaces[1],
     ] };
     const view = setup({ snapshot: data });
-    fireEvent.click(screen.getByRole('button', { name: 'Domain: Finance' }));
+    fireEvent.click(within(openInventoryFilter('Domain')).getByRole('button', { name: `Finance ${domain.id}` }));
     expect(screen.getAllByRole('article', { name: /^Workspace group / })).toHaveLength(1);
-    const toggle = screen.getByRole('button', { name: 'Toggle workspace Advisor' });
-    expect(toggle).toHaveTextContent('2+ matching endpoints');
+    const toggle = workspaceDisclosure('Advisor');
+    expect(workspaceCount('Advisor')).toHaveTextContent('2+ matching endpoints');
     fireEvent.click(toggle);
     expect(screen.getByLabelText('Migration summary for Advisor')).toHaveTextContent('Inventory incomplete');
     fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'TPCH' } });
-    expect(toggle).toHaveTextContent('1+ matching endpoints');
+    expect(workspaceCount('Advisor')).toHaveTextContent('1+ matching endpoints');
     expect(screen.getByLabelText('Migration summary for Advisor')).toHaveTextContent('1 not checked');
     expect(view.onSelect).not.toHaveBeenCalled();
     expect(view.enqueue).not.toHaveBeenCalled();
@@ -943,21 +1065,21 @@ describe('compact endpoint-first inventory', () => {
     expect(view.onSelect).toHaveBeenCalledWith(snapshot.workspaces[0].endpoints[1], snapshot.workspaces[0].workspace, stamp);
   });
 
-  it('pages searchable workspace options without building thousands of native options', () => {
+  it('pages searchable workspace options without building thousands of native options', async () => {
     const data = { ...snapshot, workspaces: Array.from({ length: 60 }, (_, i) => ({
       ...snapshot.workspaces[0], workspace: { ...snapshot.workspaces[0].workspace, id: id(i + 1), displayName: `Workspace ${i}` },
       endpoints: [{ ...snapshot.workspaces[0].endpoints[0], workspaceId: id(i + 1) }],
     })) };
     setup({ snapshot: data });
-    const search = screen.getByRole('textbox', { name: 'Search workspace options', hidden: true });
-    const disclosure = search.closest('details')!;
-    fireEvent.click(disclosure.querySelector('summary')!);
+    const trigger = screen.getByRole('button', { name: 'Workspace: All' });
+    openInventoryFilter('Workspace');
+    const search = screen.getByRole('textbox', { name: 'Search workspace options' });
     expect(within(screen.getByRole('list', { name: 'Workspace options' })).getAllByRole('listitem')).toHaveLength(10);
     fireEvent.click(screen.getByRole('button', { name: 'Next workspace options page' }));
     fireEvent.change(search, { target: { value: id(60) } });
     fireEvent.click(screen.getByRole('button', { name: `Workspace 59 ${id(60)}` }));
-    expect(disclosure.open).toBe(false);
-    expect(document.activeElement).toBe(disclosure.querySelector('summary'));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    await waitFor(() => expect(trigger).toHaveFocus());
     expect(endpointRows()).toHaveLength(1);
     expect(screen.getByRole('article', { name: 'Workspace group Workspace 59' })).toContainElement(endpointRows()[0]);
     expect(document.querySelectorAll('option').length).toBe(0);
@@ -1043,11 +1165,11 @@ describe('compact endpoint-first inventory', () => {
     const data = { ...snapshot, workspaces: [{ ...snapshot.workspaces[0],
       endpoints: Array.from({ length: 31 }, (_, i) => ({ ...snapshot.workspaces[0].endpoints[0], id: id(100 + i), displayName: `Endpoint ${String(i).padStart(2, '0')}` })) }] };
     setup({ snapshot: data, records: [row] });
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace Advisor' }));
+    fireEvent.click(workspaceDisclosure('Advisor'));
     expect(screen.getByLabelText('Migration summary for Advisor')).toHaveTextContent('30 not checked');
     expect(screen.getByLabelText('Migration summary for Advisor')).toHaveTextContent('1 evidence unread');
     expect(loadMigration).toHaveBeenCalledTimes(2);
-    fireEvent.click(screen.getByRole('button', { name: 'Toggle workspace Advisor' }));
+    fireEvent.click(workspaceDisclosure('Advisor'));
     expect(screen.getByText('Mixed origins')).toBeVisible();
     expect(within(endpointRows()[0]).getByText('Discovered')).toBeVisible();
   });
@@ -1077,10 +1199,8 @@ describe('compact endpoint-first inventory', () => {
         endpoints: [{ ...snapshot.workspaces[2].endpoints[0], workspaceId: id(4) }] },
     ] };
     setup({ snapshot: data });
-    const search = screen.getByRole('textbox', { name: 'Search domain options', hidden: true });
-    const disclosure = search.closest('details')!;
     const choose = (name: string, value: string) => {
-      fireEvent.click(disclosure.querySelector('summary')!);
+      const disclosure = openInventoryFilter('Domain');
       fireEvent.click(within(disclosure).getByRole('button', { name: `${name} ${value}` }));
     };
     choose('Finance', parent.id);
@@ -1088,12 +1208,11 @@ describe('compact endpoint-first inventory', () => {
     expect(screen.getAllByRole('article', { name: /^Workspace group / })).toHaveLength(2);
     expect(screen.getByText(/Domain filter includes subdomains/)).toBeVisible();
     expect(screen.getByText('Finance / Reporting', { selector: 'span.truncate' })).toBeVisible();
-    expect(within(disclosure).queryByRole('button', { name: /Unknown \/ unavailable/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Unknown \/ unavailable/ })).not.toBeInTheDocument();
     choose('No domain assigned (1)', 'unassigned');
     expect(endpointRows()).toHaveLength(1);
     expect(screen.queryByText('Domain: Unassigned')).not.toBeInTheDocument();
-    fireEvent.click(disclosure.querySelector('summary')!);
-    fireEvent.click(within(disclosure).getByRole('button', { name: 'All' }));
+    fireEvent.click(within(openInventoryFilter('Domain')).getByRole('button', { name: 'All' }));
     fireEvent.change(screen.getByRole('textbox', { name: 'Search discovered inventory' }), { target: { value: 'Older snapshot' } });
     expect(endpointRows()).toHaveLength(1);
     expect(screen.getByRole('article', { name: 'Workspace group Older snapshot' })).toBeVisible();

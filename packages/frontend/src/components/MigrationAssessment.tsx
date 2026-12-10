@@ -1,7 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { CheckCircle2, Clock3, Database, LoaderCircle, Play, ShieldAlert } from 'lucide-react';
 import type { AssessmentKind, MetadataSyncStatus } from '@rayfin-app/shared';
-import { canUpgrade, isGuid, upgradeBlockers, upgradeOperationState, validationState, type MigrationPlan, type TableEvidence } from '@/lib/migration';
+import { assessmentNeedsTracking, canUpgrade, hasUnresolvedUpgrade, isGuid, untrackedPreflightAttempt, upgradeBlockers, upgradeOperationState, validationState, type MigrationPlan, type TableEvidence } from '@/lib/migration';
 import { metadataSyncBlockerFinding, metadataSyncMigrationOutcome, metadataSyncTableName } from '@rayfin-app/shared';
 import { MigrationApiTrace } from '@/components/MigrationApiTrace';
 import { MigrationActionPanel } from '@/components/MigrationActionPanel';
@@ -10,19 +10,17 @@ import { StatePill } from '@/components/MetadataPresentation';
 import type { AssessmentPolling } from '@/hooks/use-assessment-polling';
 import { MigrationNextAction } from './MigrationNextAction';
 
-const button = 'inline-flex min-h-control items-center justify-center gap-200 rounded-xl bg-primary px-400 py-200 text-300 font-semibold text-primary-foreground hover:bg-primary-hover disabled:opacity-50';
+const button = 'inline-flex min-h-control items-center justify-center gap-200 rounded-xl bg-foreground px-400 py-200 text-300 font-semibold text-background enabled:hover:bg-foreground/90 focus-visible:outline-2 focus-visible:outline-ring disabled:bg-muted disabled:text-muted-foreground';
 
 export function AssessmentAction({ plan, kind, busy, onRun, secondary = false, inventory = false, blocked = false, blockedReason, saving = false, label }: {
   plan: MigrationPlan; kind: AssessmentKind; busy: boolean;
   onRun(kind: AssessmentKind, operationId?: string): void;
   secondary?: boolean; inventory?: boolean; blocked?: boolean; blockedReason?: string; saving?: boolean; label?: string;
 }) {
+  const reasonId = useId();
   const attempt = kind === 'version' ? plan.versionAttempt : kind === 'preflight' ? plan.preflightAttempt : plan.upgradeAttempt;
   const validIds = isGuid(plan.workspaceId) && isGuid(plan.endpointId);
-  const pending = attempt?.state === 'Pending' || (kind !== 'version' && (attempt?.state === 'Unknown'
-    || attempt?.state === 'Unmapped' && (kind === 'upgrade' || Boolean(attempt.operationId))
-    || kind === 'upgrade' && attempt?.state === 'Succeeded' && plan.upgradeResult
-      && metadataSyncMigrationOutcome(plan.upgradeResult.itemMigrationStatus) === 'Unknown'));
+  const pending = assessmentNeedsTracking(plan, kind);
   const progress = Boolean(pending && attempt?.operationId);
   const retryAt = attempt?.retryAfterSeconds
     ? Date.parse(attempt.observedAt) + attempt.retryAfterSeconds * 1000 : 0;
@@ -33,15 +31,20 @@ export function AssessmentAction({ plan, kind, busy, onRun, secondary = false, i
     return () => clearTimeout(timer);
   }, [retryAt]);
   const cooling = retryAt > 0 && expiredRetryAt !== retryAt;
+  const disabledReason = blocked ? blockedReason || 'Resolve the failed save before continuing.'
+    : busy ? saving ? 'Saving evidence before continuing.' : 'Wait for the current action to finish.'
+    : !validIds ? 'Collect workspace and endpoint IDs in inventory first.'
+    : pending && !progress ? 'No operation ID is available for this unresolved outcome. Investigate before another submission.'
+    : cooling ? `Honoring Fabric's retry interval until ${new Date(retryAt).toLocaleTimeString()}.` : undefined;
   return <div className="space-y-200">
     <button className={inventory ? 'inline-flex min-h-control items-center gap-200 rounded-lg px-200 py-200 text-200 font-medium text-primary transition-colors enabled:hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50' : secondary ? 'inline-flex min-h-control items-center gap-200 rounded-lg border border-primary/80 bg-accent px-300 py-200 text-200 font-medium text-accent-foreground transition-colors enabled:hover:bg-primary/10 focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-50' : button}
       disabled={blocked || busy || !validIds || (pending && !progress) || cooling}
-      title={blocked ? blockedReason || 'Resolve the failed save before continuing.' : !validIds ? 'Collect workspace and endpoint IDs in inventory first.' : undefined}
+      title={disabledReason} aria-describedby={disabledReason ? reasonId : undefined}
       onClick={() => onRun(kind, progress ? attempt?.operationId ?? undefined : undefined)}>
       {busy && !saving ? <LoaderCircle className="icon-size-200 animate-spin motion-reduce:animate-none" /> : progress ? <Clock3 className="icon-size-200" /> : <Play className="icon-size-200" />}
       {busy && !saving ? kind === 'version' ? 'Checking version...' : kind === 'upgrade' ? 'Checking upgrade...' : 'Running preflight...' : progress ? kind === 'upgrade' ? 'Check upgrade progress' : 'Check assessment progress' : label || (kind === 'version' ? 'Check version' : kind === 'upgrade' ? 'Upgrade endpoint' : attempt?.state === 'Succeeded' || secondary ? 'Rerun preflight' : 'Run preflight')}
     </button>
-    {cooling && <p role="status" className="text-200 text-muted-foreground">Honoring Fabric's retry interval until {new Date(retryAt).toLocaleTimeString()}.</p>}
+    {disabledReason && <p id={reasonId} role={cooling ? 'status' : undefined} className={inventory ? 'sr-only' : 'text-200 text-muted-foreground'}>{disabledReason}</p>}
   </div>;
 }
 
@@ -93,10 +96,14 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
   const allEligible = Boolean(completedPreflight && completedPreflight.evaluatedTableCount > 0
     && completedPreflight.eligibleTableCount === completedPreflight.evaluatedTableCount && !completedPreflight.blockers.length);
   const operation = upgradeOperationState(plan);
-  const upgradeUnresolved = operation === 'Running' || operation === 'Unknown';
+  const upgradeUnresolved = hasUnresolvedUpgrade(plan);
+  const untracked = kind === 'preflight' && Boolean(untrackedPreflightAttempt(plan));
   const missing = currentResults ? plan.tables.filter(previousTableMissing) : [];
   const returnedTables = currentResults ? plan.tables.filter(table => !previousTableMissing(table)) : [];
   const issue = !checking && attempt && ['Unknown', 'Failed', 'Unavailable', 'Unmapped'].includes(attempt.state);
+  const operationFailed = attempt?.state === 'Failed' && Boolean(attempt.operationId) && attempt.httpStatus === 200;
+  const serviceFailure = attempt?.httpStatus === null && (attempt.message.startsWith('Functions invocation failed')
+    || attempt.message.startsWith('Assessment response validation failed'));
   const freshV2 = validationState(plan).versionConfirmed;
   const versionNext = kind === 'version' && currentResults && !checking && (plan.version === 'V1' || plan.version === 'V2') ? {
     label: upgradeUnresolved || plan.migrationStatusResult?.itemMigrationDirection ? 'Review upgrade status'
@@ -109,11 +116,14 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
   const migrationNeedsAttention = Boolean(migrationStatus?.itemMigrationDirection || migrationStatus?.tableFailures.length
     || lastAttempt && metadataSyncMigrationOutcome(lastAttempt.itemMigrationStatus) !== 'Succeeded');
   const title = checking ? kind === 'version' ? 'Checking sync version...' : attempt?.operationId ? 'Checking assessment progress...' : 'Running preflight...'
+    : serviceFailure ? 'Assessment service error'
+    : untracked ? "Preflight couldn't be tracked"
     : attempt?.state === 'Pending' ? kind === 'version' ? 'Version check in progress' : 'Preflight in progress'
     : attempt?.state === 'Unavailable' ? kind === 'version' ? 'Version check unavailable' : 'Preflight API unavailable'
     : attempt?.state === 'Unknown' ? 'Assessment outcome unknown'
     : attempt?.state === 'Unmapped' ? 'Response not yet supported'
-    : attempt?.state === 'Failed' ? attempt.httpStatus === 403 ? 'Access denied'
+    : attempt?.state === 'Failed' ? operationFailed ? 'Assessment operation failed'
+      : attempt.httpStatus === 403 ? 'Access denied'
       : attempt.httpStatus === 401 ? 'Authentication rejected'
       : attempt.httpStatus === 429 ? 'Request throttled'
       : attempt.httpStatus === null ? 'No API response'
@@ -121,13 +131,16 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
     : currentResults ? kind === 'version' ? plan.version === 'V2' ? 'V2 detected' : plan.version === 'V1' ? 'Legacy V1 detected' : 'Version not confirmed' : 'Preflight assessment finished'
     : kind === 'version' ? 'Check migration readiness' : 'Check table readiness';
   const description = checking ? undefined
+    : serviceFailure ? attempt.message
+    : untracked ? 'You can run it again.'
     : attempt?.state === 'Unavailable' ? 'Verify workspace and endpoint IDs, app owner access, and API availability for this target.'
     : attempt?.state === 'Unknown' ? 'The operation outcome is uncertain. Check progress or investigate before submitting another assessment.'
     : attempt?.state === 'Pending' ? polling?.active ? 'Progress is checked automatically. Results will appear here when finished.' : 'Check progress after the retry interval.'
     : attempt?.state === 'Unmapped' ? kind === 'preflight' && attempt.operationId
       ? 'Update the app, then check the saved operation again. No new preflight is needed. No passing evidence was recorded.'
       : 'The response did not match a supported response shape. No passing evidence was recorded.'
-    : attempt?.state === 'Failed' ? attempt.httpStatus === 403 ? 'Fabric denied access. Verify app owner access and configured permissions.'
+    : attempt?.state === 'Failed' ? operationFailed ? attempt.message
+      : attempt.httpStatus === 403 ? 'Fabric denied access. Verify app owner access and configured permissions.'
       : attempt.httpStatus === 401 ? 'Fabric rejected the app identity. Reauthenticate the app connection.'
       : attempt.httpStatus === 429 ? 'Fabric throttled this request. Honor the retry interval before trying again.'
       : attempt.httpStatus === null ? 'Review connection and app identity details before retrying; the cause is not confirmed.'
@@ -142,9 +155,9 @@ export function MigrationAssessment({ plan, kind, busy, onRun, onRemediation, on
   return <div className="space-y-400">
     {!validIds && <p role="status" className="rounded-lg bg-warning-background p-300 text-warning">Workspace or endpoint IDs are missing. Collect item information in inventory before running this check.</p>}
     {!completedPreflight && <MigrationActionPanel label={kind === 'version' ? 'Version action panel' : 'Preflight action panel'} title={title} description={description}
-      compact={currentResults && !checking} alert={Boolean(issue || kind === 'version' && currentResults && !checking && plan.version === 'Unknown')}
+      compact={currentResults && !checking} alert={Boolean(issue || untracked && !checking || kind === 'version' && currentResults && !checking && plan.version === 'Unknown')}
       success={kind === 'version' && currentResults && !checking && plan.version === 'V2' && !upgradeUnresolved && !migrationNeedsAttention}
-      icon={checking || attempt?.state === 'Pending' ? <LoaderCircle className="icon-size-400 animate-spin motion-reduce:animate-none" /> : issue ? <ShieldAlert className="icon-size-400" /> : <Database className="icon-size-400" />}>
+      icon={checking || attempt?.state === 'Pending' && !untracked ? <LoaderCircle className="icon-size-400 animate-spin motion-reduce:animate-none" /> : issue || untracked ? <ShieldAlert className="icon-size-400" /> : <Database className="icon-size-400" />}>
       <div className="flex min-w-0 flex-wrap items-center gap-200">
       {kind === 'version' && <section aria-label="Endpoint version result">
       <StatePill tone={currentResults && !checking && plan.version !== 'Unknown' ? plan.version === 'V1' ? 'warning' : 'success' : 'neutral'}>
